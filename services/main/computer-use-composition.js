@@ -75,7 +75,7 @@ function createPillAuthorizer({ log = null } = {}) {
   };
 }
 
-function createLazyComputerUse({ getRunView, userDataPath, log, electron = null, processRef = process, createOverlay = null }) {
+function createLazyComputerUse({ getRunView, getMaxStepsPerTurn = null, userDataPath, log, electron = null, processRef = process, createOverlay = null }) {
   let service = null;
   let programs = null;
   let overlay = null;
@@ -140,6 +140,7 @@ function createLazyComputerUse({ getRunView, userDataPath, log, electron = null,
       getHost: () => getRunView?.()?.helperHost?.() || null,
       finder,
       jennyIdentity: () => readJennyIdentity({ app, processRef }),
+      getMaxStepsPerTurn,
       logger,
       onTurnState,
     });

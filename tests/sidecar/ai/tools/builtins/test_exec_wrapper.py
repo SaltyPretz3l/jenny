@@ -70,7 +70,9 @@ def _run_main(env, source: str) -> tuple[int, dict]:
     script.write_text(source, encoding="utf-8")
     result = env.tmp_path / "result.json"
     out_dir = env.tmp_path / "out"
-    exit_code = env.wrapper.main(["_prog", str(script), str(result), str(out_dir)])
+    marker = env.tmp_path / "before"
+    marker.write_bytes(b"ticket")
+    exit_code = env.wrapper.main(["_prog", str(marker), str(script), str(result), str(out_dir)])
     payload = json.loads(result.read_text(encoding="utf-8"))
     return exit_code, payload
 
@@ -370,12 +372,9 @@ def test_safe_json_dumps_replaces_lone_surrogate(env) -> None:
     assert json.loads(serialized) == {"k": "bad�value"}
 
 
-def test_main_marks_the_work_folder_before_user_code_runs(env) -> None:
-    from sidecar.ai.tools.builtins.python_runtime.sandbox import CODE_STARTED_MARKER
-
-    seen = env.tmp_path / "seen.txt"
-    marker = env.tmp_path / "out" / CODE_STARTED_MARKER
-    _run_main(env, f"import pathlib\npathlib.Path({str(seen)!r}).write_text(str(pathlib.Path({str(marker)!r}).exists()))\n")
-
-    # JB-035: the marker exists while the code runs, so a missing result after it is never retried.
-    assert seen.read_text(encoding="utf-8") == "True"
+def test_main_consumes_ticket_before_user_code_runs(env) -> None:
+    marker = env.tmp_path / "before"
+    code = f"import pathlib\nassert not pathlib.Path({str(marker)!r}).exists()"
+    exit_code, _ = _run_main(env, code)
+    assert exit_code == 0
+    assert not marker.exists()

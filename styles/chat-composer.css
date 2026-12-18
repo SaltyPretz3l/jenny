@@ -67,7 +67,7 @@
 }
 
 .composer {
-  --composer-radius: 28px;
+  --composer-radius: 16px;
   --composer-secondary-control-size: 32px;
   --composer-primary-control-size: 36px;
   --composer-secondary-icon-size: 15px;
@@ -288,7 +288,7 @@
   height: var(--composer-secondary-control-size);
   flex: 0 0 var(--composer-secondary-control-size);
   padding: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-base);
   border: 1px solid var(--composer-secondary-control-border);
   background: var(--composer-secondary-control-bg);
   box-shadow: var(--composer-secondary-control-shadow);
@@ -397,7 +397,7 @@
   gap: var(--space-2);
   flex-shrink: 0;
   padding: 1px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-base);
   border: 1px solid color-mix(in srgb, var(--widget-composer-signal-border) 32%, transparent);
   background: color-mix(in srgb, var(--surface-composer-mode-background) 76%, transparent);
   box-shadow:
@@ -416,7 +416,7 @@
 .composer-meta .composer-select-shell {
   min-height: var(--composer-secondary-meta-height);
   padding: 0 calc(var(--space-3) + 2px);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-base);
   border: 1px solid var(--composer-secondary-control-border);
   background: var(--composer-secondary-control-bg);
   box-shadow: var(--composer-secondary-control-shadow);
@@ -580,7 +580,7 @@
   place-items: center;
   width: var(--composer-primary-control-size);
   height: var(--composer-primary-control-size);
-  border-radius: 50%;
+  border-radius: var(--radius-base);
   font-size: calc(var(--composer-primary-control-size) / 2);
   /* Top sheen layered OVER the send-bg token rather than color-mixed INTO it:
    * palettes (Obsidian, Jenny Day/Night, Darkroom, Pewter, Rocko, Woolly) set
@@ -613,7 +613,7 @@
 .composer-send.composer-send-queue.composer-send-queue--icon {
   width: var(--composer-primary-control-size);
   padding: 0;
-  border-radius: 50%;
+  border-radius: var(--radius-base);
 }
 
 .composer-send-queue--icon > svg {
@@ -653,7 +653,7 @@
   min-width: var(--composer-primary-control-size);
   min-height: var(--composer-primary-control-size);
   padding: 0;
-  border-radius: 50%;
+  border-radius: var(--radius-base);
   border: 1px solid var(--widget-stop-bg);
   background: color-mix(in srgb, var(--widget-stop-bg) 16%, transparent);
   color: var(--widget-stop-color);
@@ -703,7 +703,7 @@
   min-width: var(--composer-primary-control-size);
   min-height: var(--composer-primary-control-size);
   padding: 0;
-  border-radius: 50%;
+  border-radius: var(--radius-base);
   border: 1px solid color-mix(in srgb, var(--widget-stop-bg) 42%, transparent);
   background: color-mix(in srgb, var(--widget-stop-bg) 8%, transparent);
   color: var(--text-secondary);

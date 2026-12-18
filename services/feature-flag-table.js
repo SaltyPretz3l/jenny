@@ -367,6 +367,9 @@ const FEATURE_FLAG_ROWS = [
   // an existing profile with it off sees the choice once. =0 starts new profiles on the host
   // and shows no notice.
   { key: 'sandbox_default_on', env: 'SANDBOX_DEFAULT_ON', default: true },
+  // Row 257 Wave 0: Desktop subagent A+B controls (independently negotiated with sidecar; =0 disables each).
+  { key: 'subagent_stop', env: 'SUBAGENT_STOP', default: true, forceDeny: true },
+  { key: 'subagent_message', env: 'SUBAGENT_MESSAGE', default: true, forceDeny: true },
 ];
 
 const FEATURE_FLAG_TABLE = Object.freeze(FEATURE_FLAG_ROWS.map((row) => Object.freeze(row)));

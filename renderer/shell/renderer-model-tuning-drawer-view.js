@@ -41,6 +41,9 @@
         view: s.engineView,
         draft: s.engineDraft,
         pending: s.pending,
+        serverStatus: s.serverStatus,
+        perChatContext: Number(s.activeState?.contextLengthByModel?.[s.activeModelId]) || (s.engineView?.serving ? Number(s.serverStatus?.contextSize) : 0) || 0,
+        formatContextLength: formatContextLength,
         statusText: engineUtils.engineStatusText(s.engineView, s.engineDraft, s.serverStatus),
         segmentedControl: typeof segmented === 'function' ? segmented : segmented?.segmentedControl,
         toggleSwitch: typeof toggleModule === 'function' ? toggleModule : toggleModule?.toggleSwitch,
@@ -182,6 +185,12 @@
           ? rows.contextInvalidText(contextBounds())
           : engineUtils.servedContextNote(s.engineView, s.serverStatus, formatContextLength);
         contextNote.dataset.invalid = contextInvalid ? 'true' : 'false';
+      }
+      if (engineSectionEnabled() && s.engineDraft) {
+        engineUtils.concurrency()?.paint(host, s.engineView, s.engineDraft, {
+          pending: s.pending, serverStatus: s.serverStatus, activeState: s.activeState,
+          activeModelId: s.activeModelId, formatContextLength: formatContextLength,
+        });
       }
     }
 

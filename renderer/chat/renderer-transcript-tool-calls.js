@@ -51,11 +51,6 @@
   if (typeof toolCallViewModel.createToolCallViewModelBuilder !== 'function') {
     throw new Error('renderer-transcript-tool-call-view-model must load before renderer/chat/renderer-transcript-tool-calls.js');
   }
-  const _diffHunksRender = typeof globalThis !== 'undefined' && globalThis.rendererDiffHunksRender
-    ? globalThis.rendererDiffHunksRender
-    : typeof require === 'function'
-      ? require('./renderer-diff-hunks-render')
-      : null;
   const _jennyChangeLedger = typeof globalThis !== 'undefined' && globalThis.rendererJennyChangeLedger
     ? globalThis.rendererJennyChangeLedger
     : typeof require === 'function'
@@ -288,13 +283,6 @@
           ></div>`;
     }
 
-    function renderDiffHunks(hunks) {
-      if (_diffHunksRender && typeof _diffHunksRender.renderDiffHunks === 'function') {
-        return _diffHunksRender.renderDiffHunks(hunks, escapeHtml);
-      }
-      return '';
-    }
-
     function getToolShellRenderer() {
       if (_toolShellRenderer !== undefined) return _toolShellRenderer;
       if (!_toolShellUtils) {
@@ -304,7 +292,6 @@
       _toolShellRenderer = _toolShellUtils.createToolShellRenderer({
         escapeHtml,
         toolCallUtils,
-        renderDiffHunks,
         sanitizeHtmlFragment,
       });
       return _toolShellRenderer;

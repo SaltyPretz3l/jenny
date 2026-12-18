@@ -72,7 +72,11 @@ test('(a) the live line through a turn: Thinking… ticking, the tool and its fi
   m.conv.push({ kind: 'snapshot', session_id: S1, snapshot: snapshot({ active_turn: running('turn_1', 'u1'), messages: [ask('u1', 'Check src/app.js', 'turn_1'), toolUse('t1', 'turn_1', 'src/app.js')] }) });
   m.frame();
   assert.deepEqual([liveRow(m).dataset.turnId, label(chip())], ['turn_1', 'read_file · src/app.js'], 'the saved turn replaces the stream\'s row');
-  assert.deepEqual([...liveRow(m).querySelectorAll('.team-steps__head, .team-step .tool-call-name, .team-step__path')].map((el) => el.textContent), ['Read a file', 'Read', 'src/app.js'], 'the running turn shows its step lines');
+  assert.equal(liveRow(m).querySelector('.team-steps__head').getAttribute('aria-expanded'), 'false', 'running turn starts compact (D2 A)');
+  assert.equal(liveRow(m).querySelectorAll('.team-step').length, 0, 'no inline step rows until expanded');
+  click(m, liveRow(m).querySelector('.team-steps__head'));
+  assert.deepEqual([...liveRow(m).querySelectorAll('.team-step .tool-call-name, .team-step__path')].map((el) => el.textContent), ['Read', 'src/app.js'], 'clicking expands step lines');
+  click(m, liveRow(m).querySelector('.team-steps__head'));
   assert.equal(m.q('[data-conv-region="log"] .team-msg[data-turn-id]'), null, 'the running turn is drawn in the live region only');
   stream(m, 'tool_result', { call_id: 'call_t1', tool_name: 'read_file', status: 'ok' });
   stream(m, 'delta', { content: 'It loads **once**.' });
@@ -418,19 +422,22 @@ test('earlier messages: one older page per click with the host\'s cursor, put be
   assert.equal(m.conv.resources().cached, 5);
 });
 
-test('the title: the pen opens a field in the head; Enter saves through conversationRename, Escape and an unchanged name do not; a refusal stays', async (t) => {
+test('the title: the pen opens a rename modal; Enter saves through conversationRename, Escape and an unchanged name do not; a refusal stays', async (t) => {
   let answer = { ok: false, error: { reason: 'revision_conflict' } };
   const m = mount(t, { answers: { conversationRename: () => answer } });
   await flush();
+  const doc = m.window.document;
   const pen = () => m.q('[data-project-action="rename"]');
-  const input = () => m.q('[id$="teamConversationTitle"]');
+  const dialog = () => doc.querySelector('[data-step-modal] [role="dialog"]');
+  const input = () => doc.querySelector('[data-step-modal] [id$="teamConversationTitle"]');
   assert.deepEqual([pen().disabled, pen().getAttribute('title'), pen().getAttribute('aria-label')], [false, 'Rename this conversation', 'Rename this conversation']);
   click(m, pen());
+  assert.ok(dialog(), 'opens in a centered modal');
   assert.equal(input().value, 'Palette loader cleanup');
-  assert.equal(m.window.document.activeElement, input());
-  assert.equal(m.q('.team-head__name'), null, 'the field takes the title\'s place');
+  assert.equal(doc.activeElement, input());
+  assert.equal(m.q('.team-head__name').textContent, 'Palette loader cleanup', 'the header title stays in place behind the modal');
   key(m, input(), 'Escape');
-  assert.deepEqual([input(), m.q('.team-head__name').textContent, m.window.document.activeElement === pen()], [null, 'Palette loader cleanup', true]);
+  assert.deepEqual([input(), m.q('.team-head__name').textContent, doc.activeElement === pen()], [null, 'Palette loader cleanup', true]);
   click(m, pen());
   key(m, input(), 'Enter');
   assert.deepEqual([input(), m.sent('conversationRename')], [null, []], 'unchanged: no call');
@@ -438,39 +445,34 @@ test('the title: the pen opens a field in the head; Enter saves through conversa
   input().value = '  Loader, read once  ';
   input().dispatchEvent(new m.window.Event('input', { bubbles: true }));
   m.conv.push({ kind: 'viewers', session_id: S1, viewers: [DOT, MAYA] });
-  assert.deepEqual([input().value, m.window.document.activeElement === input()], ['  Loader, read once  ', true], 'a redraw of the head keeps what is typed and the focus');
-  // The browser reports the field a redraw replaced as left; the save is decided a moment later, focus on the new one.
-  input().dispatchEvent(new m.window.FocusEvent('focusout', { bubbles: true }));
-  m.advance(0);
-  await flush();
-  assert.deepEqual(m.sent('conversationRename'), [], 'a redraw is not the person leaving');
+  assert.deepEqual([input().value, doc.activeElement === input()], ['  Loader, read once  ', true], 'a redraw of the head keeps what is typed and the focus');
   key(m, input(), 'Enter');
   await flush();
   assert.deepEqual(m.sent('conversationRename'), [{ team_id: OTHER, session_id: S1, title: 'Loader, read once' }]);
   assert.equal(input().value, '  Loader, read once  ', 'refused: the field stays');
-  assert.equal(m.q('.team-head [role="status"]').textContent.length > 0, true, 'with the reason');
+  assert.equal(dialog().querySelector('[role="alert"], [role="status"]').textContent.length > 0, true, 'with the reason inside the modal');
   answer = { ok: true };
   key(m, input(), 'Enter');
   await flush();
   assert.deepEqual([input(), m.q('.team-head__name').textContent, m.q('.team-head__name').getAttribute('title')], [null, 'Loader, read once', 'Loader, read once']);
-  assert.equal(m.window.document.activeElement, pen());
+  assert.equal(doc.activeElement, pen());
   click(m, pen());
   const left = input();
-  left.value = 'Left by tabbing away';
+  left.value = 'Not saved on blur';
   left.dispatchEvent(new m.window.Event('input', { bubbles: true }));
   field(m).focus();
   left.dispatchEvent(new m.window.FocusEvent('focusout', { bubbles: true }));
   m.advance(0);
   await flush();
-  assert.equal(m.sent('conversationRename').pop().title, 'Left by tabbing away', 'leaving the field saves, as Enter does');
-  assert.equal(m.q('.team-head__name').textContent, 'Left by tabbing away');
+  assert.equal(m.sent('conversationRename').length, 2, 'focusout does not auto-save a modal');
+  key(m, left, 'Escape');
 });
 
 test('after a rename the composer placeholder names the new title', async (t) => {
   const m = mount(t);
   await flush();
   click(m, m.q('[data-project-action="rename"]'));
-  const input = m.q('[id$="teamConversationTitle"]');
+  const input = m.window.document.querySelector('[data-step-modal] [id$="teamConversationTitle"]');
   input.value = 'Loader, read once';
   input.dispatchEvent(new m.window.Event('input', { bubbles: true }));
   key(m, input, 'Enter');

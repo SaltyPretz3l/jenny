@@ -302,6 +302,18 @@
   }
 }
 
+/* Match team-projects-tools-files.css's 26px icon-only Tools collapse so our 9px chip padding does not clip the icon. */
+@container teambar (max-width: 380px) {
+  .team-composer__bar .team-conv-ctl--tools .inv-chip.composer-tools-chip {
+    padding-inline: 0;
+  }
+}
+
+/* A locked Tools row (reader or running turn) is not clickable. */
+.team-conv-ctl .composer-tool-row:has(button[role="switch"]:disabled) {
+  cursor: default;
+}
+
 /* ---- audit X4: a blocked tool says why in full, once when the reason is the same for every row ---- */
 .team-conv-ctl .composer-tool-sub,
 .team-conv-ctl .composer-tool-common {

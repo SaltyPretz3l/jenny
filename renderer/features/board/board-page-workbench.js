@@ -22,6 +22,7 @@
     boards: `${SVG_OPEN}<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><path d="M9 11.25h4.5"/></svg>`,
     chat: `${SVG_OPEN}<path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H8.5L5.5 14v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z"/></svg>`,
     changes: `${SVG_OPEN}<path d="M4 2.5v11M12 2.5v11M2.5 5.5H5.5M10.5 10.5h3M12 9v3"/></svg>`,
+    plus: `${SVG_OPEN}<path d="M8 3.5v9M3.5 8h9"/></svg>`,
   });
 
   function createBoardPageWorkbench(deps) {
@@ -31,10 +32,26 @@
     let disposed = false;
     // Row 190 Wave 4: the dock (board-chat-dock.js) names its chat on the shown Chat tab and opens its picker there.
     let chatTab = null;
+    let boardsChrome = null;
+    let boardsChromeSig = '';
+    let contextTabView = '';
     const chatShown = () => workbench.isViewVisible('chat') && workbench.getActiveView('chat') === 'chat';
+    const boardsActions = () => (boardsChrome ? [{
+      name: 'new-board',
+      label: boardsChrome.createLabel || jt('board.list.new', 'New board'),
+      title: boardsChrome.createTitle || boardsChrome.createLabel || jt('board.list.new', 'New board'),
+      icon: ICONS.plus,
+      disabled: boardsChrome.canCreate !== true,
+    }] : []);
 
     const views = {
-      boards: { label: () => jt('board.view.boards', 'Boards'), icon: ICONS.boards },
+      boards: {
+        label: () => jt('board.view.boards', 'Boards'),
+        icon: ICONS.boards,
+        actions: boardsActions,
+        stripActions: boardsActions,
+        onAction: (name) => { if (name === 'new-board' && boardsChrome && boardsChrome.canCreate === true && typeof boardsChrome.onCreate === 'function') boardsChrome.onCreate(); },
+      },
       chat: {
         label: () => (chatTab && chatTab.label(chatShown())) || jt('board.view.chat', 'Chat'),
         icon: ICONS.chat,
@@ -58,6 +75,36 @@
       if (typeof deps.onLayoutChange === 'function') deps.onLayoutChange();
     }
 
+    const baseMenu = deps.contextMenu || (doc.defaultView && doc.defaultView.inventoryContextMenu) || globalThis.inventoryContextMenu
+      || (typeof require === 'function' ? (() => { try { return require('../../inventory/context-menu'); } catch (_e) { return null; } })() : null);
+    const onContextCapture = (event) => {
+      const tab = event.target && typeof event.target.closest === 'function' ? event.target.closest('[data-wb-tab]') : null;
+      contextTabView = tab && rootEl.contains(tab) ? String(tab.getAttribute('data-wb-tab') || '') : '';
+    };
+    rootEl.addEventListener('contextmenu', onContextCapture, true);
+    const boardMenu = baseMenu ? {
+      show(opts) {
+        const anchor = opts && opts.anchorEl;
+        const tab = anchor && anchor.getAttribute ? anchor.getAttribute('data-wb-tab') || anchor.getAttribute('data-wb-strip') : '';
+        const stack = anchor && typeof anchor.closest === 'function' ? anchor.closest('[data-wb-stack]') : null;
+        const view = tab || (stack ? workbench.getActiveView(stack.getAttribute('data-wb-stack')) : contextTabView);
+        contextTabView = '';
+        if (view === 'boards' && boardsChrome) {
+          const importItem = {
+            label: boardsChrome.importLabel || jt('board.list.import', 'Import board…'),
+            value: 'import',
+            disabled: boardsChrome.canImport !== true,
+            description: boardsChrome.canImport === true ? '' : String(boardsChrome.importTitle || ''),
+            action: () => { if (typeof boardsChrome.onImport === 'function') boardsChrome.onImport(); },
+          };
+          const rest = Array.isArray(opts && opts.items) ? opts.items : [];
+          return baseMenu.show(Object.assign({}, opts, { items: rest.length ? [importItem, { separator: true }].concat(rest) : [importItem] }));
+        }
+        return baseMenu.show(opts);
+      },
+      hide: (opts) => baseMenu.hide && baseMenu.hide(opts),
+    } : undefined;
+
     const workbench = workbenchUtils.createIdeWorkbench({
       getRoot: () => rootEl,
       idPrefix: 'board-',
@@ -69,6 +116,7 @@
       getGroupElement: () => null,
       focusEditor: focusCanvas,
       resetLayout: () => { if (roomStack) roomStack.releaseViews(); commit(layoutModel.createDefaultLayout('board')); },
+      contextMenu: boardMenu,
       getFontScale: () => {
         const win = doc.defaultView;
         const raw = win && win.getComputedStyle ? Number.parseFloat(win.getComputedStyle(doc.documentElement).getPropertyValue('--font-scale')) : NaN;
@@ -93,7 +141,7 @@
     const layoutOps = deps.layoutOps || globalThis.jennyWorkbenchLayoutOps || null;
     const roomStack = rightStackUtils && rightStackUtils.createRoomStack && layoutOps ? rightStackUtils.createRoomStack({
       workbench, getLayout: () => layout, commit, model: layoutModel, ops: layoutOps, jt, doc,
-      modeViews: { artifact: 'artifacts', tasks: 'project', notes: 'project', background_tasks: 'runs', subagents: 'runs' }, near: ['runs', 'project', 'artifacts', 'changes', 'chat'],
+      modeViews: { artifact: 'artifacts', tasks: 'project', notes: 'project', background_tasks: 'runs', subagents: 'helpers' }, near: ['helpers', 'runs', 'project', 'artifacts', 'changes', 'chat'],
     }) : null;
     if (roomStack) Object.assign(views, roomStack.views());
     const leaveRoom = roomStack ? rightStackUtils.registerRoom('board', () => (disposed ? null : roomStack)) : () => {};
@@ -111,8 +159,13 @@
       isChatOpen: () => isOpen('chat'),
       setChatOpen: (open) => setOpen('chat', open),
       setChatTab: (hooks) => { chatTab = hooks || null; if (!disposed) workbench.render(); },
-      // Ctrl+B and Ctrl+Alt+B: flips the `boards` or `chat` column; false once disposed.
-      toggle: (id) => !disposed && (setOpen(id, !isOpen(id)), true),
+      setBoardsChrome: (next) => {
+        boardsChrome = next || null;
+        const sig = boardsChrome ? [Boolean(boardsChrome.canCreate), boardsChrome.createLabel || '', boardsChrome.createTitle || '', Boolean(boardsChrome.canImport), boardsChrome.importLabel || '', boardsChrome.importTitle || ''].join('\u0001') : '';
+        if (!disposed && sig !== boardsChromeSig) { boardsChromeSig = sig; workbench.render(); }
+      },
+      // Ctrl+B and Ctrl+Alt+B: flips the `boards` or `chat` column (treats a solver-folded strip as closed); false once disposed.
+      toggle: (id) => !disposed && (workbench.toggleViewStack(id), true),
       // Shows the Changes view and puts focus on its heading (board-proposals-view.js keeps that heading in the host).
       revealChanges: () => {
         if (disposed) return false;
@@ -125,6 +178,7 @@
       dispose() {
         if (disposed) return;
         disposed = true;
+        rootEl.removeEventListener('contextmenu', onContextCapture, true);
         leaveRoom();
         workbench.dispose();
       },

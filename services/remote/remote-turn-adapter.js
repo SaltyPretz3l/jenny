@@ -125,7 +125,7 @@ function createRemoteTurnAdapter({
     };
     let result;
     try {
-      result = await backendService.startChatStream(assertChatStartIpcPayload(payload));
+      result = await backendService.startChatStream(assertChatStartIpcPayload(payload), { remoteControl: true });
     } catch (err) {
       releaseSaved(attachments);
       if (isRemoteError(err)) throw err;
@@ -137,6 +137,16 @@ function createRemoteTurnAdapter({
       turn_id: idOrEmpty(result?.identity?.turnId || result?.turnId),
       session_id: idOrEmpty(result?.sessionId) || summary.id,
     };
+    const desktopOnlyFamiliesSuppressed = PHONE_OFF_FAMILIES.filter(
+      (family) => summary.tool_category_overrides?.[family] === true
+    );
+    backendService._emitServiceLog?.('INFO', 'remote.chat.started', {
+      sessionId: started.session_id,
+      streamId: started.stream_id,
+      turnId: started.turn_id,
+      deviceId: idOrEmpty(actor?.device_id),
+      desktopOnlyFamiliesSuppressed,
+    });
     if (typeof onTurnStarted === 'function') {
       try { onTurnStarted({ sessionId: started.session_id, streamId: started.stream_id }); } catch { /* the echo is best-effort */ }
     }

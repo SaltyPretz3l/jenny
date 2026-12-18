@@ -132,20 +132,30 @@
     function dropBox() { if (box) box.dispose(); box = null; bar.reset(); }
     // ------------------------------------------------------------ markup
 
+    // Dictation mic button paired with this composer's `[data-dictation-target]` (matches Project Chat).
+    function micHtml() {
+      const on = globalThis.rendererDictationLive?.isEnabled?.() === true;
+      const base = globalThis.rendererDictationController?.micButtonOptions?.() || {};
+      return inv().actionButton({ ...base, plain: true, className: 'team-icon-btn', ariaLabel: jt('team.box.dictate', 'Dictate'), disabled: !on, dataset: { 'dictation-button': 'true' },
+        title: on ? base.title : jt('team.box.dictateOff', 'Turn on dictation in Settings to use it here.') });
+    }
+
     function writeHtml(c) {
       const label = threadRootId ? jt('team.composer.threadLabel', 'Reply in thread')
         : c.direct ? jt('team.dm.composerLabel', 'Message {names}', { names: c.channelTitle }) : jt('team.composer.label', 'Message #{channel}', { channel: c.channelName });
       const mention = jt('team.composer.mention', 'Mention someone');
       const code = jt('team.composer.code', 'Code block');
+      const dictTarget = threadRootId ? 'team-thread' : 'team-channel';
       return '<div class="team-typing" aria-live="polite"></div><p class="team-composer__scope" role="status" hidden></p><div class="team-composer">' + refsBox.html() + attach.trayHtml()
-        + '<textarea class="team-composer__input" rows="1" dir="auto" aria-label="' + escapeHtml(label) + '" placeholder="' + escapeHtml(label)
+        + '<textarea class="team-composer__input" rows="1" dir="auto" spellcheck="true" data-composer-image-paste="true" data-dictation-target="' + dictTarget + '" aria-label="' + escapeHtml(label) + '" placeholder="' + escapeHtml(label)
         + '" aria-autocomplete="list" aria-controls="' + id + '-list" aria-describedby="' + hintId + '"></textarea>'
         + '<div class="team-menu team-menu--mention" id="' + id + '-list" role="listbox" aria-label="' + escapeHtml(jt('team.composer.mentionList', 'People to mention')) + '" hidden></div>'
         + '<div class="team-composer__bar">' + barModule.groupsHtml(
           inv().actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: mention, title: mention, ariaHaspopup: 'listbox', ariaExpanded: false, dataset: { 'team-composer': 'mention' }, trustedHtml: AT })
           + refsBox.buttonHtml()
           + inv().actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: code, title: code, dataset: { 'team-composer': 'code' }, trustedHtml: CODE })
-          + attach.buttonHtml(c),
+          + attach.buttonHtml(c)
+          + micHtml(),
           barModule.sendHtml(jt('team.composer.send', 'Send'))) + '</div></div>' + barModule.footHtml(hintId);
     }
 
@@ -227,10 +237,17 @@
         }
         bar.setAsking(q('.team-composer'), Boolean(parts && asks));
         if (parts) {
-          bar.drawSlot('tools', parts.tools);
-          bar.drawSlot('model', parts.model);
+          bar.drawSlot('tools', parts.tools, channelBox.writeSlot);
+          bar.drawSlot('model', parts.model, channelBox.writeSlot);
           bar.drawSlot('above', parts.above);
           bar.drawSlot('ask', asks ? '' : askHtml(reason || parts.whyNot || empty || parts.hold));
+        }
+        const mic = q('[data-dictation-button]');
+        if (mic) {
+          const on = globalThis.rendererDictationLive?.isEnabled?.() === true;
+          const base = globalThis.rendererDictationController?.micButtonOptions?.() || {};
+          mic.disabled = !on;
+          mic.title = on ? (base.title || jt('composer.dictation.buttonTitle', 'Dictate: hold, or press Ctrl+Space')) : jt('team.box.dictateOff', 'Turn on dictation in Settings to use it here.');
         }
         attach.refresh();
       }
@@ -349,12 +366,20 @@
       const typed = query.toLowerCase();
       return typed ? options.filter((o) => o.name.replace(/^@/, '').toLowerCase().split(/\s+/).some((word) => word.startsWith(typed))) : options;
     }
+    function markMenu() {
+      const list = q('.team-menu--mention');
+      const items = [...list.querySelectorAll('[role="option"]')];
+      items.forEach((el, i) => el.setAttribute('aria-selected', String(i === menu.index)));
+      input.setAttribute('aria-activedescendant', id + '-opt' + menu.index);
+      const current = items[menu.index];
+      if (current && typeof current.scrollIntoView === 'function') current.scrollIntoView({ block: 'nearest' });
+    }
     function drawMenu() {
       const list = q('.team-menu--mention');
       list.innerHTML = menu.options.map((o, i) => '<div class="team-row team-row--link" role="option" id="' + id + '-opt' + i + '" aria-selected="' + (i === menu.index) + '"'
         + (o.disabled ? ' aria-disabled="true" title="' + escapeHtml(o.why) + '"' : '') + '>'
         + '<span class="team-row__name" dir="auto">' + escapeHtml(o.name) + '</span>' + (o.note ? '<span class="team-row__note">' + escapeHtml(o.note) + '</span>' : '') + '</div>').join('');
-      input.setAttribute('aria-activedescendant', id + '-opt' + menu.index);
+      markMenu();
     }
     // The first entry that can be picked (a greyed @Jenny never is the first choice).
     const firstPickable = (options) => Math.max(0, options.findIndex((o) => !o.disabled));
@@ -426,7 +451,7 @@
             menu.index = (menu.index + (event.key === 'ArrowDown' ? 1 : -1) + n) % n;
             if (!menu.options[menu.index].disabled) break; // a greyed entry is skipped
           }
-          drawMenu();
+          markMenu();
           return;
         }
         if (event.key === 'Enter' || event.key === 'Tab') { event.preventDefault(); pickMention(menu.index); return; }

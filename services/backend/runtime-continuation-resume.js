@@ -172,10 +172,19 @@ function hydrateRuntimeContinuation({ work, checkpointStore, conversationStore, 
     && event.payload?.tool_name === 'exit_plan_mode' && event.payload.success === true
     && event.payload.metadata?.result_kind === 'plan_mode_transition'
     && event.payload.metadata.plan_mode_cleared === true);
+  // JB-105: count executed computer steps already settled in this turn so restored turns
+  // preserve an accurate remaining step budget after Electron restarts.
+  const priorComputerSteps = captured.turnEvents.filter((event) => {
+    if (event.kind !== 'tool_result') return false;
+    const name = event.payload?.tool_name || event.payload?.tool_id;
+    if (name !== 'computer') return false;
+    const status = event.payload?.metadata?.status;
+    return status !== 'invalid' && status !== 'unavailable' && status !== 'budget';
+  }).length;
   // A saved card: the turn was asking when it paused, even in an Auto chat (idle guard, streak cap).
   const resumesSavedCard = decision && continuation.decision?.kind === 'approval';
   return Object.freeze({ userMessageId: captured.userMessageId, assertSourceCurrent, historyView,
-    reserveIdentity, buildMessages, buildResumeFields, planModeExited, resumesSavedCard });
+    reserveIdentity, buildMessages, buildResumeFields, planModeExited, resumesSavedCard, priorComputerSteps });
 }
 
 function pausedOutcome(managed, providerSettled) {

@@ -474,14 +474,14 @@
   // id unique.
   function renderMonitor(viewModel, options = {}) {
     if (!viewModel || !viewModel.childCount) {
-      return { header: `<div class="subagent-monitor-header">${headerActions()}</div>`, runsHeader: activity.runsHeader(viewModel), backHeader: activity.backHeader(), body: emptyBody(), footer: '' };
+      return { header: `<div class="subagent-monitor-header">${headerActions()}</div>`, helpersHeader: activity.helpersHeader(viewModel), runsHeader: activity.runsHeader(viewModel), backHeader: activity.backHeader(), body: emptyBody(), footer: '' };
     }
     const idSuffix = String(options.idSuffix || '');
     const parts = options.page === 'detail'
-      ? { header: renderDetailHeader(), body: renderDetailBody(viewModel, idSuffix, options.transcriptKeys), footer: renderDetailFooter(viewModel, idSuffix) + (viewModel.selected && !viewModel.selected.terminal ? activity.messageBox(idSuffix) : '') }
+      ? { header: renderDetailHeader(), body: renderDetailBody(viewModel, idSuffix, options.transcriptKeys), footer: renderDetailFooter(viewModel, idSuffix) + (viewModel.selected && !viewModel.selected.terminal ? activity.messageBox(idSuffix, viewModel.selected) : '') }
       : { header: renderTreeHeader(viewModel, idSuffix), body: renderTreeBody(viewModel), footer: renderTreeFooter(viewModel) };
-    // The panel paints runsHeader (opened from Runs) or backHeader (a chat row, Session); the dock's aside paints header.
-    return { ...parts, runsHeader: activity.runsHeader(viewModel), backHeader: activity.backHeader() };
+    // The panel paints helpersHeader (from Helpers list), runsHeader (legacy Runs), or backHeader (chat row / Session); the dock's aside paints header.
+    return { ...parts, helpersHeader: activity.helpersHeader(viewModel), runsHeader: activity.runsHeader(viewModel), backHeader: activity.backHeader() };
   }
 
   // Keep unchanged nodes (including selected live text) through activity frames.
@@ -506,6 +506,7 @@
         if (selected && current.classList.contains('subagent-answer') && current.contains(selected)) return;
         for (const attribute of [...current.attributes]) if (!next.hasAttribute(attribute.name)) current.removeAttribute(attribute.name);
         for (const attribute of [...next.attributes]) if (current.getAttribute(attribute.name) !== attribute.value) current.setAttribute(attribute.name, attribute.value);
+        if (current.nodeName === 'TEXTAREA' && current.hasAttribute('data-subagent-message')) return;
         patch(current, next);
       });
       previous.slice(incoming.childNodes.length).forEach((node) => node.remove());
@@ -518,8 +519,10 @@
     const page = body?.getAttribute?.('data-subagent-page');
     const scrollTop = Number(body?.scrollTop || 0);
     const active = host?.ownerDocument?.activeElement;
-    const focusAttribute = ['data-inv-collapsible', 'data-subagent-select', 'data-subagent-back', 'data-subagent-runs-back', 'data-subagent-panel-back', 'data-subagent-stop', 'data-subagent-close', 'data-subagent-copy'].find((name) => host?.contains?.(active) && active?.hasAttribute?.(name));
+    const focusAttribute = ['data-inv-collapsible', 'data-subagent-select', 'data-subagent-back', 'data-subagent-runs-back', 'data-subagent-panel-back', 'data-subagent-stop', 'data-subagent-close', 'data-subagent-copy', 'data-subagent-message', 'data-subagent-message-send'].find((name) => host?.contains?.(active) && active?.hasAttribute?.(name));
     const focusedId = focusAttribute ? active.getAttribute(focusAttribute) : null;
+    const prevInput = host?.querySelector?.('textarea[data-subagent-message]');
+    const draftState = prevInput ? { id: prevInput.getAttribute('data-subagent-message'), value: prevInput.value, start: prevInput.selectionStart, end: prevInput.selectionEnd } : null;
     const open = new Set([...(host?.querySelectorAll?.('[data-inv-collapsible][aria-expanded="true"]') || [])]
       .map((el) => el.getAttribute('data-inv-collapsible')));
     write();
@@ -537,6 +540,13 @@
       }
 
     }
+    const nextInput = host?.querySelector?.('textarea[data-subagent-message]');
+    if (nextInput && draftState && nextInput.getAttribute('data-subagent-message') === draftState.id && nextInput.value !== draftState.value) {
+      nextInput.value = draftState.value;
+      if (focusAttribute === 'data-subagent-message' && typeof nextInput.setSelectionRange === 'function') {
+        try { nextInput.setSelectionRange(draftState.start, draftState.end); } catch { /* ignore */ }
+      }
+    }
     const focusTarget = focusAttribute && [...host.querySelectorAll(`[${focusAttribute}]`)].find((el) => el.getAttribute(focusAttribute) === focusedId);
     if (focusTarget && focusTarget !== host.ownerDocument.activeElement) focusTarget.focus?.({ preventScroll: true });
     if (nextBody && nextBody.getAttribute('data-subagent-page') === page) nextBody.scrollTop = scrollTop;
@@ -544,8 +554,12 @@
 
   return {
     copyAnswer,
+    helperRowData: activity.helperRowData,
     helperRuns: activity.helperRuns,
+    helpersHeader: activity.helpersHeader,
     inlineSummaryMarkup,
+    readHelperRuns: activity.readHelperRuns,
+    renderHelpersList: activity.renderHelpersList,
     renderLiveSummary,
     renderMonitor,
     renderTerminalSummary,

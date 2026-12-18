@@ -227,25 +227,58 @@ test('a picture shows as an image fitted to the width with its name as alt; not 
   assert.equal(column(h).querySelector('.team-preview__meta').textContent, 'site');
 });
 
-test('a file row\'s menu: Open preview, Copy path, Copy name through the inventory context menu', async (t) => {
+test('file, folder, and empty-area menus: expanded file actions, folder Expand/Collapse, and empty-area Refresh/Collapse all', async (t) => {
   const { h } = await openTree(t, { projectFileRead: (p) => textRead(p.path, 'z') });
   const zeta = rowOf(h, 'zeta.txt');
   zeta.focus();
   key(h, zeta, 'F10', { shiftKey: true });
   const items = () => [...h.window.document.querySelectorAll('.inv-context-menu [role="menuitem"]')];
-  assert.deepEqual(items().map((el) => el.textContent.trim()), ['Open preview', 'Copy path', 'Copy name']);
-  items()[1].click();
+  assert.deepEqual(items().map((el) => el.textContent.trim()), ['Open preview', 'Edit', 'Copy path', 'Copy name', 'Ask Jenny about this file']);
+  items()[2].click();
   await flush();
   assert.deepEqual(h.copied, ['zeta.txt']);
   assert.equal(column(h).querySelector('.team-copied').textContent, 'Path copied');
+
+  // With saveFile available, Download joins the file menu; Ask Jenny falls back to copying @path when no composer is open.
+  const saved = [];
+  h.window.jennyShell.dialog = { saveFile: async (opts) => { saved.push(opts); return { path: 'D:/scratch/zeta.txt' }; } };
+  rowOf(h, 'zeta.txt').dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+  assert.deepEqual(items().map((el) => el.textContent.trim()), ['Open preview', 'Edit', 'Download', 'Copy path', 'Copy name', 'Ask Jenny about this file']);
+  items()[2].click();
+  await flush();
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].defaultName, 'zeta.txt');
+  assert.equal(saved[0].content, 'z');
+
+  rowOf(h, 'zeta.txt').dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+  items()[5].click();
+  await flush();
+  assert.equal(h.copied[h.copied.length - 1], '@zeta.txt');
+
+  // Folder row menu via ContextMenu key: Expand, New file…, Upload…, Copy path, Copy name, Refresh, Collapse all.
+  const site = rowOf(h, 'site');
+  site.focus();
+  key(h, site, 'ContextMenu');
+  assert.deepEqual(items().map((el) => el.textContent.trim()), ['Expand', 'New file…', 'Upload…', 'Copy path', 'Copy name', 'Refresh', 'Collapse all']);
+  assert.equal(items()[6].disabled, true, 'Collapse all disabled when nothing is expanded');
+  items()[0].click();
+  await flush();
+  assert.equal(rowOf(h, 'site').getAttribute('aria-expanded'), 'true');
+
+  // Right-click empty tree area: New file…, Upload…, Refresh, Collapse all (now enabled).
+  const treeHost = column(h).querySelector('[data-team-files-part="tree"]');
+  treeHost.dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 12, clientY: 12 }));
+  assert.deepEqual(items().map((el) => el.textContent.trim()), ['New file…', 'Upload…', 'Refresh', 'Collapse all']);
+  assert.equal(items()[3].disabled, false);
+  items()[3].click();
+  await flush();
+  assert.equal(rowOf(h, 'site').getAttribute('aria-expanded'), 'false');
+
+  // Open preview from file menu still opens the file.
   rowOf(h, 'zeta.txt').dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
   items()[0].click();
   await flush();
   assert.equal(column(h).querySelector('.team-preview__name').textContent, 'zeta.txt');
-  // A folder row has no menu.
-  act(h, 'back').click();
-  key(h, rowOf(h, 'site'), 'ContextMenu');
-  assert.equal(items().length, 0);
 });
 
 test('Open in workspace panel: the tree and the file side by side in a wider panel; Esc closes it and the focus returns', async (t) => {
@@ -414,4 +447,151 @@ test('L33: the toast stays while the pointer is over it or it has the focus, the
   files.say(host, 'One');
   files.say(host, 'Two');
   assert.equal(host.querySelectorAll('.team-copied').length, 1, 'a new toast replaces the one there');
+});
+
+test('C12: filename filter filters nested rows while keeping focus, Escape clears, and Collapse all folds expanded folders', async (t) => {
+  const { h } = await openTree(t);
+  const filter = column(h).querySelector('[data-ftree-filter="true"]');
+  const collapse = column(h).querySelector('[data-ftree-action="collapse-all"]');
+  assert.ok(filter && collapse, 'filter input and Collapse all button render in tree header');
+  assert.equal(collapse.disabled, true);
+  filter.focus();
+  filter.value = 'app';
+  filter.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  assert.equal(active(h), filter, 'typing in filter preserves input focus');
+  assert.deepEqual(rows(h).map((el) => el.dataset.ftreePath), ['site', 'site/js', 'site/js/app.js']);
+  filter.value = 'no-such-file';
+  filter.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  assert.equal(rows(h).length, 0);
+  assert.equal(column(h).querySelector('.team-ftree__state').textContent, 'No matching files.');
+  key(h, filter, 'Escape');
+  assert.equal(filter.value, '');
+  assert.deepEqual(rows(h).map((el) => el.dataset.ftreePath), ['site', 'README.md', 'zeta.txt']);
+  rowOf(h, 'site').click();
+  assert.equal(collapse.disabled, false);
+  collapse.click();
+  assert.equal(rowOf(h, 'site').getAttribute('aria-expanded'), 'false');
+  assert.equal(collapse.disabled, true);
+});
+
+test('C11: file pane mounts rendererPanelCodeActions and rendererPanelCodeFind, and cleans up on back/close', async (t) => {
+  const { h } = await openTree(t, { projectFileRead: (p) => textRead(p.path, 'const alpha = 1;\nconst beta = 2;\nconst alpha2 = 3;\n') });
+  rowOf(h, 'zeta.txt').click();
+  await flush();
+  const body = column(h).querySelector('[data-team-files-part="body"]');
+  assert.ok(column(h).querySelector('.panel-code-ask'), 'panelCodeActions chip attached');
+  const asked = [];
+  column(h).addEventListener('team:ask-jenny', (ev) => { ev.preventDefault(); asked.push(ev.detail); });
+  body.dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 8, clientY: 8 }));
+  const items = () => [...h.window.document.querySelectorAll('.inv-context-menu [role="menuitem"]')];
+  assert.deepEqual(items().map((el) => el.textContent.trim()), ['Copy', 'Copy with line numbers', 'Copy path', 'Ask Jenny about this file']);
+  items()[2].click();
+  await flush();
+  assert.deepEqual(h.copied, ['zeta.txt']);
+  body.dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 8, clientY: 8 }));
+  items()[3].click();
+  await flush();
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].path, 'zeta.txt');
+  // Ctrl+F opens inline find bar and counts matches; Back to files disposes cleanly.
+  key(h, body, 'f', { ctrlKey: true });
+  const findInput = column(h).querySelector('.panel-code-find-input');
+  assert.ok(findInput, 'Ctrl+F opens panel-code-find');
+  findInput.value = 'alpha';
+  findInput.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  key(h, findInput, 'Enter');
+  assert.equal(column(h).querySelector('.panel-code-find-count').textContent, '1 of 2');
+  act(h, 'back').click();
+  await flush();
+  assert.equal(column(h).querySelector('.panel-code-find'), null, 'find bar disposed on back');
+  assert.equal(column(h).querySelector('.panel-code-ask'), null, 'ask chip disposed on back');
+});
+
+test('C11: file pane Download (text & image), clickable image viewer, and .team-fimg right-click menu', async (t) => {
+  const answers = {
+    'zeta.txt': textRead('zeta.txt', 'hello download'),
+    'README.md': { ok: true, path: 'README.md', size: 12, image: { mime: 'image/png', data_base64: 'iVBORw==' } },
+    'site/index.html': { ok: true, path: 'site/index.html', size: 12, image: { mime: 'image/gif', data_base64: 'R0lGOD==' } },
+  };
+  const { h } = await openTree(t, { projectFileRead: (p) => answers[p.path] });
+  const saved = [];
+  const viewed = [];
+  const prevViewer = globalThis.rendererImageViewerController;
+  globalThis.rendererImageViewerController = { open: (opts) => { viewed.push(opts); return Promise.resolve(true); } };
+  t.after(() => { if (prevViewer === undefined) delete globalThis.rendererImageViewerController; else globalThis.rendererImageViewerController = prevViewer; });
+
+  // Text download fails soft when dialog.saveFile is absent, then saves when present.
+  rowOf(h, 'zeta.txt').click();
+  await flush();
+  act(h, 'download').click();
+  await flush();
+  assert.equal(column(h).querySelector('.team-copied').textContent, 'Could not download this file.');
+  h.window.jennyShell.dialog = { saveFile: async (opts) => { saved.push(opts); return { path: 'D:/scratch/' + opts.defaultName }; } };
+  act(h, 'download').click();
+  await flush();
+  assert.equal(saved.length, 1);
+  assert.deepEqual([saved[0].defaultName, saved[0].content], ['zeta.txt', 'hello download']);
+
+  // PNG image: click opens viewer with save-as + copy; right-click shows View image, Copy, Download.
+  act(h, 'back').click();
+  rowOf(h, 'README.md').click();
+  await flush();
+  column(h).querySelector('[data-team-files-action="view-image"]').click();
+  assert.equal(viewed.length, 1);
+  assert.deepEqual(Object.keys(viewed[0].items[0].actions).sort(), ['copy', 'save-as']);
+  await viewed[0].items[0].actions['save-as']();
+  assert.equal(saved.length, 2);
+  assert.equal(saved[1].encoding, 'base64');
+  column(h).querySelector('.team-fimg').dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 6, clientY: 6 }));
+  const items = () => [...h.window.document.querySelectorAll('.inv-context-menu [role="menuitem"]')];
+  assert.deepEqual(items().map((el) => el.textContent.trim()), ['View image', 'Copy', 'Download']);
+
+  // GIF image: viewer and right-click omit Copy.
+  act(h, 'back').click();
+  rowOf(h, 'site').click();
+  rowOf(h, 'site/index.html').click();
+  await flush();
+  column(h).querySelector('[data-team-files-action="view-image"]').click();
+  assert.deepEqual(Object.keys(viewed[1].items[0].actions), ['save-as']);
+  column(h).querySelector('.team-fimg').dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 6, clientY: 6 }));
+  assert.deepEqual(items().map((el) => el.textContent.trim()), ['View image', 'Download']);
+});
+
+test('RC-07: Files tree menus cover New file/Upload/View in Changes for writers, disabled-with-reason for readers, and unavailable hosts', async (t) => {
+  const viewedChanges = [];
+  const { h } = await openTree(t, { projectFileRead: (p) => textRead(p.path, 'abc') });
+  const el = h.window.document.createElement('div');
+  h.window.document.body.appendChild(el);
+  const items = () => [...h.window.document.querySelectorAll('.inv-context-menu [role="menuitem"]')];
+  const rclick = (node) => node.dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 8, clientY: 8 }));
+  let mayWrite = true;
+  const p2 = panes.createPane({ el, teamId: OTHER, projectId: P1, projectName: 'Alpha',
+    call: async (m, payload) => (m === 'projectFiles' ? page(ENTRIES) : textRead(payload.path, 'abc')), mode: 'column',
+    writes: { mayWrite: () => mayWrite, online: () => true }, onViewChanges: (path) => viewedChanges.push(path) });
+  t.after(() => { p2.dispose(); el.remove(); });
+  await flush();
+  rclick(rowOf(h, 'zeta.txt', el));
+  assert.ok(items().some((i) => i.dataset.value === 'view-changes' && !i.disabled), 'writer file menu has View in Changes');
+  items().find((i) => i.dataset.value === 'view-changes').click();
+  assert.deepEqual(viewedChanges, ['zeta.txt']);
+  rclick(rowOf(h, 'site', el));
+  items().find((i) => i.dataset.value === 'new-file').click();
+  assert.equal(h.modal('[data-team-files-new="path"]').value, 'site/', 'folder New file prefills folder prefix');
+  h.modal('[data-step-modal-action="cancel"]').click();
+  mayWrite = false;
+  rclick(rowOf(h, 'zeta.txt', el));
+  const editItem = items().find((i) => i.dataset.value === 'edit');
+  assert.ok(editItem && editItem.disabled && /Only writers/.test(editItem.textContent), 'reader Edit is disabled with reason');
+  rclick(rowOf(h, 'site', el));
+  for (const val of ['new-file', 'upload']) assert.ok(items().find((i) => i.dataset.value === val && i.disabled && /Only writers/.test(i.textContent)), 'reader ' + val + ' disabled with reason');
+  const uEl = h.window.document.createElement('div');
+  h.window.document.body.appendChild(uEl);
+  const p3 = panes.createPane({ el: uEl, teamId: OTHER, projectId: P1, projectName: 'Alpha',
+    call: async () => ({ ok: false, error: { code: '', reason: 'team_project_files_unavailable' } }), mode: 'column',
+    writes: { mayWrite: () => true, online: () => true }, onViewChanges: () => {} });
+  t.after(() => { p3.dispose(); uEl.remove(); });
+  await flush();
+  uEl.querySelector('[data-team-files-part="tree"]').dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 8, clientY: 8 }));
+  const uItems = items();
+  assert.deepEqual([uItems.find((i) => i.dataset.value === 'new-file').disabled, uItems.find((i) => i.dataset.value === 'upload').disabled, uItems.find((i) => i.dataset.value === 'refresh').disabled], [true, true, false]);
 });

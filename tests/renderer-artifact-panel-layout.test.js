@@ -495,12 +495,12 @@ describe('Artifact Panel V3 layout', () => {
     );
     assert.equal(CSS.rulesMatching(/\.artifact-output-toolbar/).length, 0, 'no fake "Output" toolbar row');
     assertDeclares(CSS, '.artifact-output-body', { overflow: 'auto' }); // scrolling stays on the body
-    assertDeclares(CSS, '.artifact-output-line--add', { background: /var\(--widget-tool-success-color\) 9%/ });
-    assertDeclares(CSS, '.artifact-output-line--remove', { background: /var\(--widget-tool-error-color\) 9%/ });
+    assertDeclares(CSS, '.artifact-output-line--add', { background: /var\(--tl-status-ok\) 9%/ });
+    assertDeclares(CSS, '.artifact-output-line--remove', { background: /var\(--tl-status-error\) 9%/ });
     assertDeclares(CSS, '.artifact-output-line--hunk', { background: /var\(--accent-cyan\) 7%/ });
-    assertDeclares(CSS, '.artifact-output-body .diff-line-add .diff-content', { color: /^color-mix\(in srgb, var\(--widget-tool-success-color\) 76%/ });
-    assertDeclares(CSS, '.artifact-output-body .diff-line-remove .diff-content', { color: /^color-mix\(in srgb, var\(--widget-tool-error-color\) 76%/ });
-    assertDeclares(CSS, '.artifact-review-panel:not(.artifact-panel-nowrap) .artifact-output-body .diff-hunk', { 'min-width': '0' });
+    assert.equal(CSS.rulesFor('.artifact-output-body .diff-line-add .diff-content').length, 0, 'structured diffs keep shared syntax colors');
+    assert.equal(CSS.rulesFor('.artifact-output-body .diff-line-remove .diff-content').length, 0, 'structured diffs keep shared syntax colors');
+    assertDeclares(CSS, '.artifact-review-panel:not(.artifact-panel-nowrap) .artifact-output-body .diff-line', { 'min-width': '0' });
     assertDeclares(CSS, '.artifact-panel-v3 .artifact-panel-v2-scroll:has(.artifact-output-viewer)', { overflow: 'hidden' });
   });
 

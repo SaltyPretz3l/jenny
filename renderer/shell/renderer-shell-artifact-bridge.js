@@ -535,6 +535,9 @@
         void Promise.resolve(lazy.open({ sessionId: String(sidePanel.getSessionId() || ''), focus: false })).catch(() => {});
         return true;
       }
+      if (mode === 'subagents') {
+        rails?.ensureSubagentRail?.();
+      }
       surface.openArtifactRail?.(mode, { focus: false, userAsked: true }); // row 204: a rail icon, a tab or a menu entry asked
       surface.renderArtifactReviewPanel?.();
       return true;
@@ -543,6 +546,7 @@
     // not a fresh open. Notes still goes through its entry, which loads the rail's modules.
     function resumeRailMode(mode) {
       if (mode === 'notes') return openRailMode(mode);
+      if (mode === 'subagents') rails?.ensureSubagentRail?.();
       const surface = ensureArtifactSurface();
       if (!surface) return false;
       surface.openArtifactRail?.(mode, { focus: false, userAsked: true });

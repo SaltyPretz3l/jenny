@@ -35,8 +35,6 @@
 }
 @keyframes image-viewer-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes image-viewer-spin { to { transform: rotate(360deg); } }
-/* The app's delegated tooltip otherwise sits below the viewer. */
-body:has(#imageViewer) .inv-tooltip { z-index: calc(var(--z-overlay) + 8); }
 
 .image-viewer-header {
   grid-column: 1 / -1;

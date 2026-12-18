@@ -1,15 +1,6 @@
 /* Team tab: a project's Changes in the conversation's side column (row 223 Phase 6, spec TEAM_PROJECT_CHANGES_SPEC section 3).
- *
- * The host keeps a copy of each project file before it changes and lists those changes: who asked, who allowed, when. This
- * pane draws that list (`projectChangesList`) newest first, "This chat" or "Project", and one change at a time (D1 A): a row
- * replaces the list with the change's head, its by-line and the chat's diff look (renderer-diff-hunks-render.js), and Back
- * returns to the list at its scroll position without a new read. Revert (D2 B) asks in the app's confirm dialog, then calls
- * `projectChangeRevert`; any writer may (D3 A), and the host decides whether this change can still be put back. A revert is
- * a change itself, so it shows in the list.
- *
- * Reads happen on open, on a `changes` push for this project (`listen`), after a revert and on Try again; never on a timer.
- * A token drops an answer that a newer read superseded, and everything after `dispose()`. Host text (paths, titles, names,
- * error sentences) is escaped and `dir="auto"`, never markup, and is never logged. Lazy with the Team tab's column. */
+ * Draws `projectChangesList` newest first ("This chat" or "Project", cached per scope to avoid scope-switch repaint flashes),
+ * single-change diffs (`renderer-file-diff-view.js`), and confirmed Revert (`projectChangeRevert`). Host text is escaped and `dir="auto"`. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-team-chat-writes'));
@@ -24,16 +15,30 @@
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
     || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   let nodeButton;
+  let nodeField;
   const inv = () => globalThis.inventory || {};
-  const actionButton = (o) => (inv().actionButton || nodeButton || (nodeButton = require('../inventory/action-button')))(o);
+  const actionButtonFn = () => inv().actionButton || nodeButton || (nodeButton = require('../inventory/action-button'));
+  const actionButton = (o) => actionButtonFn()(o);
+  const textFieldFn = () => inv().textField || globalThis.inventoryTextField || nodeField || (nodeField = lazy('inventoryTextField', '../inventory/text-field'));
+  const textFieldHtml = (o) => { const fn = textFieldFn(); return typeof fn === 'function' ? fn(o) : ''; };
+  const menuApiOf = (o) => (o && o.contextMenu) || inv().contextMenu || globalThis.inventoryContextMenu || lazy('inventoryContextMenu', '../inventory/context-menu');
   function lazy(global, file) { if (globalThis[global]) return globalThis[global]; try { return require(file); } catch (_error) { return null; } }
-  // The inventory's segmented control: the app's global (a function), or under Node the module's.
-  function segmentedHtml(opts) {
-    if (typeof inv().segmentedControl === 'function') return inv().segmentedControl(opts);
-    const m = lazy('inventorySegmentedControl', '../inventory/segmented-control');
-    if (typeof m === 'function') return m(opts); // the module exports the function itself
-    return m && typeof m.segmentedControl === 'function' ? m.segmentedControl(opts) : '';
+  function buildUnifiedPatch(path, hunks) {
+    const list = Array.isArray(hunks) ? hunks : [];
+    if (!path || !list.length) return '';
+    const out = ['--- a/' + path, '+++ b/' + path];
+    for (const h of list) {
+      out.push('@@ -' + (h.oldStart ?? 0) + ',' + (h.oldLines ?? 0) + ' +' + (h.newStart ?? 0) + ',' + (h.newLines ?? 0) + ' @@');
+      for (const line of Array.isArray(h.lines) ? h.lines : []) out.push(String(line));
+    }
+    return out.join('\n') + '\n';
   }
+  function segmentedApi() {
+    if (typeof inv().segmentedControl === 'function') return inv().segmentedControl;
+    const m = lazy('inventorySegmentedControl', '../inventory/segmented-control');
+    return typeof m === 'function' ? m : (m && typeof m.segmentedControl === 'function' ? m.segmentedControl : null);
+  }
+  const segmentedHtml = (opts) => { const fn = segmentedApi(); return fn ? fn(opts) : ''; };
 
   const BACK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>'; // the Files pane's Back glyph
   const PERSON = new Set(['revert', 'inline_edit', 'upload']); // a member's own change: no asked or allowed part
@@ -130,53 +135,97 @@
     const { el, teamId, projectId, sessionId } = o;
     const doc = el.ownerDocument;
     const segId = 'team-changes-scope-' + (panes += 1);
+    const filterId = 'team-changes-filter-' + panes;
     const me = () => (typeof o.me === 'function' ? str(o.me()) : '');
     const errorText = (error) => (typeof o.errorText === 'function' ? str(o.errorText(error)) : '');
     const project = () => (typeof o.projectName === 'function' && o.projectName()) || jt('team.projects.unnamed', 'A project');
     const lineOf = (scope) => ({ me: me(), nameOf: o.nameOf, timeText: o.timeText, scope, sessionId });
-    const live = { scope: 'session', view: 'list', disposed: false, listToken: 0, changeToken: 0, listTop: 0, changeId: '', after: null, busy: false, announce: '', alert: '' };
-    const list = { status: 'idle', changes: [], more: false, paging: false, moreError: null, error: null, stale: false };
+    const live = { scope: 'session', view: 'list', disposed: false, listToken: 0, changeToken: 0, listTop: 0, changeId: '', after: null, busy: false, announce: '', alert: '', filter: '' };
+    const emptyList = () => ({ status: 'idle', changes: [], more: false, paging: false, moreError: null, error: null, stale: false });
+    const scopes = { session: emptyList(), project: emptyList() };
+    let list = scopes.session;
     const one = { status: 'idle', answer: null, error: null, hint: null };
-    let drawn = '';
-
+    let drawn = '', codeActionsApi = null, codeFindApi = null;
+    const diffDetachers = [];
     const part = (name) => el.querySelector('[data-team-changes-part="' + name + '"]');
     const withScope = (extra) => ({ team_id: teamId, project_id: projectId, ...extra });
-    async function ask(method, payload) {
-      try { return await call(method, payload); } catch (_error) { return null; }
-    }
     const call = typeof o.call === 'function' ? o.call : async () => null;
+    const ask = async (method, payload) => { try { return await call(method, payload); } catch (_error) { return null; } };
     const failure = (answer) => (answer && answer.error) || { reason: '' };
+    const writeClipboard = (text) => {
+      if (typeof o.writeClipboard === 'function') return Promise.resolve(o.writeClipboard(text));
+      const win = doc.defaultView || globalThis;
+      const clip = win.jennyShell?.clipboard || win.navigator?.clipboard;
+      return clip && typeof clip.writeText === 'function' ? clip.writeText(String(text)) : Promise.reject(new Error('Clipboard unavailable'));
+    };
+    const showToast = (msg) => {
+      if (typeof o.showToast === 'function') { o.showToast(msg); return; }
+      const files = lazy('rendererTeamProjectFiles', './renderer-team-project-files');
+      if (files && typeof files.say === 'function') { files.say(el, msg); return; }
+      (doc.defaultView || globalThis).rendererSuggestedChangesHost?.showToastMessage?.(msg);
+    };
+    const copyWithToast = (text, okMsg) => Promise.resolve().then(() => writeClipboard(text))
+      .then(() => showToast(okMsg), () => showToast(jt('panelCode.copyFailed', 'Couldn’t copy')));
+    const insertIntoComposer = (payload) => {
+      if (typeof o.insertIntoComposer === 'function') return o.insertIntoComposer(payload);
+      const ins = lazy('rendererComposerInsert', '../chat/renderer-composer-insert');
+      const teamInput = () => el.closest?.('.team-conv')?.querySelector('.team-conv__box .team-composer__input, .team-composer__input') || null;
+      if (ins?.createComposerInsert && ins.createComposerInsert({ documentRef: doc, getInput: teamInput }).insertIntoComposer(payload)) return true;
+      return ins?.insertIntoComposer ? ins.insertIntoComposer(payload) : false;
+    };
+    const openInFiles = (path, line) => {
+      if (!path) return;
+      if (typeof o.onOpenFile === 'function') { o.onOpenFile(path, line); return; }
+      lazy('rendererTeamProjectFiles', './renderer-team-project-files')?.open?.({ from: el, teamId, projectId, path, projectName: project(), line });
+    };
+    function detachDiffActions() { while (diffDetachers.length) { try { diffDetachers.pop()(); } catch (_error) { /* ignore */ } } }
+    function attachDiffActions(answer) {
+      const diffBody = el.querySelector('.file-diff-body');
+      if (!diffBody) return;
+      const path = str(answer.change && answer.change.path);
+      const caMod = o.panelCodeActions || lazy('rendererPanelCodeActions', '../features/renderer-panel-code-actions');
+      if (!codeActionsApi && caMod?.createPanelCodeActions) codeActionsApi = caMod.createPanelCodeActions({ documentRef: doc, jt, contextMenu: menuApiOf(o), actionButton: actionButtonFn(), writeClipboard, insertIntoComposer, showToast });
+      if (codeActionsApi?.attach) diffDetachers.push(codeActionsApi.attach(diffBody, { kind: 'diff', getPath: () => path,
+        getLanguageId: (rowEl) => rowEl?.querySelector?.('.diff-content[data-language-id]')?.getAttribute('data-language-id') || '',
+        copyDiff: () => buildUnifiedPatch(path, answer.diff && answer.diff.hunks), openFileAtLine: (line) => openInFiles(path, line) }));
+      const cfMod = o.panelCodeFind || lazy('rendererPanelCodeFind', '../features/renderer-panel-code-find');
+      if (!codeFindApi && cfMod?.createPanelCodeFind) codeFindApi = cfMod.createPanelCodeFind({ documentRef: doc, windowRef: doc.defaultView || globalThis, jt, textField: textFieldFn(), actionButton: actionButtonFn() });
+      const handle = codeFindApi?.attach?.(diffBody, { rowSelector: '.diff-line', textSelector: '.diff-content' });
+      if (handle?.detach) diffDetachers.push(handle.detach);
+    }
 
     // ---------------------------------------------------------- reads
 
-    function resetList(scope) {
+    function selectScope(scope) {
       live.scope = scope;
+      live.filter = '';
       live.listToken += 1;
-      Object.assign(list, { status: 'idle', changes: [], more: false, paging: false, moreError: null, error: null, stale: false });
+      list = scopes[scope];
     }
     // `quiet`: a read behind a list already drawn keeps it on screen. `before`: the next page, appended.
     async function loadList({ quiet = false, before = '' } = {}) {
       const mine = (live.listToken += 1);
       const scope = live.scope;
-      list.moreError = null;
-      list.paging = Boolean(before);
-      if (!before && !(quiet && list.status === 'ready')) list.status = 'loading';
+      const target = scopes[scope];
+      target.moreError = null;
+      target.paging = Boolean(before);
+      if (!before && !(quiet && target.status === 'ready')) target.status = 'loading';
       if (live.view === 'list') draw();
       const payload = withScope({ scope, ...(scope === 'session' ? { session_id: sessionId } : {}), ...(before ? { before } : {}) });
       const answer = await ask('projectChangesList', payload);
       if (live.disposed || mine !== live.listToken) return;
-      list.paging = false;
+      target.paging = false;
       if (answer && answer.ok === true && Array.isArray(answer.changes)) {
         const rows = answer.changes.filter(valid);
-        const have = new Set(before ? list.changes.map((c) => c.snapshot_id) : []);
-        list.changes = before ? list.changes.concat(rows.filter((c) => !have.has(c.snapshot_id))) : rows;
-        Object.assign(list, { status: 'ready', more: answer.more === true, error: null, stale: false });
+        const have = new Set(before ? target.changes.map((c) => c.snapshot_id) : []);
+        target.changes = before ? target.changes.concat(rows.filter((c) => !have.has(c.snapshot_id))) : rows;
+        Object.assign(target, { status: 'ready', more: answer.more === true, error: null, stale: false });
       } else if (before) {
-        list.moreError = failure(answer);
-      } else if (quiet && list.status === 'ready') {
-        list.stale = true; // the old list stays; the next open reads again
+        target.moreError = failure(answer);
+      } else if (quiet && target.status === 'ready') {
+        target.stale = true; // the old list stays; the next open reads again
       } else {
-        Object.assign(list, { status: 'failed', error: failure(answer) });
+        Object.assign(target, { status: 'failed', error: failure(answer) });
       }
       if (live.view === 'list') draw();
     }
@@ -209,6 +258,13 @@
           + escapeHtml(folderOf(c.path) || project()) + '</span>' + stat + '</span><span class="team-change__by" dir="auto">' + escapeHtml(byLine(c, lineOf(live.scope))) + '</span>' }) + '</div>';
     }
 
+    function listRowsHtml() {
+      const needle = live.filter.trim().toLowerCase();
+      const shown = needle ? list.changes.filter((c) => c.path.toLowerCase().includes(needle)) : list.changes;
+      if (!shown.length) return noteHtml(jt('team.changes.filterEmpty', 'No matching file changes.'));
+      return '<div class="team-changes" role="list">' + shown.map(rowHtml).join('') + '</div>';
+    }
+
     function listView() {
       const ready = list.status === 'ready';
       const meta = ready ? jtn('team.changes.count', list.changes.length, {}, '{count} file change', '{count} file changes') : '';
@@ -221,12 +277,15 @@
         body = stateHtml(live.scope === 'project' ? jt('team.changes.emptyProject', 'No files changed in this project yet') : jt('team.changes.emptySession', 'No files changed in this chat yet'),
           jt('team.changes.emptyMore', 'When Jenny or a teammate changes a project file, it shows here with a way to put it back.'));
       } else {
+        const filterBox = '<div class="team-changes__filter-wrap">' + textFieldHtml({ id: filterId, className: 'team-changes__filter', value: live.filter,
+          placeholder: jt('team.changes.filterPlaceholder', 'Filter by filename…'), ariaLabel: jt('team.changes.filterLabel', 'Filter changes by filename'),
+          spellcheck: false, dataset: { 'changes-filter': 'true' } }) + '</div>';
         const more = list.more ? (list.moreError ? noteHtml(errorText(list.moreError), 'alert') : '')
           + actionButton({ variant: 'secondary', size: 'sm', label: jt('team.changes.more', 'Show older changes'), ariaBusy: list.paging, dataset: { 'changes-action': 'more' } }) : '';
-        body = '<div class="team-changes" role="list">' + list.changes.map(rowHtml).join('') + '</div>' + more
+        body = filterBox + '<div data-team-changes-part="list">' + listRowsHtml() + '</div>' + more
           + '<p class="team-change__keep" dir="auto">' + escapeHtml(jt('team.changes.keep', 'The host keeps a copy of each file before it changes, up to 512 MB for this project; the oldest go first.')) + '</p>';
       }
-      return { head, body, open: '<div class="team-preview__body team-preview__body--tree" tabindex="-1" data-team-changes-part="body">' };
+      return { head, meta, body, open: '<div class="team-preview__body team-preview__body--tree" tabindex="-1" data-team-changes-part="body">' };
     }
 
     // The newest later change of the same file in the loaded list (the list is newest first).
@@ -261,8 +320,17 @@
     }
 
     function diffHtml(answer) {
-      const diff = lazy('rendererDiffHunksRender', '../chat/renderer-diff-hunks-render');
-      if (answer.diff && Array.isArray(answer.diff.hunks) && diff) return '<div class="file-diff-body">' + diff.renderDiffHunks(answer.diff.hunks, escapeHtml, { path: answer.change.path }) + '</div>';
+      const diff = lazy('rendererFileDiffView', '../chat/renderer-file-diff-view');
+      if (answer.diff && Array.isArray(answer.diff.hunks) && diff && typeof diff.buildFileDiffBodyMarkup === 'function') {
+        const hl = lazy('rendererCodeHighlight', '../chat/renderer-code-highlight');
+        const path = str(answer.change && answer.change.path);
+        const status = str((answer.diff && answer.diff.status) || (answer.change && answer.change.status));
+        const languageId = String(hl && typeof hl.getLanguageId === 'function' ? hl.getLanguageId(path) || '' : '');
+        const body = diff.buildFileDiffBodyMarkup({ hunks: answer.diff.hunks, status, languageId,
+          highlight: hl && typeof hl.highlightLine === 'function' ? hl.highlightLine : undefined, escapeHtml, lineNumbers: 'both' });
+        const newFile = typeof diff.isNewFileBody === 'function' && diff.isNewFileBody({ status, hunks: answer.diff.hunks }) ? ' file-diff-body--new-file' : '';
+        return '<div class="file-diff-body' + newFile + '" role="list">' + body + '</div>';
+      }
       switch (answer.diff_reason) {
         case 'cleared': return noteHtml(jt('team.changes.diffCleared', 'The copy of the earlier version was cleared to make room, so the changes cannot be shown.'));
         case 'too_large': return noteHtml(jt('team.changes.diffTooLarge', 'This change is too large to show here.'));
@@ -274,11 +342,16 @@
     function focusOf() {
       const a = doc.activeElement;
       if (!a || !el.contains(a)) return null;
+      if (a.dataset && a.dataset.changesFilter) return { action: 'filter', id: '', start: a.selectionStart, end: a.selectionEnd };
       if (a.dataset && a.dataset.changesAction) return { action: a.dataset.changesAction, id: a.dataset.snapshotId || '' };
       return a.closest && a.closest('.inv-segmented') ? { action: 'scope', id: '' } : { action: 'body', id: '' };
     }
     function refocus(k) {
       if (!k) return;
+      if (k.action === 'filter') {
+        const input = el.querySelector('[data-changes-filter]');
+        if (input) { input.focus({ preventScroll: true }); if (Number.isInteger(k.start) && Number.isInteger(k.end)) try { input.setSelectionRange(k.start, k.end); } catch (_error) { /* ignore */ } return; }
+      }
       const actions = Array.from(el.querySelectorAll('[data-changes-action]'));
       let next = k.action === 'scope' ? el.querySelector('.inv-segmented-option[aria-checked="true"]') : actions.find((b) => b.dataset.changesAction === k.action && (b.dataset.snapshotId || '') === k.id);
       if (!next || next.disabled) next = actions.find((b) => b.dataset.changesAction === 'back') || part('body');
@@ -287,15 +360,28 @@
 
     function draw() {
       if (live.disposed) return;
+      detachDiffActions();
       const keep = focusOf();
       const was = part('body');
       const top = was && drawn === live.view ? was.scrollTop : 0;
       const v = live.view === 'list' ? listView() : changeView();
+      if (live.view === 'list' && drawn === 'list' && part('head') && was) {
+        const metaEl = part('head').querySelector('.team-preview__meta');
+        if (metaEl && metaEl.textContent !== v.meta) metaEl.textContent = v.meta;
+        const seg = el.querySelector('[data-inv-segmented="' + segId + '"]');
+        segmentedApi()?.sync?.(seg, live.scope);
+        if (was.innerHTML !== v.body) was.innerHTML = v.body;
+        was.scrollTop = top;
+        if (keep && keep.action !== 'scope') refocus(keep);
+        if (list.status === 'ready' && live.after) arrive(was);
+        return;
+      }
       el.innerHTML = '<div class="team-preview__head" data-team-changes-part="head">' + v.head + '</div>' + v.open + v.body + '</div>';
       drawn = live.view;
       const body = part('body');
       body.scrollTop = top;
       refocus(keep);
+      if (live.view === 'change' && one.status === 'ready' && one.answer) attachDiffActions(one.answer);
       if (live.view === 'list' && list.status === 'ready' && live.after) arrive(body);
     }
 
@@ -355,7 +441,7 @@
       const result = await ask('projectChangeRevert', withScope({ snapshot_id: c.snapshot_id }));
       if (live.disposed) return;
       live.busy = false;
-      if (result && result.ok === true) { live.announce = jt('team.changes.reverted', 'Reverted {file}.', { file }); live.alert = ''; list.stale = true; } else { live.alert = errorText(failure(result)); live.announce = ''; }
+      if (result && result.ok === true) { live.announce = jt('team.changes.reverted', 'Reverted {file}.', { file }); live.alert = ''; scopes.session.stale = scopes.project.stale = true; } else { live.alert = errorText(failure(result)); live.announce = ''; }
       if (live.view === 'change' && live.changeId === c.snapshot_id) { draw(); await loadChange({ quiet: true }); }
     }
 
@@ -374,7 +460,8 @@
     function onScope(event) {
       const d = event.detail;
       if (!d || d.id !== segId || (d.value !== 'session' && d.value !== 'project') || d.value === live.scope) return;
-      resetList(d.value);
+      selectScope(d.value);
+      if (list.status === 'ready') { draw(); if (list.stale) void loadList({ quiet: true }); return; }
       void loadList();
     }
     // The host says this project's changes moved: this chat's list reads again when the change was here (or the project's), and an open change too.
@@ -391,14 +478,76 @@
       });
     }
     function onPush(event) {
-      if (live.disposed || !isChangesPush(event, teamId, projectId) || list.status === 'idle') return;
+      if (live.disposed || !isChangesPush(event, teamId, projectId)) return;
+      const other = live.scope === 'session' ? 'project' : 'session';
+      if (scopes[other].status === 'ready') scopes[other].stale = true;
+      if (list.status === 'idle') return;
       if (el.hidden) { list.stale = true; return; }
       if (live.scope === 'project' || event.session_id == null || event.session_id === sessionId) soon('list');
       if (live.view === 'change') soon('change');
     }
 
-    el.addEventListener('click', onClick);
-    el.addEventListener('inv-segmented-change', onScope);
+    async function copyChangeDiff(c) {
+      let hunks = one.status === 'ready' && one.answer && one.answer.change?.snapshot_id === c.snapshot_id ? one.answer.diff?.hunks : null;
+      if (!Array.isArray(hunks)) {
+        const answer = await ask('projectChangesList', withScope({ scope: 'project', snapshot_id: c.snapshot_id }));
+        if (live.disposed) return;
+        hunks = answer && answer.ok === true && answer.diff ? answer.diff.hunks : null;
+      }
+      const patch = buildUnifiedPatch(c.path, hunks);
+      if (!patch) { showToast(jt('team.changes.noDiffToCopy', 'No diff available to copy')); return; }
+      await copyWithToast(patch, jt('team.changes.diffCopied', 'Diff copied'));
+    }
+
+    function openRowMenu(row, point) {
+      const api = menuApiOf(o);
+      const c = list.changes.find((item) => item.snapshot_id === row.dataset.snapshotId);
+      if (!c || !api || typeof api.show !== 'function') return;
+      api.show({
+        anchorEl: point ? null : row, anchorX: point ? point.x : 0, anchorY: point ? point.y : 0,
+        rootEl: el, restoreFocusTo: row,
+        ariaLabel: jt('team.changes.rowMenuLabel', 'Actions for {name}', { name: baseName(c.path) }),
+        items: [
+          { value: 'open-diff', label: jt('team.changes.openDiff', 'Open diff'), action: () => openChange(c.snapshot_id, c) },
+          { value: 'open-files', label: jt('team.changes.openInFiles', 'Open in Files'), action: () => openInFiles(c.path) },
+          { value: 'copy-path', label: jt('panelCode.copyPath', 'Copy path'), action: () => void copyWithToast(c.path, jt('team.projectFiles.pathCopied', 'Path copied')) },
+          { value: 'copy-diff', label: jt('panelCode.copyDiff', 'Copy diff'), action: () => void copyChangeDiff(c) },
+          { value: 'ask-jenny', label: jt('team.changes.askAboutChange', 'Ask Jenny about this change'), action: () => { if (insertIntoComposer({ text: '`' + c.path + '` ' }) === false) showToast(jt('panelCode.noComposer', 'Open a chat to ask Jenny')); } },
+        ],
+      });
+    }
+
+    function onInput(event) {
+      const target = event.target;
+      if (!target?.dataset?.changesFilter || !el.contains(target)) return;
+      live.filter = String(target.value || '').slice(0, 200);
+      const slot = part('list');
+      if (slot) slot.innerHTML = listRowsHtml();
+    }
+    function onContextMenu(event) {
+      const row = event.target?.closest?.('[data-changes-action="open"]');
+      if (!row || !el.contains(row)) return;
+      event.preventDefault();
+      openRowMenu(row, { x: event.clientX, y: event.clientY });
+    }
+    function onKeydown(event) {
+      const target = event.target;
+      if (target?.dataset?.changesFilter && el.contains(target) && event.key === 'Escape' && live.filter) {
+        live.filter = ''; target.value = '';
+        const slot = part('list'); if (slot) slot.innerHTML = listRowsHtml();
+        event.preventDefault(); event.stopPropagation();
+        return;
+      }
+      if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return;
+      const row = target?.closest?.('[data-changes-action="open"]');
+      if (!row || !el.contains(row)) return;
+      event.preventDefault();
+      openRowMenu(row, null);
+    }
+    const segApiInit = segmentedApi();
+    const uninstallSeg = !doc.__invSegmentedHandlersInstalled && segApiInit && typeof segApiInit.initSegmentedHandlers === 'function' ? segApiInit.initSegmentedHandlers(el) : null;
+    const listeners = [['click', onClick], ['input', onInput], ['contextmenu', onContextMenu], ['keydown', onKeydown], ['inv-segmented-change', onScope]];
+    for (const [type, fn] of listeners) el.addEventListener(type, fn);
     const off = typeof o.listen === 'function' ? o.listen(onPush) : null;
 
     return {
@@ -409,22 +558,23 @@
         el.setAttribute('aria-label', jt('team.changes.label', 'Changes in {project}', { project: project() }));
         if (typeof a.snapshotId === 'string' && a.snapshotId) { openChange(a.snapshotId, null); return; }
         const fresh = (a.scope === 'session' || a.scope === 'project') && a.scope !== live.scope;
-        if (fresh) resetList(a.scope);
+        if (fresh) selectScope(a.scope);
+        if (typeof a.path === 'string' && a.path) live.filter = '';
         live.changeToken += 1;
         Object.assign(live, { view: 'list', announce: '', alert: '', after: typeof a.path === 'string' && a.path ? { focusPath: a.path } : null });
-        void loadList({ quiet: !fresh });
+        void loadList({ quiet: list.status === 'ready' });
       },
       refresh() {
         if (live.disposed || list.status === 'idle') return;
+        const other = scopes[live.scope === 'session' ? 'project' : 'session'];
+        if (other && other.status === 'ready') other.stale = true;
         void loadList({ quiet: true });
         if (live.view === 'change') void loadChange({ quiet: true });
       },
       /** Esc while a change is open goes back to the list; otherwise false (the column's own Esc closes it). */
       key(event) {
         if (live.disposed || live.view !== 'change' || !writes.isCloseKey(event)) return false;
-        event.preventDefault();
-        back();
-        return true;
+        event.preventDefault(); back(); return true;
       },
       focus() {
         if (live.after && live.after.focusPath) return;
@@ -433,16 +583,16 @@
       },
       dispose() {
         if (live.disposed) return;
-        live.disposed = true;
-        live.listToken += 1;
-        live.changeToken += 1;
-        el.removeEventListener('click', onClick);
-        el.removeEventListener('inv-segmented-change', onScope);
+        live.disposed = true; live.listToken += 1; live.changeToken += 1;
+        detachDiffActions();
+        codeActionsApi?.dispose?.(); codeFindApi?.dispose?.(); codeActionsApi = codeFindApi = null;
+        for (const [type, fn] of listeners) el.removeEventListener(type, fn);
+        if (typeof uninstallSeg === 'function') uninstallSeg();
         if (typeof off === 'function') off();
         el.innerHTML = '';
       },
     };
   }
 
-  return { createChangesPane, byLine, lineParts, revertNote, isChangesPush, SNAPSHOT_PROJECT_MAX_BYTES, SNAPSHOT_KEEP_FILE_MAX_BYTES };
+  return { createChangesPane, byLine, lineParts, revertNote, isChangesPush, buildUnifiedPatch, SNAPSHOT_PROJECT_MAX_BYTES, SNAPSHOT_KEEP_FILE_MAX_BYTES };
 });

@@ -25,7 +25,7 @@
   padding-inline-end: 4px;
   padding-inline-start: 8px;
   border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
-  border-radius: 999px;
+  border-radius: var(--radius-base);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   color: var(--text-secondary);
   font-size: var(--font-size-caption);

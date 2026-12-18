@@ -92,15 +92,92 @@ test('D7: a writer who did not ask the latest turn is refused; a project admin m
   assert.equal(calls.length, 1);
 });
 
-test('a prompt with attachments is not redone (the restart would drop them)', BOUNDED, async (t) => {
+test('D6: regenerate and edit_resend carry original stored attachments; missing attachments fail closed', BOUNDED, async (t) => {
+  const fs = require('node:fs');
   const s = await setup(t);
   const store = s.h.backend.sessionStore;
-  assert.ok(store.appendMessage(s.sP, { id: 'message_q', role: 'user', content: 'see the file',
-    attachments: [{ id: 'att_1', name: 'a.png', mime: 'image/png' }], author: { kind: 'member', member_id: s.member('carl') } }));
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  const imgUp = s.h.core.assets.upload({ deviceId: s.device('carl'), bytes: png, displayName: 'shot.png', mimeType: 'image/png' });
+  const txtUp = s.h.core.assets.upload({ deviceId: s.device('carl'), bytes: Buffer.from('note body', 'utf8'), displayName: 'note.txt', mimeType: 'text/plain' });
+  const initial = await s.h.core.assets.resolveAttachments([imgUp.attachment.id, txtUp.attachment.id],
+    { deviceId: s.device('carl'), sessionId: s.sP });
+  assert.equal(initial.ok, true);
+  assert.ok(store.appendMessage(s.sP, { id: 'message_q', role: 'user', content: 'see the files',
+    attachments: initial.attachments, author: { kind: 'member', member_id: s.member('carl') } }));
+  assert.ok(store.appendMessage(s.sP, { id: 'message_q_answer', role: 'assistant', content: 'old answer' }));
   const calls = stubRegenerate(s);
-  assert.ok(store.getSession(s.sP).messages.at(-1).attachments?.length, 'the store keeps the attachment');
+  assert.equal(store.getSession(s.sP).messages.find((m) => m.id === 'message_q').attachments?.length, 2);
+
+  // Author regenerates: hydrated image + text attachments ride through to editAndRegenerate.
+  const redone = await regen(s, 'carl');
+  assert.equal(redone.ok, true, JSON.stringify(redone));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].attachments?.length, 2);
+  assert.equal(calls[0].attachments[0].kind, 'image');
+  assert.equal(calls[0].attachments[0].id, imgUp.attachment.id);
+  assert.equal(calls[0].attachments[1].kind, 'text');
+  assert.equal(calls[0].attachments[1].id, txtUp.attachment.id);
+  assert.equal(calls[0].attachments[1].text, 'note body');
+  endTurn(s, s.sP);
+
+  // Project admin regenerates another member's prompt with attachments.
+  const byAdmin = await regen(s, 'alice');
+  assert.equal(byAdmin.ok, true, JSON.stringify(byAdmin));
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].attachments?.length, 2);
+  endTurn(s, s.sP);
+
+  // Author edits and resends: new prompt text + original attachments.
+  const edited = await s.send('carl', 'team.project.edit_resend', { project_id: s.P, session_id: s.sP,
+    message_id: 'message_q', prompt: 'updated ask with same files' });
+  assert.equal(edited.ok, true, JSON.stringify(edited));
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].prompt, 'updated ask with same files');
+  assert.equal(calls[2].attachments?.length, 2);
+  assert.equal(calls[2].attachments[1].text, 'note body');
+  endTurn(s, s.sP);
+
+  // Missing attachment file on disk fails closed with team_redo_attachments and starts no turn.
+  const storedImage = store.getSession(s.sP).messages.find((m) => m.id === 'message_q').attachments[0];
+  fs.unlinkSync(storedImage.assetPath);
+  // Unauthorized writer is refused before attachment reads (no disk oracle).
+  assert.equal(reasonOf(await s.send('alice', 'team.project.edit_resend', { project_id: s.P, session_id: s.sP,
+    message_id: 'message_q', prompt: 'unauthorized' })), 'team_redo_forbidden');
   assert.equal(reasonOf(await regen(s, 'carl')), 'team_redo_attachments');
-  assert.equal(calls.length, 0);
+  assert.equal(reasonOf(await s.send('carl', 'team.project.edit_resend', { project_id: s.P, session_id: s.sP,
+    message_id: 'message_q', prompt: 'should not drop files' })), 'team_redo_attachments');
+  assert.equal(calls.length, 3, 'never drops attachments silently');
+});
+
+test('D6: revocation during async attachment resolution refuses cleanly without starting a turn', async () => {
+  let release;
+  let revoked = false;
+  let started = 0;
+  const anchor = { id: 'message_q', role: 'user', content: 'prompt', author: { kind: 'member', member_id: 'member_carl' },
+    attachments: [{ id: 'att_1', kind: 'text', displayName: 'a.txt', sizeBytes: 4 }] };
+  const handlers = createRedoHandlers({
+    backend: {
+      sessionStore: { peekSessionMessages: () => [anchor] },
+      pendingToolApprovals: new Map(), pendingUserQuestions: new Map(),
+      editAndRegenerate: async () => { started += 1; return { sessionId: 'session_1', streamId: 'stream_1' }; },
+    },
+    conversationGate: { gate: (cmd) => (revoked ? { ok: false, error: { code: 'CMP-HOST-0002', reason: 'member_revoked', request_id: cmd.request_id } } : null) },
+    allows: () => true, receipts: { lookup: () => ({ found: false }) },
+    runReceipt: (_c, _ctx, fn) => fn(), queue: { run: (_id, fn) => fn() },
+    teamCommands: {}, trustedAuthor: () => ({ member_id: 'member_carl' }),
+    publish() {}, bumpRevision: () => 'rev_1', chatOptions: () => ({ approvalMode: 'prompt' }),
+    sessionBusy: () => false, canAdmit: () => true,
+    resolveStoredAttachments: () => new Promise((resolve) => {
+      release = () => resolve({ ok: true, attachments: [{ ...anchor.attachments[0], text: 'body' }] });
+    }),
+  });
+  const pending = handlers.dispatch({ operation: 'team.project.regenerate', request_id: 'req_1',
+    params: { project_id: 'project_1', session_id: 'session_1', message_id: 'message_q' } }, { deviceId: 'dev_1' });
+  await new Promise((resolve) => setImmediate(resolve));
+  revoked = true;
+  release();
+  assert.equal(reasonOf(await pending), 'member_revoked');
+  assert.equal(started, 0);
 });
 
 test('edit and resend replaces the latest prompt; an older message or a running turn refuses', BOUNDED, async (t) => {

@@ -224,193 +224,32 @@ test('retired Home pill chrome and orphaned base-less rules stay deleted', () =>
     'the orphaned .home-body::before overrides have no base rule and are deleted');
 });
 
-/* W8-1: the hero ask pill was a full-width band. It now shares the hero row with
- * the repainted chrome, capped narrow and right-aligned, wearing the SAME
- * resting chrome as the titlebar "Go anywhere" palette pill. */
-test('the hero ask block is width-capped, right-aligned, and draws ONE rule', () => {
-  // chrome and ask share one wrapping row
-  assertDeclares(css, '.home-info-strip', { display: 'flex', 'flex-wrap': 'wrap' }, HERO);
-
-  assertDeclares(css, '.home-info-strip__ask', {
-    'margin-inline-start': 'auto', // the block sits at the inline end of the hero band
-    'max-width': 'clamp(380px, 32vw, 520px)', // compact, not a band
+/* The retired Home ask composer leaves no rules behind; the hero row keeps
+ * the repainted chrome and the right-aligned [⋯] page menu trigger. */
+test('the retired Home ask composer leaves no rules behind and the page menu sits at the inline end', () => {
+  assertDeclares(css, '.home-info-strip', { display: 'flex', 'flex-wrap': 'wrap', gap: 'var(--space-5)' }, HERO);
+  assertDeclares(css, '.home-page-menu', {
     position: 'relative',
-    display: 'flex', // the ask region is the cluster's one flex line
-    // flex-START, not center: the field grows DOWNWARD once it is multiline, and
-    // centering would drag the page-menu trigger down with it instead of keeping
-    // it on the field's first line.
-    'align-items': 'flex-start',
-  }, HERO);
-  // the trigger holds the first line's centerline against a growing field
-  assertDeclares(css, '.home-page-menu', { 'min-height': '32px' }, HERO);
-
-  /* RULES OVER BOXES. The capsule is gone: no border, no radius, and no accent
-   * wash around the field. The single hairline lives on the field ROW, so it
-   * spans the whole block including the send lane rather than tracking the
-   * control's own box. */
-  assert.ok(hasRule('.home-ask__field-row', HERO), 'the field row exists');
-  assertDeclares(css, '.home-ask__field-row', { 'border-bottom': '1px solid var(--border-subtle)' }, HERO); // exactly one rule
-  assert.equal(declaredProps('.home-ask__field-row', HERO).has('border-radius'), false, 'a rule is not a capsule');
-
-  const control = '.home-info-strip__ask .inv-text-field--multiline .inv-text-field-control';
-  assert.ok(hasRule(control, HERO), 'the control rule is scoped to the multiline field');
-  assertDeclares(css, control, {
-    border: '0', // the control draws no box of its own
-    background: 'transparent', // and no fill at rest
-    // F6: the old field was <input> at --font-size-base (12px) against the chat
-    // composer's 16px. Type scale 2026-09-28: the ask box is the composer role.
-    'font-size': 'var(--font-size-prose)',
+    'margin-inline-start': 'auto',
+    'min-height': '32px',
   }, HERO);
 
-  // F7: the chip lane is gone with the chip. Nothing reserves a quarter of the
-  // typing width any more, and the tokens that declared it are deleted.
-  assert.equal(declaredProps(control, HERO).has('padding-inline-end'), false, 'no reserved lane');
-  assert.equal(sheetText(HERO).includes('--home-ask-chip-max'), false, 'the chip lane token is gone');
-  assert.equal(sheetText(HERO).includes('--home-ask-chip-inset'), false);
+  assert.equal(css.rulesMatching(/\.home-info-strip__ask|\.home-ask/, HERO).length, 0,
+    'the retired Home ask composer leaves no rules behind');
 
-  // Under a narrow shell it stacks instead of crowding the clock.
-  assert.ok(hasRule('.home-info-strip__ask', { ...HERO, at: '@media (max-width: 720px)' }), 'the narrow-shell block still exists');
-});
-
-/* F10 - a LOAD-ORDER TRAP that would have shipped as a live bug.
- * styles/components/inventory-fields.css (row 236 W1.6b; views-home-setup.css before it) ships an UNSCOPED
- * `.inv-text-field--multiline .inv-text-field-control { min-height: 64px;
- * resize: vertical; }` and loads AFTER this sheet at the SAME (0,2,0)
- * specificity. The moment the ask field became multiline, a two-class hero
- * rule would lose the tiebreak and the ask block would render as a 64px
- * user-resizable box. Every hero rule touching this control must be (0,3,0)
- * or higher AND restate the properties it is outranking. */
-test('every hero rule on the multiline control outranks the unscoped setup rule', () => {
-  // The rule being outranked still exists; if it is ever scoped or removed,
-  // revisit this guard rather than letting it drift into passing vacuously.
-  assert.ok(hasRule('.inv-text-field--multiline .inv-text-field-control', FIELDS), 'the unscoped multiline rule is still the thing being outranked');
-  assertDeclares(css, '.inv-text-field--multiline .inv-text-field-control', { 'min-height': '64px', resize: 'vertical' }, FIELDS);
-
-  // Every hero selector that reaches .inv-text-field-control carries at least
-  // three classes. Counting is what makes this non-vacuous: delete one class
-  // from the base selector and this fires.
-  const selectors = css.rules.filter((rule) => rule.sheet === HERO.sheet)
-    .flatMap((rule) => rule.selectors)
-    .filter((selector) => selector.includes('.inv-text-field-control'));
-  assert.ok(selectors.length >= 3, 'the hero styles the control at all');
-  for (const selector of selectors) {
-    const classCount = (selector.match(/\.[A-Za-z_-][\w-]*/g) || []).length;
-    assert.ok(
-      classCount >= 3,
-      `"${selector}" is (0,${classCount},0) - it loses the load-order tiebreak to inventory-fields.css`
-    );
-  }
-
-  // And it restates what it is outranking, explicitly.
-  assertDeclares(css, '.home-info-strip__ask .inv-text-field--multiline .inv-text-field-control', {
-    'min-height': '22px', // not the setup sheet's 64px
-    resize: 'none', // not a user-resizable box in the hero band
-    // The 4-line ceiling, past which the field scrolls internally. Nothing is
-    // truncated - that was the whole point of dropping maxLength.
-    'max-height': 'calc((1.5em * 4) + 4px)',
-    'overflow-y': 'auto',
-  }, HERO);
-});
-
-/* The rule IS the focus signal - the field carries no outline ring, so if the
- * focused hairline is not legible there is no focus indication at all. A bare
- * --accent-a-30 hairline measures under 3:1 on the light palettes, so the
- * accent is BLENDED toward --text-primary (the repo's palette-contrast fix)
- * rather than run at a higher alpha. */
-test('the focused ask rule is the focus signal and is blended for contrast', () => {
-  // focus-within on the region is what steps the rule; blended toward --text-primary, not a bare low-alpha accent
-  assertDeclares(css, '.home-info-strip__ask:focus-within .home-ask__field-row', {
-    'border-bottom-color': 'color-mix(in srgb, var(--accent) 55%, var(--text-primary))',
-  }, HERO);
-
-  const focused = '.home-info-strip__ask .inv-text-field--multiline .inv-text-field-control:focus';
-  const focusVisible = `${focused}-visible`;
-  const controlFocusRules = css.rulesFor(focused, HERO).filter((rule) => rule.selectors.includes(focusVisible));
-  assert.ok(controlFocusRules.length > 0, 'the focused control has one rule covering :focus AND :focus-visible');
-  const declared = (prop, value) => controlFocusRules.some((rule) => rule.declarations.some(([name, got]) => name === prop && got === value));
-  assert.ok(declared('outline', 'none'), 'no ring - the rule under the text does the job');
-  assert.ok(declared('background', 'transparent'), 'and focus adds no wash');
-
-  // The unscoped :focus rule this has to outrank still exists.
-  assert.ok(hasRule('.inv-text-field-control:focus', FIELDS), 'the unscoped focus rule is still there');
-});
-
-/* W13 meta row; 2026-10-21 the config chip and its settings panel are gone,
- * so the row carries only the hint and the send button. */
-test('the meta row reserves its height and no ask-config rules remain', () => {
-  // Reserved at every state, so revealing the hint or the send never shifts Home.
-  assertDeclares(css, '.home-ask__meta', {
-    'min-height': '20px',
-    position: 'relative', // it anchors the absolutely placed hint
-  }, HERO);
-
-  assert.equal(css.rulesMatching(/\.home-ask-config|\.home-ask__model|\.home-ask__panel/, HERO).length, 0,
-    'the retired config chip and panel leave no rules behind');
-});
-
-/* Information is always visible; controls appear on demand. The hint applies
- * only while the field has focus and only until there is something to send;
- * the send button is the reverse. Neither may reserve width at rest - that was
- * the retired config chip's mistake. */
-test('the hint and the send button swap in the same slot without reserving a lane', () => {
-  assert.ok(hasRule('.home-ask__hint', HERO), 'the hint still has a base rule');
-  assertDeclares(css, '.home-ask__hint', {
-    position: 'absolute', // the resting state costs no width on the row
-    opacity: '0', // hidden at rest
-    visibility: 'hidden',
-    'pointer-events': 'none',
-  }, HERO);
-
-  // focus-within is what reveals it
-  assertDeclares(css, '.home-info-strip__ask:focus-within .home-ask__hint', { opacity: '1', visibility: 'visible' }, HERO);
-
-  // Once there is text the hint gives the slot up to the send button.
-  assertDeclares(css, '.home-info-strip__ask[data-ask-filled="1"] .home-ask__hint', { visibility: 'hidden' }, HERO);
-
-  assert.ok(hasRule('.home-ask__send', HERO), 'F5 - there is a pointer path to submit');
-  assertDeclares(css, '.home-ask__send', {
-    'border-radius': 'var(--radius-pill)',
-    // blended toward --text-primary: a bare accent fill drops under 4.5:1 on the light palettes
-    background: 'color-mix(in srgb, var(--accent) 55%, var(--text-primary))',
-    visibility: 'hidden', // hidden until it applies
-    'pointer-events': 'none', // and unclickable while hidden
-  }, HERO);
-
-  assertDeclares(css, '.home-info-strip__ask[data-ask-filled="1"] .home-ask__send', { visibility: 'visible', 'pointer-events': 'auto' }, HERO);
-
-  // Busy: the send reads as occupied and stops taking clicks, matching the
-  // keydown path's in-flight latch.
-  assertDeclares(css, '.home-info-strip__ask[data-ask-busy="1"] .home-ask__send', { 'pointer-events': 'none' }, HERO);
-
-  // Reduced motion opts out of the fades rather than out of the reveals.
-  assertDeclares(css, '.home-ask__hint', { transition: 'none' }, { ...HERO, at: '@media (prefers-reduced-motion: reduce)' });
-});
-
-/* The page menu replaces the two chrome-hosted toggles: one [⋯] trigger in
- * the ask pill's family (same 32px hairline/pill/wash idiom) with flat menu
- * rows, and an active step PAST hover while a mode is on. */
-test('the page-menu trigger wears the pill idiom and its rows stay flat', () => {
   assertDeclares(css, '.home-page-menu__trigger', {
-    '--btn-min-height': '32px', // same height as the pill
+    '--btn-min-height': '32px',
     'min-width': '32px',
-    'border-radius': 'var(--radius-pill)', // the pill radius, not a soft rect
-    border: '1px solid var(--border-default)', // a hairline at REST, like the pill
-    // the same 4% accent wash the pill and palette pill rest on
+    'border-radius': 'var(--radius-base)',
+    border: '1px solid var(--border-default)',
     background: 'color-mix(in srgb, var(--accent) 4%, transparent)',
   }, HERO);
 
   const hover = css.rulesFor('.home-page-menu__trigger:hover', HERO).filter((rule) => rule.selectors.includes('.home-page-menu__trigger[aria-expanded="true"]'));
   assert.ok(hover.length > 0, 'one rule covers hover and the expanded state');
   assertDeclares(css, '.home-page-menu__trigger:hover', { 'border-color': 'var(--accent-a-30)', background: 'var(--accent-a-12)' }, HERO);
-
-  // Active must step PAST hover — the resting pill beside it carries a border
-  // and a wash of its own, so a subtler tint would read as no state.
   assertDeclares(css, '.home-page-menu__trigger--active', { 'border-color': 'var(--accent-a-50)', background: 'var(--accent-a-20)' }, HERO);
 
-  // The menu host anchors its popover WITHOUT a transform, so it must never
-  // need the W11.1 z-index lift; if a transform ever lands here the host has
-  // to carry the popover layer itself (the W11.1 transform bug class).
-  assertDeclares(css, '.home-page-menu', { position: 'relative' }, HERO);
   if (declaredProps('.home-page-menu', HERO).has('transform')) {
     assertDeclares(css, '.home-page-menu', { 'z-index': 'var(--z-popover)' }, HERO);
   }
@@ -418,10 +257,6 @@ test('the page-menu trigger wears the pill idiom and its rows stay flat', () => 
   // Rows are flat: no borders/boxes, a soft neutral hover wash only.
   assertDeclares(css, '.home-page-menu__item', { border: '0', background: 'transparent' }, HERO);
   assertDeclares(css, '.home-page-menu__item:hover', { background: 'color-mix(in srgb, var(--text-primary) 7%, transparent)' }, HERO);
-
-  // And the cluster's own gaps survive the move.
-  assertDeclares(css, '.home-info-strip', { gap: 'var(--space-5)' }, HERO); // one gap value across the hero row
-  assertDeclares(css, '.home-info-strip__ask', { gap: 'var(--space-4)' }, HERO); // pill-to-trigger matches the old toggle scale
 });
 
 /* W8-2: the rail pad auto-grows. The widget writes the height; the stylesheet

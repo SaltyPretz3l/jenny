@@ -24,9 +24,10 @@ never turns a NEEDS_APPROVAL verdict into ALLOWED.
 
 from __future__ import annotations
 
+import glob
 import os
 import re
-import shlex
+from collections import deque
 from pathlib import Path
 
 from sidecar.ai.tools.builtins.shell_command_split import split_compound_command
@@ -114,14 +115,49 @@ def _unresolvable(value: str, *, cmd: bool, powershell: bool) -> bool:
     )
 
 
-def _segments(command: str, *, powershell: bool) -> list[list[str]] | None:
+def _split_shell_words(segment: str, *, powershell: bool, windows: bool) -> list[str] | None:
+    """Split on unquoted whitespace, keeping quote-joined tokens like ``".e"nv`` intact."""
+    posix, words, buf, quote, idx, length = not windows, [], [], "", 0, len(segment)
+    esc = "\\" if posix else ("`" if powershell else "")
+    while idx < length:
+        ch = segment[idx]
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = ""
+            elif esc and quote == '"' and ch == esc and idx + 1 < length:
+                idx += 1
+                buf.append(segment[idx])
+        elif ch.isspace():
+            if buf:
+                words.append("".join(buf))
+                buf = []
+        elif ch == '"' or ((posix or powershell) and ch == "'"):
+            quote = ch
+            buf.append(ch)
+        elif esc and ch == esc and idx + 1 < length:
+            idx += 1
+            buf.extend((ch, segment[idx]))
+        else:
+            buf.append(ch)
+        idx += 1
+    if quote:
+        return None
+    if buf:
+        words.append("".join(buf))
+    return words
+
+
+def _segments(
+    command: str, *, powershell: bool, windows: bool = os.name == "nt"
+) -> list[list[str]] | None:
     split = _split_powershell_commands if powershell else split_compound_command
     argvs = []
     for segment in split(command):
-        try:
-            argvs.append(shlex.split(segment, posix=False))
-        except ValueError:
+        words = _split_shell_words(segment, powershell=powershell, windows=windows)
+        if words is None:
             return None
+        argvs.append(words)
     return argvs
 
 
@@ -156,7 +192,7 @@ def find_out_of_root_argument(
 
     With no bound root every path-like argument counts as outside.
     """
-    argvs = _segments(command.strip(), powershell=powershell)
+    argvs = _segments(command.strip(), powershell=powershell, windows=windows)
     if argvs is None:
         return command.strip()
     if sum(len(_checked_tokens(argv, windows=windows)) for argv in argvs) > MAX_CHECKED_TOKENS:
@@ -176,14 +212,16 @@ def find_out_of_root_argument(
         target = cd_operand(argv, powershell=powershell)
         if target is not None and bases:
             target = target.replace("^", "") if cmd else target  # cmd.exe drops carets
+            target = _unquote_shell_value(target, cmd=cmd, powershell=powershell)
             bases = list(dict.fromkeys([*bases, *(base / target for base in bases)]))
             if len(bases) > MAX_RUN_DIRECTORIES:
                 return f"more than {MAX_RUN_DIRECTORIES} directories to check"
     return None
 
 
-def _outside(value: str, bases: list[Path], bound: str, *, powershell: bool, windows: bool) -> bool:
-    """Whether *value* names a path outside the root from any directory in *bases*."""
+def _outside_single(
+    value: str, bases: list[Path], bound: str, *, powershell: bool, windows: bool
+) -> bool:
     cmd = windows and not powershell
     if is_null_device(value, powershell=powershell, windows=windows):
         return False  # `2>nul`: Windows resolves NUL in every directory
@@ -201,12 +239,321 @@ def _outside(value: str, bases: list[Path], bound: str, *, powershell: bool, win
     return False
 
 
+def _outside(value: str, bases: list[Path], bound: str, *, powershell: bool, windows: bool) -> bool:
+    """Whether *value* (raw or unquoted) names a path outside the root from *bases*."""
+    cmd = windows and not powershell
+    unquoted = _unquote_shell_value(value, cmd=cmd, powershell=powershell)
+    variants = (value,) if unquoted == value else (value, unquoted)
+    return any(
+        _outside_single(item, bases, bound, powershell=powershell, windows=windows)
+        for item in variants
+        if item
+    )
+
+
 def _inside(path: str, bound: str) -> bool:
     resolved = os.path.normcase(os.path.realpath(path))
     try:
         return os.path.commonpath([resolved, bound]) == bound
     except ValueError:  # different drives
         return False
+
+
+_MAX_GLOB_SENSITIVE_MATCHES = 256
+_MAX_DIR_SENSITIVE_SCAN = 2000
+_RG_HIDDEN_UNRESTRICTED_COUNT = 2
+_DIR_SEARCH_TOOLS = frozenset({"grep", "egrep", "fgrep", "rg", "findstr"})
+_SCAN_IGNORE_DIRS = frozenset(
+    {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next", "target"}
+)
+
+
+def _unquote_shell_value(value: str, *, cmd: bool, powershell: bool) -> str:
+    """Resolve embedded quotes/escapes (e.g. ``".e"nv``, ``'.e'nv``, ``\\.env``) (JB-094)."""
+    if cmd:
+        return value.replace('"', "")
+    esc = "`" if powershell else "\\"
+    out: list[str] = []
+    quote = ""
+    idx = 0
+    length = len(value)
+    while idx < length:
+        ch = value[idx]
+        if quote:
+            if ch == quote:
+                quote = ""
+            elif ch == esc and quote == '"' and idx + 1 < length:
+                idx += 1
+                out.append(value[idx])
+            else:
+                out.append(ch)
+        elif ch in ('"', "'"):
+            quote = ch
+        elif ch == esc and idx + 1 < length:
+            idx += 1
+            out.append(value[idx])
+        else:
+            out.append(ch)
+        idx += 1
+    return "".join(out)
+
+
+def _is_resolved_sensitive(target: str, bound: str) -> bool:
+    from sidecar.ai.tools.builtins.filesystem_common import is_sensitive_file_parts
+
+    resolved = os.path.normcase(os.path.realpath(target))
+    try:
+        if os.path.commonpath([resolved, bound]) != bound:
+            return False
+        rel = os.path.relpath(resolved, bound)
+    except ValueError:
+        return False
+    return rel != "." and is_sensitive_file_parts(re.split(r"[\\/]+", rel), external=False)
+
+
+def _sensitive_under_base(value: str, base: Path, bound: str, *, windows: bool) -> bool:
+    candidate = os.fspath(base / value)
+    if _is_resolved_sensitive(candidate, bound):
+        return True
+    if any(ch in value for ch in "*?["):
+        for index, match in enumerate(glob.iglob(candidate, include_hidden=windows)):
+            if index >= _MAX_GLOB_SENSITIVE_MATCHES:
+                return True
+            if _is_resolved_sensitive(match, bound):
+                return True
+    return False
+
+
+def _sensitive_value(
+    value: str, bases: list[Path], bound: str, *, powershell: bool, windows: bool
+) -> bool:
+    """Whether *value* names a sensitive file or folder lexically or resolved under *bases*."""
+    from sidecar.ai.tools.builtins.filesystem_common import is_sensitive_file_parts
+
+    if is_null_device(value, powershell=powershell, windows=windows):
+        return False
+    if windows and _UNC_RE.match(value):
+        return True
+    cmd = windows and not powershell
+    unquoted = _unquote_shell_value(value, cmd=cmd, powershell=powershell)
+    variants = (value,) if unquoted == value else (value, unquoted)
+    for item in variants:
+        if not item:
+            continue
+        parts = re.split(r"[\\/]+", item)
+        if is_sensitive_file_parts(parts, external=False):
+            return True
+        if ":" in item and not _DRIVE_RE.match(item) and not item.startswith(("/", "\\")):
+            after_colon = item.split(":", 1)[1]
+            if after_colon and is_sensitive_file_parts(
+                re.split(r"[\\/]+", after_colon), external=False
+            ):
+                return True
+        if bound and any(
+            _sensitive_under_base(item, base, bound, windows=windows) for base in bases
+        ):
+            return True
+    return False
+
+
+def _search_dir_policy(tool: str, args: list[str]) -> tuple[bool, bool]:
+    """Return ``(recursive, include_hidden)`` for a directory-capable search tool."""
+    if tool == "rg":
+        u_count = 0
+        hidden = False
+        for arg in args:
+            opt = _strip_surrounding_quotes(arg)
+            if opt in ("--hidden", "-."):
+                hidden = True
+            elif opt == "--unrestricted":
+                u_count += 1
+            elif opt.startswith("-") and not opt.startswith("--"):
+                u_count += opt[1:].count("u")
+        return True, hidden or u_count >= _RG_HIDDEN_UNRESTRICTED_COUNT
+    if tool == "findstr":
+        recursive = any(
+            re.match(r"^/[a-z]*s[a-z]*$", _strip_surrounding_quotes(arg), re.IGNORECASE)
+            for arg in args
+        )
+        return recursive, True
+    recursive = False
+    for index, arg in enumerate(args):
+        opt = _strip_surrounding_quotes(arg)
+        next_arg = _strip_surrounding_quotes(args[index + 1]) if index + 1 < len(args) else ""
+        if opt in ("--recursive", "--dereference-recursive", "--directories=recurse"):
+            recursive = True
+        elif opt == "-d" and next_arg == "recurse":
+            recursive = True
+        elif opt.startswith("-") and not opt.startswith("--") and any(c in opt[1:] for c in "rR"):
+            recursive = True
+    return recursive, True
+
+
+def _entry_is_sensitive_or_link(
+    entry: os.DirEntry[str], bound: str, *, queue: deque[str]
+) -> bool:
+    from sidecar.ai.tools.builtins.filesystem_common import is_sensitive_file_parts
+
+    name = entry.name
+    if entry.is_symlink():
+        return not _inside(entry.path, bound) or _is_resolved_sensitive(entry.path, bound)
+    if entry.is_dir(follow_symlinks=False):
+        if is_sensitive_file_parts([name, "x"], external=False):
+            return True
+        queue.append(entry.path)
+        return False
+    return is_sensitive_file_parts([name], external=False)
+
+
+def _dir_contains_sensitive(directory: Path, bound: str, *, include_hidden: bool) -> bool:
+    """Bounded BFS check for workspace core-tier sensitive files under *directory* (JB-094)."""
+    resolved_dir = os.path.realpath(os.fspath(directory))
+    if not _inside(resolved_dir, bound) or not os.path.isdir(resolved_dir):
+        return False
+    queue: deque[str] = deque([resolved_dir])
+    visited = 0
+    while queue:
+        current = queue.popleft()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    name = entry.name
+                    if not include_hidden and name.startswith("."):
+                        continue
+                    if name in _SCAN_IGNORE_DIRS:
+                        continue
+                    visited += 1
+                    if visited > _MAX_DIR_SENSITIVE_SCAN:
+                        return include_hidden
+                    try:
+                        if _entry_is_sensitive_or_link(entry, bound, queue=queue):
+                            return True
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return False
+
+
+def _search_operands(
+    argv: list[str], *, tool: str, cmd: bool, powershell: bool, windows: bool
+) -> list[str]:
+    operands: list[str] = []
+    for token in _checked_tokens(argv, windows=windows)[1:]:
+        if _is_option(token, windows=windows) or (
+            tool == "findstr" and _FINDSTR_SWITCH_RE.match(_strip_surrounding_quotes(token))
+        ):
+            continue
+        for piece in _pieces(token, cmd=cmd):
+            unquoted = _unquote_shell_value(piece, cmd=cmd, powershell=powershell)
+            if unquoted:
+                operands.append(unquoted)
+    return operands
+
+
+def _glob_hits_sensitive_dir(
+    candidate: Path, bound: str, *, include_hidden: bool
+) -> bool:
+    for index, match in enumerate(glob.iglob(os.fspath(candidate), include_hidden=include_hidden)):
+        if index >= _MAX_GLOB_SENSITIVE_MATCHES:
+            return True
+        match_path = Path(match)
+        if match_path.is_dir() and _dir_contains_sensitive(
+            match_path, bound, include_hidden=include_hidden
+        ):
+            return True
+    return False
+
+
+def _find_sensitive_search_dir(
+    argv: list[str],
+    bases: list[Path],
+    bound: str,
+    *,
+    powershell: bool,
+    windows: bool,
+) -> str | None:
+    """Check explicit directory, wildcard, or implicit cwd operands of search tools (JB-094)."""
+    if not argv or not bound:
+        return None
+    tool = _path_basename(_strip_surrounding_quotes(argv[0])).lower().removesuffix(".exe")
+    if tool not in _DIR_SEARCH_TOOLS:
+        return None
+    cmd = windows and not powershell
+    recursive, include_hidden = _search_dir_policy(tool, argv[1:])
+    operands = _search_operands(argv, tool=tool, cmd=cmd, powershell=powershell, windows=windows)
+    matched_existing_path = False
+    for operand in operands:
+        is_glob = any(ch in operand for ch in "*?[")
+        for base in bases:
+            candidate = base / operand
+            if candidate.is_dir():
+                matched_existing_path = True
+                if _dir_contains_sensitive(candidate, bound, include_hidden=include_hidden):
+                    return operand
+            elif candidate.exists():
+                matched_existing_path = True
+            elif recursive and is_glob:
+                matched_existing_path = True
+                if _glob_hits_sensitive_dir(candidate, bound, include_hidden=include_hidden) or (
+                    tool == "findstr"
+                    and _dir_contains_sensitive(
+                        candidate.parent, bound, include_hidden=include_hidden
+                    )
+                ):
+                    return operand
+    if recursive and not matched_existing_path and any(
+        _dir_contains_sensitive(base, bound, include_hidden=include_hidden) for base in bases
+    ):
+        return "."
+    return None
+
+
+def find_sensitive_argument(
+    command: str,
+    *,
+    root: str | None,
+    cwd: str | None = None,
+    powershell: bool = False,
+    windows: bool = os.name == "nt",
+) -> str | None:
+    """Return the first argument naming a sensitive path (JB-068/JB-094), or ``None``."""
+    from sidecar.ai.tools.builtins.filesystem_common import guard_enabled
+
+    if not guard_enabled():
+        return None
+    argvs = _segments(command.strip(), powershell=powershell, windows=windows)
+    if argvs is None:
+        return command.strip()
+    if sum(len(_checked_tokens(argv, windows=windows)) for argv in argvs) > MAX_CHECKED_TOKENS:
+        return f"more than {MAX_CHECKED_TOKENS} arguments"
+    cmd = windows and not powershell
+    bases = [Path(root, cwd or "")] if root else []
+    bound = os.path.normcase(os.path.realpath(root)) if root else ""
+    seen: set[tuple[str, int]] = set()
+    hit: str | None = None
+    for argv in argvs:
+        for token in _checked_tokens(argv, windows=windows):
+            for value in _pieces(token, cmd=cmd):
+                if (value, len(bases)) in seen or _URL_RE.match(value):
+                    continue
+                seen.add((value, len(bases)))
+                if _sensitive_value(value, bases, bound, powershell=powershell, windows=windows):
+                    return value
+        hit = _find_sensitive_search_dir(
+            argv, bases, bound, powershell=powershell, windows=windows
+        )
+        if hit is not None:
+            break
+        target = cd_operand(argv, powershell=powershell)
+        if target is not None and bases:
+            target = target.replace("^", "") if cmd else target
+            target = _unquote_shell_value(target, cmd=cmd, powershell=powershell)
+            bases = list(dict.fromkeys([*bases, *(base / target for base in bases)]))
+            if len(bases) > MAX_RUN_DIRECTORIES:
+                hit = f"more than {MAX_RUN_DIRECTORIES} directories to check"
+                break
+    return hit
 
 
 def escalate_out_of_root(
@@ -216,17 +563,27 @@ def escalate_out_of_root(
     cwd: str | None,
     powershell: bool,
 ) -> ClassificationResult:
-    """Turn an ALLOWED verdict into NEEDS_APPROVAL when an argument leaves *root*."""
+    """Turn ALLOWED into NEEDS_APPROVAL when an argument leaves *root* or hits a sensitive path."""
     if result.verdict is not CommandVerdict.ALLOWED:
         return result
     outside = find_out_of_root_argument(
         result.raw_command, root=root, cwd=cwd, powershell=powershell
     )
-    if outside is None:
+    if outside is not None:
+        return ClassificationResult(
+            CommandVerdict.NEEDS_APPROVAL,
+            f"argument outside the workspace: {outside}",
+            result.executable,
+            result.raw_command,
+        )
+    sensitive = find_sensitive_argument(
+        result.raw_command, root=root, cwd=cwd, powershell=powershell
+    )
+    if sensitive is None:
         return result
     return ClassificationResult(
         CommandVerdict.NEEDS_APPROVAL,
-        f"argument outside the workspace: {outside}",
+        f"argument references a sensitive path: {sensitive}",
         result.executable,
         result.raw_command,
     )

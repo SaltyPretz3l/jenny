@@ -157,8 +157,9 @@ function buildHarness(t, { paneId, coordinator = false, rail = false, calls = nu
     handleSend: async () => { log.push('handleSend'); },
     ...callbackOverrides,
   }, { get: (target, key) => (key in target ? target[key] : () => { calls?.push(key); }) });
+  const state = { ui: { activeView: 'chat', ...uiState }, currentSessionId: 'session-a' };
   const bindings = context.rendererChatEventUtils.createChatEventBindings({
-    state: { ui: { activeView: 'chat', ...uiState }, currentSessionId: 'session-a' },
+    state,
     sessionContext: { paneId, getSessionId: () => (paneId === 0 ? 'session-a' : 'session-b'), setSessionId() {}, isCurrent: () => false },
     constants: { TOAST_SOURCE: { memory: 'memory', chatStream: 'chat' }, ACTIVITY_SCOPE: {} },
     dom: domBag,
@@ -172,7 +173,7 @@ function buildHarness(t, { paneId, coordinator = false, rail = false, calls = nu
         : null,
     },
   });
-  return { window, doc, log, live, bindings, byId, wireCalls };
+  return { window, doc, log, live, bindings, byId, wireCalls, state };
 }
 
 // Today's pane-0 set, in today's order (2026-09-25, base 615977570; the window
@@ -439,4 +440,38 @@ test('the bottom-edge jump control keeps the plain jump to the live end for Late
   assert.deepEqual(clickBottomJump(t, { visible: true, state: 'latest', sessionId: 'session-a' }), [['bottom']]);
   assert.deepEqual(clickBottomJump(t, null), [['bottom']]);
   assert.deepEqual(clickBottomJump(t, { visible: true, state: 'unread', messageId: 'a1', sessionId: 'session-b' }), [['bottom']]);
+});
+
+test('paneId 0 Ctrl+wheel zoom also attaches on #teamView while Ctrl is held and zooms when activeView is team', (t) => {
+  const zooms = [];
+  const uiState = { activeView: 'team' };
+  const harness = buildHarness(t, {
+    paneId: 0,
+    uiState,
+    callbackOverrides: { adjustChatZoomPercent: (delta) => { zooms.push(delta); } },
+  });
+  const teamView = harness.doc.createElement('section');
+  teamView.id = 'teamView';
+  harness.doc.body.appendChild(teamView);
+  harness.bindings.bind();
+
+  assert.equal(harness.log.includes('teamView:wheel'), false, 'no non-passive wheel listener on #teamView before Ctrl');
+  harness.window.dispatchEvent(new harness.window.KeyboardEvent('keydown', { key: 'Control', ctrlKey: true }));
+  assert.equal(harness.log.filter((name) => name === 'teamView:wheel').length, 1, 'Ctrl down attaches wheel listener on #teamView');
+
+  const zoomIn = new harness.window.WheelEvent('wheel', { ctrlKey: true, deltaY: -100, bubbles: true, cancelable: true });
+  teamView.dispatchEvent(zoomIn);
+  assert.equal(zoomIn.defaultPrevented, true);
+  assert.deepEqual(zooms, [1]);
+
+  harness.state.ui.activeView = 'ide';
+  const blocked = new harness.window.WheelEvent('wheel', { ctrlKey: true, deltaY: 100, bubbles: true, cancelable: true });
+  teamView.dispatchEvent(blocked);
+  assert.equal(blocked.defaultPrevented, false);
+  assert.deepEqual(zooms, [1], 'wheel zoom stays blocked outside chat and team views');
+
+  harness.window.dispatchEvent(new harness.window.KeyboardEvent('keyup', { key: 'Control', ctrlKey: false }));
+  const teamEntry = harness.live.find((entry) => entry.name === 'teamView:wheel');
+  assert.equal(teamEntry.removed, true, 'Ctrl up detaches #teamView wheel listener');
+  harness.bindings.dispose();
 });

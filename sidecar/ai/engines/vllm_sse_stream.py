@@ -89,7 +89,7 @@ def _decode_sse_chunk(line: str) -> dict[str, Any] | None:
         return None
     try:
         value = json.loads(data_str)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         return None
     return value if isinstance(value, dict) else None
 

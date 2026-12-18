@@ -124,6 +124,10 @@
             const count = win.rendererBackgroundTasksPanel?.runningCount?.() || 0;
             return count > 0 ? { count, dot: { tone: 'accent', pulse: true }, label: jt('chat.rightRail.running', '{count} running', { count }) } : null;
           },
+          helpers: () => {
+            const count = win.rendererSubagentHelpers?.runningCount?.() || 0;
+            return count > 0 ? { count, dot: { tone: 'accent', pulse: true }, label: jt('chat.rightRail.running', '{count} running', { count }) } : null;
+          },
         },
         // The chat pane's More menu offered Terminal on the same condition (row 178).
         isViewAvailable: (id) => id !== 'terminal' || (typeof win.rendererChatTerminalPanel?.toggle === 'function'
@@ -160,9 +164,16 @@
         return inChat && pane.dataset?.paneFocused === 'true' ? controller.hostFor('session') : null;
       },
       isShown: () => doc.documentElement.dataset.activeView === 'chat' && controller?.isViewVisible?.('session') === true,
-      // Row 195: "Running now" reads the Runs list, so the two cannot disagree; a row opens that run in Runs.
-      getRunningRows: (sessionId) => win.rendererBackgroundTasksPanel?.runningRows?.(sessionId) ?? null,
-      openRun: (id, context) => win.rendererBackgroundTasksPanel?.openRun?.(id, { sessionId: context?.ownerSessionId }),
+      // Row 195: "Running now" reads Runs + Helpers, so the Session rail never disagrees; helper rows open Helpers, runs open Runs.
+      getRunningRows: (sessionId) => {
+        const runs = win.rendererBackgroundTasksPanel?.runningRows?.(sessionId);
+        const helpers = win.rendererSubagentHelpers?.runningRows?.(sessionId);
+        if (runs === null && helpers === null) return null;
+        return [].concat(Array.isArray(runs) ? runs : [], Array.isArray(helpers) ? helpers : []);
+      },
+      openRun: (id, context) => (String(id || '').startsWith('helper:')
+        ? win.rendererSubagentHelpers?.openRun?.(id, { sessionId: context?.ownerSessionId })
+        : win.rendererBackgroundTasksPanel?.openRun?.(id, { sessionId: context?.ownerSessionId })),
       openRuns: (context) => win.rendererBackgroundTasksPanel?.open?.({ sessionId: context?.ownerSessionId }),
       // Row 206 C22: how many of the tasks pane's rows have finished, and Stop for a task that has one.
       getFinishedCount: (sessionId) => win.rendererBackgroundTasksPanel?.finishedCount?.(sessionId) ?? null,

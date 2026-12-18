@@ -269,7 +269,7 @@
 .chat-terminal-attach {
   padding: var(--space-2) var(--space-5);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-base);
   background: var(--bg-surface, var(--bg-base));
   color: var(--text-primary);
   font: inherit;

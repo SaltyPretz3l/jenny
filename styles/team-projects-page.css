@@ -276,25 +276,16 @@
   white-space: nowrap;
 }
 
-/* The project page's own header (renderer-team-project-page.js): the shared `.team-head__sub { flex: 1 }` (team-tab.css)
- * would push the Home | Settings switch to the window's right edge. Here the sub-line keeps its content width, the name
- * takes the slack, and the header ends at the page's 760px column, so the switch sits just beside the project name. */
-.team-project-root .team-head__sub {
+/* The project page's own header (renderer-team-project-page.js): scoped strictly to [data-page-part="header"] so
+ * Project Chats (.team-conv) inherit the exact same full-width .team-head bar and right-aligned actions as channels.
+ * Full-width border-bottom keeps the hairline unbroken across every Team view. */
+.team-project-root > [data-page-part="header"] .team-head__sub {
   flex: 0 1 auto;
 }
 
-.team-project-root .team-head__name {
+.team-project-root > [data-page-part="header"] .team-head__name {
   flex: 0 1 auto;
   min-inline-size: 0;
-}
-
-/* The shared `margin-inline-start: auto` (team-chat-threads-dm.css) would push the actions to the capped header's end. */
-.team-project-root .team-head__actions {
-  margin-inline-start: 0;
-}
-
-.team-project-root .team-head {
-  max-inline-size: 760px;
 }
 
 .team-head__sub b {

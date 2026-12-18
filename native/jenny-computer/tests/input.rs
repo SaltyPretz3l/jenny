@@ -413,3 +413,39 @@ fn release_all_with_nothing_held_lets_go_of_nothing() {
         json!({"released": 0})
     );
 }
+
+#[test]
+fn click_hold_ms_rejects_unsupported_combinations_and_out_of_range_before_input() {
+    let _turn = turn();
+    let mut s = Session::new();
+    let hidden = Hidden::new();
+    let e =
+        json!({"hwnd": hidden.id(), "program": this_exe(), "deny_pids": [], "deny_programs": []});
+    let point = json!({"x": 10, "y": 10});
+    for (id, extra) in [
+        (101, json!({"button": "right", "hold_ms": 200})),
+        (102, json!({"button": "middle", "hold_ms": 200})),
+        (103, json!({"count": 2, "hold_ms": 200})),
+        (104, json!({"hold_ms": 2001})),
+        (105, json!({"hold_ms": -1})),
+        (106, json!({"hold_ms": 1.5})),
+    ] {
+        let mut req =
+            json!({"id": id, "op": "input.click", "expect": e, "scale": 1.0, "point": point});
+        if let (Some(dst), Some(src)) = (req.as_object_mut(), extra.as_object()) {
+            for (k, v) in src {
+                dst.insert(k.clone(), v.clone());
+            }
+        }
+        bad_request(&mut s, req);
+    }
+    // Valid single left click with hold_ms against hidden window is refused before input, nothing held.
+    let err = s
+        .call(json!({"id": 107, "op": "input.click", "expect": e, "scale": 1.0, "point": point, "hold_ms": 250}))
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Refused);
+    assert_eq!(
+        s.ok(json!({"id": 108, "op": "input.release_all"})),
+        json!({"released": 0})
+    );
+}

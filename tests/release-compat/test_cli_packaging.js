@@ -61,12 +61,19 @@ test('the POSIX profile lock helper is unpacked from the asar', () => {
   assert.ok(unpacked.includes('services/host/profile_lock.py'));
 });
 
-test('no Electron fuse is configured', () => {
-  // ELECTRON_RUN_AS_NODE must keep working: the installed CLI shims depend on
-  // it, and the RunAsNode fuse would silently break every packaged `jenny`.
-  const fusePattern = /\b(?:electron)?fuses\b/i;
-  assert.doesNotMatch(readText('electron-builder.yml'), fusePattern);
-  assert.doesNotMatch(readText('package.json'), fusePattern);
+test('installed CLI keeps RunAsNode while packaged applications use the protected asar', () => {
+  const config = readText('electron-builder.yml');
+  const fuses = topLevelBlock(config, 'electronFuses');
+  assert.match(fuses, /runAsNode: true/);
+  assert.match(fuses, /enableNodeOptionsEnvironmentVariable: false/);
+  assert.match(fuses, /enableNodeCliInspectArguments: false/);
+  assert.match(fuses, /enableEmbeddedAsarIntegrityValidation: true/);
+  assert.match(fuses, /onlyLoadAppFromAsar: true/);
+  assert.ok(config.includes('!config/host.json') && config.includes('!config/**/*.local*'));
+  for (const excluded of ['!config/**/config.json', '!config/**/*.enc', '!config/**/.env*', '!config/**/*.pem', '!config/**/*.key']) {
+    assert.ok(config.includes(excluded), `electron-builder.yml must exclude ${excluded}`);
+  }
+  assert.doesNotMatch(readText('build/entitlements.mac.plist'), /allow-dyld-environment-variables|disable-library-validation/);
 });
 
 test('the Windows shim runs Jenny.exe as Node on the asar CLI entry', () => {

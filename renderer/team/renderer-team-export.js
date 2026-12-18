@@ -84,16 +84,25 @@
   const isoOf = (v) => (typeof v === 'number' && Number.isFinite(v) ? new Date(v).toISOString() : typeof v === 'string' ? v : '');
   const spoken = (m) => m.role === 'user' || (m.role === 'assistant' && (!m.kind || m.kind === 'message') && typeof m.content === 'string' && m.content.trim() !== '');
 
-  // One project conversation (newest page, then older ones): its prompts and each turn's last words, oldest first; null when `step` stopped it.
+  // One project conversation (newest page, then older ones): its prompts, teammate messages, each turn's last words,
+  // and any side-thread replies (C9), oldest first; null when `step` stopped it.
   async function gatherConversation({ call, teamId, sessionId, step, nameOf, onTitle }) {
     const ids = { team_id: teamId, session_id: sessionId };
     let held = [];
     let before = '';
     let title = '';
+    let projectId = '';
+    const threadRoots = new Map();
     for (let pages = 0; pages < CONV_PAGES; pages += 1) {
       const answer = await call('conversationOpen', before ? { ...ids, before_message_id: before } : ids);
       if (!step(answer)) return null;
       const snap = answer.snapshot && typeof answer.snapshot === 'object' ? answer.snapshot : {};
+      if (!projectId) projectId = (snap.session && typeof snap.session.project_id === 'string' && snap.session.project_id) || (typeof snap.project_id === 'string' && snap.project_id) || '';
+      if (Array.isArray(snap.threads)) {
+        for (const t of snap.threads) {
+          if (t && typeof t.root_id === 'string' && t.root_id && (!Number.isSafeInteger(t.reply_count) || t.reply_count > 0) && !threadRoots.has(t.root_id)) threadRoots.set(t.root_id, t);
+        }
+      }
       const known = new Set(held.map((m) => m.id));
       const page = (Array.isArray(snap.messages) ? snap.messages : []).filter((m) => m && typeof m === 'object' && typeof m.id === 'string' && !known.has(m.id));
       if (!title && snap.session && typeof snap.session.title === 'string') { title = snap.session.title.replace(/\s+/g, ' ').trim().slice(0, 120); if (title) onTitle(title); }
@@ -102,16 +111,58 @@
       if (snap.has_more !== true || !page.length || typeof snap.next_before_message_id !== 'string' || !snap.next_before_message_id) break;
       before = snap.next_before_message_id;
     }
+    if (!projectId) {
+      const ps = globalThis.rendererTeamProjectStore?.getProjectStore?.();
+      const conv = (ps?.team?.(teamId)?.conversations || []).find((c) => c && c.session_id === sessionId);
+      if (conv && typeof conv.project_id === 'string') projectId = conv.project_id;
+    }
+    const threadIds = projectId ? { ...ids, project_id: projectId } : ids;
+    const repliesByRoot = new Map();
+    for (const summary of threadRoots.values()) {
+      if (!step(null, 0)) return null;
+      let answer;
+      try { answer = await call('conversationThreadRead', { ...threadIds, root_id: summary.root_id }); } catch (_error) {
+        step({ ok: false, error: { reason: 'team_thread_unavailable' } });
+        return null;
+      }
+      if (!step(answer)) return null;
+      if (!answer.thread || typeof answer.thread !== 'object' || !Array.isArray(answer.thread.replies)) {
+        step({ ok: false, error: { reason: 'team_thread_invalid' } });
+        return null;
+      }
+      const badReply = answer.thread.replies.some((r) => !r || typeof r !== 'object' || typeof r.id !== 'string' || !r.id || (!r.deleted && typeof r.text !== 'string'));
+      if (badReply) { step({ ok: false, error: { reason: 'team_thread_invalid' } }); return null; }
+      const live = answer.thread.replies.filter((r) => !r.deleted).map((r) => ({
+        id: r.id, sender: nameOf(r.author && r.author.member_id), sent_at: isoOf(r.created_at),
+        edited: Boolean(r.edited_at), text: channels.mentionText(r.text, nameOf),
+      }));
+      if (live.length) { repliesByRoot.set(summary.root_id, live); step(null, live.length); }
+    }
     const jenny = jt('team.conv.jenny', 'Jenny');
     const messages = [];
+    const attached = new Set();
     for (const item of timeline().groupTurns(held)) {
       if (item.kind === 'member') {
         const m = item.message;
-        if (typeof m.content === 'string' && m.content.trim()) messages.push({ id: m.id, sender: nameOf(m.author && m.author.member_id), sent_at: isoOf(m.timestamp), edited: false, text: m.content, replies: [] });
+        const replies = repliesByRoot.get(m.id) || [];
+        if (m.deleted && replies.length) {
+          attached.add(m.id);
+          messages.push({ id: m.id, sender: '', sent_at: isoOf(m.timestamp), edited: false, text: '', deleted: true, deleted_by: nameOf(m.deleted.by), replies });
+        } else if (!m.deleted && typeof m.content === 'string' && m.content.trim()) {
+          if (replies.length) attached.add(m.id);
+          messages.push({ id: m.id, sender: nameOf(m.author && m.author.member_id), sent_at: isoOf(m.timestamp), edited: Boolean(m.edited_at), text: channels.mentionText(m.content, nameOf), replies });
+        }
       } else if (item.kind === 'turn' && item.text.trim()) {
         const last = item.messages.findLast((m) => m && m.role === 'assistant' && m.content === item.text);
-        messages.push({ id: String(item.id), sender: jenny, sent_at: isoOf((last && last.timestamp) || item.startedAt), edited: false, text: item.text, replies: [] });
+        const turnId = String(item.id);
+        const replies = repliesByRoot.get(turnId) || [];
+        if (replies.length) attached.add(turnId);
+        messages.push({ id: turnId, sender: jenny, sent_at: isoOf((last && last.timestamp) || item.startedAt), edited: false, text: item.text, replies });
       }
+    }
+    for (const [rootId, replies] of repliesByRoot) {
+      if (attached.has(rootId) || !replies.length) continue;
+      messages.push({ id: rootId, sender: jt('team.thread.earlierHeading', 'Thread'), sent_at: replies[0].sent_at, edited: false, text: '', replies });
     }
     return { name: title || jt('team.projects.untitled', 'Untitled conversation'), kind: 'channel', messages };
   }

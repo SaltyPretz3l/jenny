@@ -94,6 +94,7 @@ def terminal_reason(
         "max_iterations_summary",
         "capacity_unavailable",
         "cancelled",
+        "owner_stopped",
         "runtime_unavailable",
         "rejected",
     }

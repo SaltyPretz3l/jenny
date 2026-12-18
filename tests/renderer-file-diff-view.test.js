@@ -5,7 +5,6 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 const actionButton = require('../renderer/inventory/action-button');
 const { buildFileDiffMarkup, buildFileDiffBodyMarkup } = require('../renderer/chat/renderer-file-diff-view');
-const { renderDiffHunks } = require('../renderer/chat/renderer-diff-hunks-render');
 
 const hunks = [{ oldStart: 47, oldLines: 3, newStart: 47, newLines: 4, lines: ['', ' context', '-old', '+new'] }];
 
@@ -74,8 +73,8 @@ test('valid maximum-length diff ids keep distinct aria control targets', () => {
   assert.equal(secondControl, second.querySelector('.file-diff-body').id);
 });
 
-test('legacy artifact hunk renderer also advances after an empty context line', () => {
-  const doc = parse(renderDiffHunks(hunks, (value) => String(value), { languageId: 'javascript' }));
+test('shared diff body advances after an empty context line and derives language from path or hunk path', () => {
+  const doc = parse(buildFileDiffBodyMarkup({ hunks, languageId: 'javascript', lineNumbers: 'both' }));
   const rows = [...doc.querySelectorAll('.diff-line')];
   assert.equal(rows[0].classList.contains('diff-line-context'), true);
   assert.equal(rows[1].querySelector('.diff-gutter-new').textContent, '48');
@@ -84,8 +83,10 @@ test('legacy artifact hunk renderer also advances after an empty context line', 
     assert.equal(content.dataset.languageId, 'javascript');
   }
 
-  const derived = parse(renderDiffHunks([{ ...hunks[0], path: 'src/example.ts' }], (value) => String(value)));
-  assert.equal(derived.querySelector('.diff-content').dataset.languageId, 'typescript');
+  const derivedFromHunk = parse(buildFileDiffBodyMarkup({ hunks: [{ ...hunks[0], path: 'src/example.ts' }] }));
+  assert.equal(derivedFromHunk.querySelector('.diff-content').dataset.languageId, 'typescript');
+  const derivedFromPath = parse(buildFileDiffBodyMarkup({ hunks, path: 'src/example.py' }));
+  assert.equal(derivedFromPath.querySelector('.diff-content').dataset.languageId, 'python');
 });
 
 // Row 59 checkpoint 2 opt-ins (the working-tree Changes page): default markup is covered above and must not move.
@@ -155,13 +156,13 @@ test('annotations sit under their new-side line; lines the hunks miss lead the b
   assert.equal(doc.body.textContent.includes('ignored'), false);
 });
 
-test('both diff renderers stamp each row with the line numbers of the sides it has', () => {
+test('shared diff body stamps each row with the line numbers of the sides it has (including meta lines)', () => {
   const lines = (doc) => [...doc.querySelectorAll('.diff-line')]
     .map((row) => [row.getAttribute('data-old-line'), row.getAttribute('data-new-line')]);
   const meta = [{ ...hunks[0], lines: [...hunks[0].lines, '\\ No newline at end of file'] }];
   const expected = [['47', '47'], ['48', '48'], ['49', null], [null, '49'], [null, null]];
   assert.deepEqual(lines(parse(buildFileDiffBodyMarkup({ hunks: meta, languageId: 'javascript' }))), expected);
-  assert.deepEqual(lines(parse(renderDiffHunks(meta))), expected);
+  assert.deepEqual(lines(parse(buildFileDiffBodyMarkup({ hunks: meta, languageId: 'javascript', lineNumbers: 'both' }))), expected);
 });
 
 // Chat tool diff block: gap labels, word marks, created files, real reasons, text open, bare single file.
@@ -404,17 +405,28 @@ test('a gap in flight is busy and disabled; a changed file offers Refresh and a 
   assert.match(retry.closest('.diff-gap').textContent, /Couldn’t read these lines\./);
 });
 
-test('the This chat separator becomes a greyed label with its reason only when asked', () => {
-  const doc = parse(renderDiffHunks(TWO, (value) => String(value), { gapLabels: true }));
-  const label = doc.querySelector('.diff-hunk-separator');
-  assert.equal(label.textContent, '7 unmodified lines');
-  assert.equal(label.getAttribute('title'), 'Open Working tree to read around this change.');
-  assert.equal(label.getAttribute('aria-description'), 'Open Working tree to read around this change.');
+test('static two-gutter gaps show unmodified count with optional reason and never emit a button', () => {
+  const doc = parse(buildFileDiffBodyMarkup({ hunks: TWO, lineNumbers: 'both', gapReason: 'Open Working tree to read around this change.' }));
+  const gap = doc.querySelector('.diff-gap');
+  assert.equal(gap.querySelector('.diff-gap-label').textContent, '7 unmodified lines');
+  assert.equal(gap.getAttribute('title'), 'Open Working tree to read around this change.');
+  assert.equal(gap.getAttribute('aria-description'), 'Open Working tree to read around this change.');
   assert.equal(doc.querySelector('button'), null, 'a label, never a control');
-  const plain = parse(renderDiffHunks(TWO, (value) => String(value)));
-  assert.equal(plain.querySelector('.diff-hunk-separator').outerHTML, '<div class="diff-hunk-separator">...</div>');
-  const changed = parse(renderDiffHunks(TWO, (value) => String(value), { gapLabels: true, gapReason: 'This file changed after the chat.' })).querySelector('.diff-hunk-separator');
+  const plain = parse(buildFileDiffBodyMarkup({ hunks: TWO, lineNumbers: 'both' })).querySelector('.diff-gap');
+  assert.equal(plain.querySelector('.diff-gap-label').textContent, '7 unmodified lines');
+  assert.equal(plain.hasAttribute('title'), false);
+  const changed = parse(buildFileDiffBodyMarkup({ hunks: TWO, lineNumbers: 'both', gapReason: 'This file changed after the chat.' })).querySelector('.diff-gap');
   assert.equal(changed.getAttribute('title'), 'This file changed after the chat.');
   assert.equal(changed.getAttribute('aria-description'), 'This file changed after the chat.');
-  assert.equal(changed.textContent, '7 unmodified lines');
+  assert.equal(changed.querySelector('.diff-gap-label').textContent, '7 unmodified lines');
+});
+
+test('diffs over the 400-line highlight cap omit data-code-highlight-line so deferred highlighting respects the guard', () => {
+  const manyLines = Array.from({ length: 405 }, (_, i) => `+const v${i} = ${i};`);
+  const doc = parse(buildFileDiffBodyMarkup({
+    hunks: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 405, lines: manyLines }],
+    languageId: 'javascript',
+  }));
+  assert.equal(doc.querySelectorAll('.diff-line').length, 405);
+  assert.equal(doc.querySelector('[data-code-highlight-line]'), null, 'guard suppresses deferred highlight tag');
 });

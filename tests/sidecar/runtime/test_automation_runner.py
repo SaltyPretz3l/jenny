@@ -338,3 +338,38 @@ def test_write_json_atomic_removes_temp_file_when_replace_fails(
         automation_runner._write_json_atomic(result_path, {"status": "completed"})
 
     assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_jb079_bad_runtime_config_still_writes_failure_result_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_root = tmp_path / "bg-runtime"
+    result_path = runtime_root / "automations" / "run-bad-cfg.result.json"
+    real_parse = automation_runner.parse_runtime_config
+
+    def _fail_bad_config(raw: dict[str, object]):
+        if raw.get("bad_field") == "boom":
+            raise ValueError("invalid runtime config field")
+        return real_parse(raw)
+
+    monkeypatch.setattr(automation_runner, "parse_runtime_config", _fail_bad_config)
+    payload = {
+        "result_path": str(result_path),
+        "config": {
+            "background_runtime_root": str(runtime_root),
+            "bad_field": "boom",
+        },
+        "automation": {
+            "run_id": "run-bad-cfg",
+            "automation_id": "auto-bad-cfg",
+            "task_spec": "check status",
+        },
+    }
+    outcome = automation_runner.run_automation_worker(payload)
+    assert outcome["status"] == "failed"
+    assert outcome["reason"] == "invalid_payload"
+    assert result_path.is_file()
+    persisted = json.loads(result_path.read_text(encoding="utf-8"))
+    assert persisted["status"] == "failed"
+    assert persisted["run_id"] == "run-bad-cfg"

@@ -153,7 +153,7 @@
     const field = event.target;
     const actions = event.key === 'Enter' && !event.isComposing && !event.shiftKey && field && field.tagName === 'INPUT' ? ENTER_ACTIONS[field.id] : null;
     if (!actions) return false;
-    const form = field.closest('.team-set-confirm') || field.closest('[data-team-group]');
+    const form = field.closest('[data-team-group]');
     for (const action of actions) {
       const go = form && form.querySelector('[data-team-action="' + action + '"]');
       if (!go) continue;
@@ -176,37 +176,6 @@
     return inv().settingsField({ id, variant: 'row', label, help, controlHtml, ...(labelFor ? { labelFor } : {}) });
   }
 
-  // The inline confirm under a row: one sentence, the action, Cancel. `busyKey` is the key its call runs under.
-  function confirmBlock(vm, sentence, action, label, { variant = 'primary', ids = {}, busyKey = action } = {}) {
-    return '<div class="team-set-confirm" role="group" aria-label="' + escapeHtml(label) + '"><p>' + escapeHtml(sentence) + '</p>'
-      + '<div class="team-set-inline">' + button(vm, action, label, { variant, ids, busyKey })
-      + button(vm, 'confirm-cancel', jt('settings.team.cancel', 'Cancel')) + '</div></div>';
-  }
-
-  // Leave's confirm (slice 2a-6c, owner pick 15): the sentence, then the offer to export first. While the export
-  // runs its button cancels it and Leave waits; offline the export cannot run and Leave still works. Leave is never
-  // done for the person and never blocked by an export that failed or was cancelled. `vm.leaveExport`: the shared
-  // exporter's state for this team when Leave started it, else null.
-  function leaveConfirm(vm, team, name) {
-    const ids = { teamId: team.team_id };
-    const run = vm.leaveExport && vm.leaveExport.teamId === team.team_id ? vm.leaveExport : null;
-    const running = Boolean(run && (run.phase === 'gathering' || run.phase === 'saving'));
-    const offline = team.state !== 'online';
-    let said = '';
-    if (offline) said = jt('settings.team.leaveExport.offline', '{team} is offline, so its messages cannot be exported now.', { team: name });
-    else if (run && run.phase === 'done') said = jt('settings.team.leaveExport.done', 'Exported {count} messages from {total} conversations to {path}.', { count: (run.count || 0).toLocaleString(globalThis.jennyI18n?.tag?.()), total: run.total, path: run.path });
-    else if (run && vm.exportLineText) said = vm.exportLineText(run);
-    const exportButton = running
-      ? button(vm, 'leave-export-cancel', jt('settings.team.leaveExport.cancel', 'Cancel the export'), { ids, disabled: run.phase === 'saving' })
-      : button(vm, 'leave-export', jt('settings.team.leaveExport.action', 'Export my messages first…'), { ids, disabled: offline || vm.exportBusy === true });
-    return '<div class="team-set-confirm" role="group" aria-label="' + escapeHtml(jt('settings.team.joined.leaveAction', 'Leave {team}', { team: name })) + '">'
-      + '<p>' + escapeHtml(jt('settings.team.joined.leaveConfirm', 'Leave {team}? This PC disconnects from it and you lose its channels and shared projects. You can only come back with a new invite.', { team: name })) + '</p>'
-      + '<p>' + escapeHtml(jt('settings.team.leaveExport.offer', 'To keep a copy of the messages you can read, export them first.')) + '</p>'
-      + note(said, running ? ' data-team-export-line' : '') + '<div class="team-set-inline">' + exportButton
-      + button(vm, 'confirm-leave', jt('settings.team.joined.leaveAction', 'Leave {team}', { team: name }), { variant: 'danger', ids, busyKey: 'leave:' + team.team_id, disabled: running })
-      + button(vm, 'confirm-cancel', jt('settings.team.cancel', 'Cancel')) + '</div></div>';
-  }
-
   // `factHtml` is the fact as markup the caller already escaped (the admit card's key in bold).
   function row(name, fact, actionsHtml, { extraHtml = '', factHtml = '' } = {}) {
     return '<li class="team-set-person"><div class="team-set-person__who"><span class="team-set-person__name">' + escapeHtml(name)
@@ -217,13 +186,6 @@
   // This person's own devices in a team (a device list row may omit member_id).
   function ownDevicesOf(team, devices) {
     return (devices || []).filter((device) => team && (!device.member_id || device.member_id === team.member_id));
-  }
-
-  // Stop asks first while anyone else is in the team; `where` is the control that asked.
-  function stopConfirm(vm, where) {
-    if (vm.confirm !== 'stop:' + where) return '';
-    return confirmBlock(vm, jt('settings.team.status.stopConfirm', 'Stop the server? Everyone else in the team is disconnected now. Nothing is deleted: members, projects and history come back when you start it.'),
-      'confirm-stop', jt('settings.team.ownership.stopAction', 'Stop server'), { variant: 'danger', busyKey: 'stop' });
   }
 
   // ------------------------------------------------------------ status line
@@ -240,7 +202,7 @@
       + '<span class="settings-page-status-label">' + escapeHtml(jt('settings.team.status.label', 'Server')) + '</span>'
       + '<span class="settings-page-status-value">' + escapeHtml(s.value) + '</span>'
       + '<span class="settings-page-status-note">' + notes + '</span>' + action + '</div>'
-      + stopConfirm(vm, 'status') + note(vm.errors.status);
+      + note(vm.errors.status);
   }
 
   // ------------------------------------------------------------------ groups
@@ -315,7 +277,7 @@
       : words.revokedText();
   }
 
-  function joinedGroup(vm, revealHtml) {
+  function joinedGroup(vm) {
     if (!vm.joined.length) return '';
     const rows = vm.joined.map((team) => {
       const name = words.teamName(team);
@@ -327,21 +289,10 @@
       const fact = repair ? words.connectionText(team.state) + ' · ' + words.repairText(team.reason) + ' · ' + jt('settings.team.joined.repairId', 'Saved as {id}', { id: name })
         : team.state === 'deleted' || team.state === 'force_local' ? words.connectionText(team.state)
           : words.roleText(team.role) + ' · ' + (team.state === 'revoked' ? revokedFact(vm, team) : extra.fact || words.connectionText(team.state));
-      const ids = { teamId: team.team_id };
-      let confirm = '';
-      if (vm.confirm === 'leave:' + team.team_id) {
-        confirm = leaveConfirm(vm, team, name);
-      } else if (vm.confirm === 'remove-team:' + team.team_id) {
-        confirm = confirmBlock(vm, jt('settings.team.joined.removeConfirm', 'Remove {team} from this PC? Its saved file and key here are deleted. You can only come back with a new invite.', { team: name }),
-          'confirm-remove-team', jt('settings.team.joined.removeAction', 'Remove from this PC'), { variant: 'danger', ids, busyKey: 'remove:' + team.team_id });
-      } else if (vm.confirm === 'code:' + team.team_id && vm.codeEntry) {
-        confirm = vm.codeEntry(vm, team);
-      }
-      const code = revealHtml(team.team_id);
       const ownKey = words.ownKeyText(team, words.KEY_MARK);
       const hint = ownKey ? words.keyed(ownKey, words.formatFingerprint(team.device_fingerprint)) : escapeHtml(extra.hint || '');
       const keyHtml = hint ? '<p class="team-set-person__hint">' + hint + '</p>' : '';
-      return row(heading, fact, joinedRowActions(vm, team, extra), { extraHtml: keyHtml + confirm + (code ? '<div class="team-set-row-wide">' + code + '</div>' : '') });
+      return row(heading, fact, joinedRowActions(vm, team, extra), { extraHtml: keyHtml });
     }).join('');
     return group('joined', jt('settings.team.joined.heading', 'Teams you have joined'), {
       extra: jt('settings.team.joined.count', '{count} of {max}', { count: vm.teamCount, max: vm.maxTeams }),
@@ -350,16 +301,12 @@
   }
 
   function reclaimGroup(vm) {
-    const confirm = vm.confirm === 'recover'
-      ? confirmBlock(vm, jt('settings.team.reclaim.confirm', 'Signs this Jenny in as the owner again and disconnects the owner’s other devices. It is written to the team’s activity log. It works only here, on the PC that runs the server.'),
-        'confirm-recover', jt('settings.team.reclaim.confirmAction', 'Reclaim ownership'))
-      : '';
     return group('reclaim', jt('settings.team.reclaim.heading', 'Get back in as the owner'), {
       copy: jt('settings.team.reclaim.copy', 'This PC runs the server but this Jenny has lost its place in the team (for example after its saved keys were cleared).'),
       body: fieldRow('teamReclaimRow', jt('settings.team.reclaim.row', 'Reclaim ownership on this PC'),
         jt('settings.team.reclaim.help', 'Only the PC that runs the server can do this.'),
         button(vm, 'recover', jt('settings.team.reclaim.action', 'Reclaim ownership…'), { busyKey: 'confirm-recover' }))
-        + confirm + note(vm.errors.reclaim),
+        + note(vm.errors.reclaim),
     });
   }
 
@@ -375,5 +322,5 @@
       + '<p class="team-set-code__note">' + escapeHtml(noteText) + '</p></div>';
   }
 
-  return { button, group, fold, foldMarkup, foldLast, summaryLine, revealGroup, landOnRestore, keepFocus, submitOnEnter, note, textInput, fieldRow, confirmBlock, row, codeBlock, statusLine, stopConfirm, ownDevicesOf, youGroup, hostGroup, joinGroup, joinedGroup, reclaimGroup, HELD_ACTIONS };
+  return { button, group, fold, foldMarkup, foldLast, summaryLine, revealGroup, landOnRestore, keepFocus, submitOnEnter, note, textInput, fieldRow, row, codeBlock, statusLine, ownDevicesOf, youGroup, hostGroup, joinGroup, joinedGroup, reclaimGroup, HELD_ACTIONS };
 });

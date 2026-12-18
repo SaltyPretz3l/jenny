@@ -245,6 +245,28 @@ def _invalid_tool_output(message: str, tool_contract: Any | None = None) -> str:
     return f"{base} Available tools: {', '.join(names)}."
 
 
+def create_computer_pacing_state() -> Any:
+    """Lazily construct Computer Use pacing state without adding startup import cost."""
+    from sidecar.ai.routing.computer_use_pacing import ComputerUsePacingState
+
+    return ComputerUsePacingState()
+
+
+def handle_repetition_checkpoint(
+    loop: Any,
+    result: Any,
+    *,
+    limit: int,
+    iteration: int,
+) -> Any:
+    """Lazily dispatch repetition-abort checkpoint recovery without widening leaf fan-out."""
+    from sidecar.ai.routing.computer_use_pacing import (
+        handle_repetition_checkpoint as _handle_repetition_checkpoint,
+    )
+
+    return _handle_repetition_checkpoint(loop, result, limit=limit, iteration=iteration)
+
+
 def _visible_tool_input(call: ToolCallRequest) -> dict[str, Any]:
     return (
         {str(k): v for k, v in call.arguments.items()}

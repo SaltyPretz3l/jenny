@@ -68,7 +68,7 @@ def _repaired_value(value: str, schema_type: object) -> object:
     if schema_type in ("array", "object"):
         try:
             parsed = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):
             parsed = None
         if isinstance(parsed, list if schema_type == "array" else dict):
             repaired = parsed

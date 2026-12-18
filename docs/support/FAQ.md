@@ -1,6 +1,6 @@
 ---
 kind: docs-index
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-16
 status: active
 ---
 
@@ -26,7 +26,7 @@ HTTPS before you explicitly install them.
 
 ### How do updates work?
 
-Jenny never checks for updates on its own. Open **Settings → Profile, data & updates → About & Updates →
+Jenny never checks for updates on its own. Open **Settings → System → About →
 Check for Updates**. This contacts GitHub and requires internet access;
 it checks published stable releases, not source commits or bare tags. Local
 model inference can keep working offline. Force local inference does not block
@@ -47,18 +47,17 @@ disconnected machine, transfer an installer obtained on another machine.
 
 ### Can I run Jenny on macOS or Linux?
 
-Windows is the supported desktop platform. Jenny 1.2.0 provides a Windows
-installer and experimental Linux x64 AppImage/deb packages. macOS remains
-source-only pending Apple Silicon installation/launch qualification; no Mac
-installer is published. See the
-[release assets](https://github.com/SaltyPretz3l/jenny/releases/tag/v1.2.0).
+Windows is the supported desktop platform. Linux ships experimental x64 `.deb`
+and AppImage packages on the [releases page](https://github.com/SaltyPretz3l/jenny/releases/latest)
+targeting Ubuntu 22.04+, Debian 12+, and glibc 2.35+; native CI verifies
+packaged startup while bare-metal and upgrade qualification remains ongoing.
 
-Linux targets glibc 2.35 or newer (Ubuntu 22.04+, with compatible distributions
-as candidates). Installed-format, upgrade and bare-metal checks remain separate
-from CI/WSL evidence. The managed Python tool and one-click Ollama install have
-Windows/Linux implementations; managed Python is unavailable on macOS.
-Mac signing and hardware qualification remain outstanding; use source setup
-until a release supplies a qualified artifact.
+macOS (Apple Silicon) stays experimental and untested on real hardware. CI
+publishes unsigned `Jenny-arm64.dmg` and `Jenny-arm64.zip` builds on releases,
+but they have not been installed or launched on a real Mac, auto-update stays
+disabled on unsigned macOS builds, and the managed Python tool is unavailable on
+macOS. [Running from source](INSTALL.md#run-from-source) (`bash ./setup.sh`)
+remains the recommended path on macOS.
 
 ### What is in the current interface?
 
@@ -71,8 +70,9 @@ to English. Report wording problems with the language and screen name.
 The chat sidebar supports multiselect, bulk archive/restore, and confirmed
 deletion with Undo. Waiting indicators distinguish approvals, plan review and
 questions that need your input. The 1.2.0 release adds PDF/DOCX Workspace
-editing, projects and queued pause/resume work. Current source groups profile,
-data removal and updates under **Settings → Profile, data & updates** and
+editing, projects and queued pause/resume work. Current source groups data,
+backups and removal under **Settings → System → Data & privacy**, version,
+updates and the command-line tool under **Settings → System → About**, and
 work inspection under **Diagnostics → Runs**. See the
 [release changelog](../../RELEASE_NOTES.md).
 
@@ -82,11 +82,12 @@ No. Auto displays an Auto indicator and remembers acknowledgement of its warning
 in the current app profile, including across restarts and resumed conversations.
 Clearing local app storage or changing the warning version asks again. This
 acknowledgement does not grant tool permissions or change the selected run mode.
-The inactivity guard defaults **Off** (0); Settings > Tools can enable a
+The inactivity guard defaults **Off** (0); **Settings → Permissions → While Auto runs → Pause Auto when you are away** can enable a
 1–120 minute threshold. Existing saved thresholds are preserved on upgrade.
 An ordinary unanswered approval ends after ten minutes; an inactivity-guard
-approval can wait up to four hours. The automatic approval streak cap defaults
-to 50 consecutive approvals in one turn (0 disables it). These settings do not
+approval can wait up to four hours. The automatic approval streak cap
+(**Auto-approval limit**) defaults to 250 consecutive approvals in one turn
+(maximum 500; 0 or empty disables it). These settings do not
 grant a pending approval. Review results and supervise tool use.
 
 ### Which Docker workflow should I choose?
@@ -106,7 +107,7 @@ Paired phones can browse non-lockdown personal chats and joined Team conversatio
 
 ### How do I uninstall Jenny without losing my chats?
 
-Open **Settings → Profile, data & updates → Data & removal** and choose
+Open **Settings → System → Data & privacy → Remove Jenny** and choose
 **Uninstall Jenny**, then
 **Remove app only**. Jenny drains the running app and keeps the profile for
 automatic reuse after reinstall. The silent Windows uninstall and dragging
@@ -147,10 +148,12 @@ with no user data attached).
 
 Yes, once a model is pulled. The local engines run without a network. Tools
 that need the network (web search, web browsing, remote MCP) fail when it is
-unavailable, and the core chat loop is unaffected. **Settings → Offline**
-can force local inference so the optional ChatGPT and Codex CLI routes are
-not used. This setting confines inference; it does not disable all network tools,
-model downloads or explicit update checks.
+unavailable, and the core chat loop is unaffected. **Settings → Models → Local use**
+(**Force local inference**) forces local inference so optional cloud routes
+(ChatGPT, Codex CLI, and configured API-key providers) are not used, and pauses
+Team and Remote Control. This setting confines inference and peer/remote
+networking; it does not disable all network tools, model downloads or explicit
+update checks.
 
 ### Where does Jenny store my data?
 
@@ -164,7 +167,7 @@ Inside it: the session store (your conversations), the memory database, the
 personality workspace under `personality/default-workspace/`, MCP
 configuration in `mcp-servers.json`, process logs under `logs/`, and
 diagnostic dumps under `diagnostics/`. Back the whole folder up if you care
-about transcript history, or use **Settings → Profile, data & updates → Data & removal** to create a
+about transcript history, or use **Settings → System → Data & privacy → Backup and restore** to create a
 verified archive. Conversation files are local JSON; safeStorage encrypts
 credentials, not the transcript store. Use operating-system disk protection
 and the encrypted archive option when you need at-rest protection.
@@ -182,14 +185,22 @@ or delete records.
 
 ### Why doesn't Jenny ask for an API key?
 
-Jenny is local-first. The engines that ship are [Ollama](https://ollama.com/),
-a managed `llama-server`, and any OpenAI-compatible local server you point
-her at (vLLM, LM Studio, a hand-run llama.cpp). None needs a hosted key.
-Cloud inference is optional. Current source provides **Settings → Models →
-Cloud models → Sign in with ChatGPT**, using Jenny's own OAuth flow rather
-than a plugin. The Codex CLI row uses the installed `codex` command and its
-own login; Jenny never reads or copies that credential file. Confirm source
-changes and package availability in the release notes.
+Jenny is local-first. The local engines that ship—[Ollama](https://ollama.com/),
+a managed `llama-server`, Strata, and any OpenAI-compatible local server you point
+her at (vLLM, LM Studio, a hand-run llama.cpp)—need no hosted key.
+
+Cloud inference is optional and off by default under **Settings → Models**:
+
+- **Cloud models:** **Sign in with ChatGPT** (using Jenny's own OAuth flow, tokens
+  in Electron `safeStorage`) and **Codex CLI** (uses the installed `codex` command
+  and its own login; Jenny never reads or copies that credential file).
+- **API providers:** bring your own API key for presets such as OpenAI API,
+  Anthropic API, OpenRouter, Groq, DeepSeek, Mistral, xAI, Together, Fireworks,
+  Gemini (OpenAI-compatible), or a custom compatible endpoint. API keys are stored
+  encrypted in Electron `safeStorage` and never leave the backend to the renderer.
+
+Turning on **Force local inference** under **Settings → Models → Local use** blocks
+all of these cloud routes (ChatGPT, Codex CLI, and configured API-key providers).
 
 ### Which model should I use?
 
@@ -248,14 +259,37 @@ project writes and commands require an approved transition to execution.
 For a path-bearing call it saves a rule for the tool and the named path or
 target. A pathless tool decision can apply to the whole tool; review the scope
 shown on the approval card. Every saved rule is listed under **Settings →
-Tools → Approval rules** with a Remove action.
+Permissions → Saved rules** with a Remove action.
 
 ### Why is a tool blocked?
 
 Most often because no workspace root is set. File, shell, and git tools
-stay off until you choose a folder under **Settings → Tools → Workspace
-root** (or the first-run checklist). Network tools and file changes are also
-off until you enable them under **Settings → Tools → Optional capabilities**.
+stay off until you choose a folder under **Settings → Tools → Workspace**
+(or the first-run checklist). Individual tool groups (such as web search,
+browser, computer, and Python execution) are also controlled under **Settings →
+Tools** (**Files and documents**, **Web**, **Computer**, and **Code and commands**).
+
+### Can Jenny read files outside my project folder? (File access)
+
+Yes, read-only, if you grant access explicitly under **Settings → Permissions →
+File access**. Pick the project, choose **Add… → File…** or **Folder…** from
+the native picker, and confirm. Grants are per-project, read-only (Jenny cannot
+edit external paths), and bound to the project's current folder: rebinding the
+project folder pauses existing grants until you remove and re-add them. Symlinks,
+junctions, Jenny's own profile folder, and sensitive credential or system paths
+are refused, and neither models nor Remote Control can add rules.
+
+### How does Team work?
+
+**Settings → Team** lets up to eight invited people share project chats,
+channels, project files, boards, and optional local-GPU node sharing over
+end-to-end encrypted connections. On Windows desktop you can host a team directly
+(**Host a team → Start the team**) or run a headless host in Docker; other PCs
+join with a short-lived LAN pairing code (**Show a code**) or a single-use
+invite and wait for the owner to click **Admit**. Team uses local models and
+member nodes only (never cloud API keys), stays paused while **Force local
+inference** is on, and can be switched off with `JENNY_ENABLE_TEAM=0`. See
+[Team: getting a second PC ready](../operations/TEAM_SECOND_PC.md).
 
 ### How do I customize Jenny's personality?
 
@@ -293,8 +327,8 @@ root you chose.
 
 ### How do I run setup again?
 
-**Settings → Profile, data & updates → Run setup again**. It reopens the
-first-run checklist without deleting conversations or private data.
+**Settings → Readiness → Setup** (**Open setup** / **Resume setup**). It reopens
+the first-run checklist without deleting conversations or private data.
 
 ## Reporting problems
 

@@ -58,6 +58,34 @@ test('intentOf: the exact object each kind emits, and none for a channel message
   assert.equal(searchRows.intentOf(m, OTHER), null);
 });
 
+test('C13: right-clicking search result rows offers Open, Copy text, and Copy path on file results', async (t) => {
+  const h = await open(t, { search: answer([message(2), file()]) });
+  await ask(t, h, 'tokens');
+  const copied = [];
+  h.window.jennyShell = { ...(h.window.jennyShell || {}), clipboard: { writeText: async (text) => { copied.push(text); } } };
+  const doc = h.window.document;
+  const menu = () => [...doc.querySelectorAll('.inv-context-menu .inv-context-menu-item')].map((el) => ({ value: el.getAttribute('data-value'), el }));
+  const rightClick = (el) => { const ev = new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 30, clientY: 40 }); el.dispatchEvent(ev); return ev; };
+
+  const [msgRow, fileRow] = rowsOf(h);
+  assert.equal(rightClick(msgRow).defaultPrevented, true);
+  assert.deepEqual(menu().map((i) => i.value), ['open', 'copy-text']);
+  menu().find((i) => i.value === 'copy-text').el.click();
+  await micro();
+  assert.equal(copied[0], 'Message 2 tokens');
+
+  assert.equal(rightClick(fileRow).defaultPrevented, true);
+  assert.deepEqual(menu().map((i) => i.value), ['open', 'copy-text', 'copy-path']);
+  menu().find((i) => i.value === 'copy-path').el.click();
+  await micro();
+  assert.equal(copied[1], 'src/styles/tokens.css');
+
+  rightClick(msgRow);
+  menu().find((i) => i.value === 'open').el.click();
+  await micro();
+  assert.equal(rowsOf(h)[0].getAttribute('aria-current'), 'true', 'Open activated the result');
+});
+
 // ---- the real tab
 
 const searchField = (h) => field(h);

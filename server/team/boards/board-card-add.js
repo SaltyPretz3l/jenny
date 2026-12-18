@@ -38,6 +38,26 @@ const unavailable = () => hostFailure('unavailable', 'team_board_unavailable', '
 const notFound = () => hostFailure('forbidden', 'team_not_found');
 const noMessage = () => hostFailure('conflict', 'team_message_not_found');
 const outsideProject = () => hostFailure('invalid', 'team_board_chat_outside_project');
+const excerptMismatch = () => hostFailure('invalid', 'team_board_excerpt_mismatch');
+
+// Canonical text comparison for client-selected excerpts (row 259 RC-01): collapses whitespace and control chars,
+// and also supports rendered Markdown text where inline markers (`**`, `` ` ``, `[label](url)`) are absent in the DOM.
+const HIDDEN_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu;
+const canonText = (text) => String(text ?? '').replace(HIDDEN_RE, ' ').replace(/\s+/gu, ' ').trim();
+const plainMarkdown = (text) => canonText(String(text ?? '')
+  .replace(/^[ \t]*```[^\n]*$/gmu, '')
+  .replace(/(^|\n)\s*(?:#{1,6}\s+|>\s+|[-*+]\s+|\d+\.\s+)/gu, '$1')
+  .replace(/!\[([^\]]*)\]\([^)]*\)/gu, '$1')
+  .replace(/\[([^\]]+)\]\([^)]*\)/gu, '$1')
+  .replace(/`+/gu, '')
+  .replace(/\*\*|__|~~/gu, '')
+  .replace(/(?<=^|[^\p{L}\p{N}])[*_]+(?=\S)|(?<=\S)[*_]+(?=[^\p{L}\p{N}]|$)/gu, ''));
+
+function excerptMatchesSource(sourceText, requested) {
+  const needle = canonText(requested);
+  if (!needle) return false;
+  return canonText(sourceText).includes(needle) || plainMarkdown(sourceText).includes(needle);
+}
 
 // The value of a port call, or `fallback` when it throws.
 function attempt(fn, fallback = null) {
@@ -78,21 +98,34 @@ function createBoardCardAdd({ authorize, sources, sessionProject } = {}) {
     return attempt(() => sessionProject(source.session_id)) === params.project_id ? null : outsideProject();
   }
 
-  function messageCard(source) {
+  function messageCard(source, requestedExcerpt) {
     const read = attempt(() => sources.chat()?.getMessage?.(source.channel_id, source.message_id));
     if (read === undefined || read === null) return { failure: unavailable() };
     const message = read.ok === true ? read.message : null;
-    const text = message && !message.deleted && typeof message.text === 'string' ? noteText(message.text) : '';
-    return text ? { kind: 'note', data: { text } } : { failure: noMessage() };
+    const raw = message && !message.deleted && typeof message.text === 'string' ? message.text : '';
+    if (!noteText(raw)) return { failure: noMessage() };
+    if (requestedExcerpt !== undefined) {
+      if (!excerptMatchesSource(raw, requestedExcerpt)) return { failure: excerptMismatch() };
+      const narrow = noteText(requestedExcerpt);
+      return narrow ? { kind: 'note', data: { text: narrow } } : { failure: excerptMismatch() };
+    }
+    return { kind: 'note', data: { text: noteText(raw) } };
   }
 
-  function conversationCard(source) {
+  function conversationCard(source, requestedExcerpt) {
     const store = attempt(() => sources.sessions());
     if (!store) return { failure: unavailable() };
     const rows = attempt(() => store.peekSessionMessages(source.session_id), []);
     const row = Array.isArray(rows) ? rows.find((entry) => entry?.id === source.message_id) : undefined;
-    const excerpt = oneLine(pinnableText(row), EXCERPT_MAX);
-    if (!excerpt) return { failure: noMessage() };
+    const raw = pinnableText(row);
+    const fullExcerpt = oneLine(raw, EXCERPT_MAX);
+    if (!fullExcerpt) return { failure: noMessage() };
+    let excerpt = fullExcerpt;
+    if (requestedExcerpt !== undefined) {
+      if (!excerptMatchesSource(raw, requestedExcerpt)) return { failure: excerptMismatch() };
+      excerpt = oneLine(requestedExcerpt, EXCERPT_MAX);
+      if (!excerpt) return { failure: excerptMismatch() };
+    }
     const summary = attempt(() => store.peekSessionSummary(source.session_id));
     const title = oneLine(typeof summary?.title === 'string' ? summary.title : '', TITLE_MAX);
     return { kind: 'chat', data: { session_id: source.session_id, message_id: source.message_id, title, excerpt } };
@@ -104,7 +137,7 @@ function createBoardCardAdd({ authorize, sources, sessionProject } = {}) {
     if (denied) return denied;
     // A channel this host has not read since it started is loaded first (the queue's `check` asks the caller again after).
     if (params.source.kind === 'message') { try { await sources.chat()?.ensureLoaded?.(params.source.channel_id); } catch { return unavailable(); } }
-    const card = params.source.kind === 'message' ? messageCard(params.source) : conversationCard(params.source);
+    const card = params.source.kind === 'message' ? messageCard(params.source, params.excerpt) : conversationCard(params.source, params.excerpt);
     if (card.failure) return card.failure;
     const cardId = crypto.randomUUID();
     const batch = { batch_id: `pin-${crypto.randomUUID()}`, board_id: params.board_id,

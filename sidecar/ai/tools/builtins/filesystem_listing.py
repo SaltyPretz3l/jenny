@@ -113,7 +113,7 @@ def _without_sensitive(
     resolved: Path, scanned: list[HostedEntry], root: Path | None,
 ) -> tuple[list[HostedEntry], int]:
     """Row 252 checkpoint 2: a listing outside the project names no credentials file or folder."""
-    sensitive = SensitiveWalkFilter(root)
+    sensitive = SensitiveWalkFilter(root, external=True)
     kept: list[HostedEntry] = []
     for entry in scanned:
         try:

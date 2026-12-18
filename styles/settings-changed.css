@@ -133,3 +133,74 @@
     max-width: none;
   }
 }
+
+/* ---- Row 202 S2: Recent changes view ---- */
+
+/* D3 A: the two-way switch under the page's description. */
+.settings-changed-switch {
+  margin-top: var(--space-7);
+}
+
+/* The two labels are longer than the 18ch a segmented option allows by default. */
+.settings-changed-switch .inv-segmented-option {
+  max-width: none;
+}
+
+.settings-changed-day {
+  margin: var(--space-7) 0 var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--font-size-footnote);
+  font-weight: 600;
+}
+
+.settings-changed-row--log {
+  grid-template-columns: minmax(44px, auto) minmax(0, 1fr) minmax(0, auto) minmax(84px, auto);
+  column-gap: var(--space-6);
+}
+
+.settings-changed-row--log .settings-changed-default {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-changed-day + .settings-changed-row--log {
+  border-top: 0;
+}
+
+.settings-changed-time {
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.settings-changed-where {
+  margin: 2px 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
+  line-height: 1.45;
+}
+
+.settings-changed-undo {
+  text-align: end;
+}
+
+.settings-changed-empty-log {
+  margin-top: var(--space-6);
+}
+
+@media (max-width: 720px) {
+  .settings-changed-row--log {
+    grid-template-columns: minmax(44px, auto) minmax(0, 1fr) auto;
+  }
+
+  .settings-changed-row--log > .settings-changed-text {
+    grid-column: 2 / -1;
+  }
+
+  .settings-changed-row--log > .settings-changed-values {
+    grid-column: 2;
+  }
+}

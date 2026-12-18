@@ -27,8 +27,23 @@ import time
 from pathlib import Path
 from typing import Any
 
+if __package__:
+    from sidecar.ai.tools.builtins.dataset import worker_excel as _excel
+    from sidecar.ai.tools.builtins.dataset import worker_sqlite as _sqlite
+    from sidecar.ai.tools.builtins.dataset import worker_stage as _stage
+else:
+    # Embeddable Windows Python (python313._pth) runs in isolated mode and omits
+    # the script directory from sys.path; add it so sibling worker modules load.
+    _WORKER_DIR = str(Path(__file__).resolve().parent)
+    if _WORKER_DIR not in sys.path:
+        sys.path.insert(0, _WORKER_DIR)
+    import worker_excel as _excel  # type: ignore[import-not-found, no-redef]
+    import worker_sqlite as _sqlite  # type: ignore[import-not-found, no-redef]
+    import worker_stage as _stage  # type: ignore[import-not-found, no-redef]
+
 RESULT_SCHEMA_VERSION = 1
 _SAVE_WATCH_INTERVAL_SECONDS = 0.1
+_STAGED_READERS = frozenset({"excel", "sqlite"})
 
 
 class Refused(Exception):
@@ -90,14 +105,28 @@ def open_locked(duckdb: Any, request: dict[str, Any]) -> Any:
         "max_temp_directory_size": f"{int(request['max_spill_gb'])}GB",
     }
     con = duckdb.connect(":memory:", config=config)
-    allowed = [str(path) for source in request["sources"] for path in source["paths"]]
+    allowed = [
+        str(path)
+        for source in request["sources"]
+        if source["reader"] not in _STAGED_READERS
+        for path in source["paths"]
+    ]
     if request.get("save"):
         allowed.extend(sorted(set(_save_paths(request))))
     con.execute("SET allowed_paths = ?", [allowed])
+    deadline = time.monotonic() + int(request["max_execution_ms"]) / 1000.0
+    is_query = request.get("op") != "inspect"
     for source in request["sources"]:
-        con.execute(
-            f"CREATE VIEW {_quote_ident(source['name'])} AS SELECT * FROM {_reader_call(source)}"
-        )
+        reader = source["reader"]
+        if reader == "excel":
+            if is_query:
+                _excel.stage_excel_source(con, source, deadline)
+        elif reader == "sqlite":
+            if is_query:
+                _sqlite.stage_sqlite_source(con, source, deadline)
+        else:
+            view_name = _quote_ident(source["name"])
+            con.execute(f"CREATE VIEW {view_name} AS SELECT * FROM {_reader_call(source)}")
     con.execute("SET enable_external_access = false")
     con.execute(f"SET max_execution_time = {int(request['max_execution_ms'])}")
     con.execute("SET lock_configuration = true")
@@ -310,11 +339,28 @@ def _inspect_source(
     return entry
 
 
+def _inspect_any_source(
+    ctx: _stage.InspectContext, source: dict[str, Any]
+) -> dict[str, Any]:
+    reader = source["reader"]
+    if reader == "excel":
+        return _excel.inspect_excel_source(ctx, source)
+    if reader == "sqlite":
+        return _sqlite.inspect_sqlite_source(ctx, source)
+    return _inspect_source(ctx.duckdb, ctx.con, ctx.request, source, ctx.started)
+
+
 def run_inspect(duckdb: Any, con: Any, request: dict[str, Any]) -> dict[str, Any]:
     started = time.perf_counter()
-    sources = [
-        _inspect_source(duckdb, con, request, source, started) for source in request["sources"]
-    ]
+    ctx = _stage.InspectContext(
+        duckdb=duckdb,
+        con=con,
+        request=request,
+        started=started,
+        cell_fn=_cell,
+        summary_fn=_summary,
+    )
+    sources = [_inspect_any_source(ctx, source) for source in request["sources"]]
     return {"sources": sources, "elapsed_ms": int((time.perf_counter() - started) * 1000)}
 
 
@@ -322,7 +368,7 @@ def _error_kind(error: BaseException) -> str:
     name = type(error).__name__
     if isinstance(error, SavedResultTooLarge):
         return "too_large"
-    if name == "InterruptException":
+    if isinstance(error, _stage.StagingTimeout) or name == "InterruptException":
         return "timeout"
     if name == "OutOfMemoryException" or isinstance(error, MemoryError):
         return "memory"
@@ -346,7 +392,7 @@ def main(argv: list[str]) -> int:
             con.close()
         result.update(body)
         result["ok"] = True
-    except Refused as error:
+    except (Refused, _excel.ExcelRefused, _sqlite.SqliteRefused) as error:
         result["error"] = {"kind": "refused", "message": str(error)}
     except ImportError as error:
         result["error"] = {"kind": "unavailable", "message": _first_line(error)}

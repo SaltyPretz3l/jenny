@@ -476,6 +476,7 @@
     const windowRef = deps.windowRef;
     const source = deps.source;
     const notify = typeof deps.notify === 'function' ? deps.notify : () => {};
+    const getOpenBoard = typeof deps.getOpenBoard === 'function' ? deps.getOpenBoard : null;
     const off = new Set();
     const can = (name) => !off.has(name) && typeof source[name] === 'function' && (typeof deps.available !== 'function' || deps.available(name) !== false);
     const saveDialog = () => { const shell = windowRef && windowRef.jennyShell; return shell && shell.dialog && typeof shell.dialog.saveFile === 'function' ? shell.dialog : null; };
@@ -521,7 +522,8 @@
     async function exportAs(kind, boardId) {
       const shell = saveDialog();
       if (!shell) { tell(outcomeText({ ok: false, reason: 'disabled' }, 'export'), false); return; }
-      const got = await source.get({ boardId });
+      const live = getOpenBoard ? getOpenBoard() : null;
+      const got = live && live.id === boardId ? { ok: true, board: live } : await source.get({ boardId });
       if (!got || got.ok !== true || !got.board) { tell(outcomeText(got && got.ok ? { ok: false, reason: 'unreadable' } : got, 'export'), false); return; }
       const made = await build(kind, boardId, got.board).catch(() => ({ refusal: { ok: false, reason: 'failed' } }));
       if (made.refusal) { tell(outcomeText(made.refusal, 'export'), false); return; }
@@ -552,31 +554,37 @@
       return ok ? result.board.id : '';
     }
 
+    function exportItems({ boardId, openBoardOnlyReason = '', packageReason = '' }) {
+      const built = Boolean(saveDialog()) && !openBoardOnlyReason;
+      const builtWhy = openBoardOnlyReason || unavailable();
+      const packaged = can('exportFile');
+      const item = (label, value, enabled, why, action) => ({ label, value, disabled: !enabled, description: enabled ? '' : why, action });
+      return [
+        item(jt('board.export.png', 'Picture (PNG)'), 'png', built, builtWhy, () => exportAs('png', boardId)),
+        item(jt('board.export.svg', 'Drawing (SVG)'), 'svg', built, builtWhy, () => exportAs('svg', boardId)),
+        item(jt('board.export.excalidraw', 'Excalidraw file'), 'excalidraw', built, builtWhy, () => exportAs('excalidraw', boardId)),
+        item(jt('board.export.markdown', 'Outline (Markdown)'), 'markdown', built, builtWhy, () => exportAs('markdown', boardId)),
+        item(jt('board.export.canvas', 'JSON Canvas file (.canvas)'), 'canvas', built, builtWhy, () => exportAs('canvas', boardId)),
+        item(jt('board.export.jennyboard', 'Jenny board file (.jennyboard)'), 'jennyboard', packaged, packageReason || unavailable(), () => exportPackage(boardId)),
+      ];
+    }
+
     // `onCopyToTeam` (row 151 T7): given by the page while this board can be copied to a team project; it adds the last item.
-    function openMenu({ boardId, anchorEl, rootEl, onCopyToTeam }) {
+    function openMenu({ boardId, anchorEl, rootEl, onCopyToTeam, openBoardOnlyReason, packageReason }) {
       const menu = contextMenuApi();
       if (!menu || !anchorEl) return false;
-      const built = Boolean(saveDialog());
-      const packaged = can('exportFile');
-      const item = (label, value, enabled, action) => ({ label, value, disabled: !enabled, description: enabled ? '' : unavailable(), action });
       anchorEl.setAttribute('aria-expanded', 'true');
+      const items = exportItems({ boardId, openBoardOnlyReason, packageReason });
+      if (typeof onCopyToTeam === 'function') items.push({ label: jt('board.team.copyTo', 'Copy to a team project…'), value: 'copy-team', action: onCopyToTeam });
       menu.show({
         rootEl: rootEl || anchorEl, anchorEl, ariaLabel: jt('board.export.menuLabel', 'Export board as'), restoreFocusTo: anchorEl,
-        onHide: () => { anchorEl.setAttribute('aria-expanded', 'false'); },
-        items: [
-          item(jt('board.export.png', 'Picture (PNG)'), 'png', built, () => exportAs('png', boardId)),
-          item(jt('board.export.svg', 'Drawing (SVG)'), 'svg', built, () => exportAs('svg', boardId)),
-          item(jt('board.export.excalidraw', 'Excalidraw file'), 'excalidraw', built, () => exportAs('excalidraw', boardId)),
-          item(jt('board.export.markdown', 'Outline (Markdown)'), 'markdown', built, () => exportAs('markdown', boardId)),
-          item(jt('board.export.canvas', 'JSON Canvas file (.canvas)'), 'canvas', built, () => exportAs('canvas', boardId)),
-          item(jt('board.export.jennyboard', 'Jenny board file (.jennyboard)'), 'jennyboard', packaged, () => exportPackage(boardId)),
-        ].concat(typeof onCopyToTeam === 'function' ? [{ label: jt('board.team.copyTo', 'Copy to a team project…'), value: 'copy-team', action: onCopyToTeam }] : []),
+        onHide: () => { anchorEl.setAttribute('aria-expanded', 'false'); }, items,
       });
       return true;
     }
 
     return {
-      openMenu, exportAs, exportPackage, importBoard,
+      openMenu, exportItems, exportAs, exportPackage, importBoard,
       exportReason: () => (saveDialog() || can('exportFile') ? '' : unavailable()),
       importReason: () => (can('importFile') ? '' : jt('board.import.unavailable', 'Import is not available right now.')),
     };

@@ -481,7 +481,10 @@
       if (isInternalDiagnosticToolResult(toolResult, toolName)) {
         continue;
       }
-      artifacts.push({
+      // The panel lists explicit artifacts only: a plain tool result stays in its
+      // chat row. A tool result that carries a Mermaid diagram is the one kind
+      // of tool output that still earns a panel entry.
+      const toolArtifact = {
         id: `artifact_tool_${sessionId}_${sourceMessageId}_${callId || artifacts.length}`,
         sessionId,
         sourceMessageId: artifactSourceMessageId,
@@ -503,7 +506,8 @@
         // the actual change instead of the byte-count receipt.
         filePath: String(toolResult?.metadata?.path || '').trim(),
         diff: toolResult?.metadata?.diff && typeof toolResult.metadata.diff === 'object' ? toolResult.metadata.diff : null,
-      });
+      };
+      if (extractMermaidSourceFromToolArtifact(toolArtifact)) artifacts.push(toolArtifact);
     }
     return sortArtifactsNewestFirst(dedupeProjectedArtifacts(artifacts));
   }

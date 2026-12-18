@@ -26,7 +26,8 @@
         childTaskId: child.child_task_id, childAgentId: child.child_agent_id,
         childOrdinal: child.ordinal, childCount: child.count, childLabel: child.label,
         childTerminal: child.child_terminal === true, childSuccess: child.child_success === true,
-        model: child.model, reasoningEffort: child.reasoning_effort,
+        model: child.model, provider: child.provider, reasoningEffort: child.reasoning_effort,
+        attemptId: child.attempt_id, helperId: child.helper_id, childMode: child.mode, routeBound: child.route_bound,
         usage: child.usage, terminalReason: child.terminal_reason,
         startedAt: child.started_at_ms, updatedAt: child.updated_at_ms,
       }));

@@ -47,10 +47,12 @@ from sidecar.ai.tools.builtins.grep_search import (
 )
 from sidecar.ai.tools.builtins.knowledge.roots import (
     KnowledgeRoot,
+    SensitiveWalkFilter,
     build_sources,
     display_path,
     resolve_knowledge_path,
     select_roots,
+    sensitive_files_note,
     skipped_root_labels,
 )
 from sidecar.ai.tools.builtins.knowledge.semantic_fusion import (
@@ -85,6 +87,7 @@ class _RootSearchContext:
     worker: _RegexSearchWorker
     started_at: float
     files_visited: int = 0
+    skipped_sensitive_files: int = 0
     # Set after a match summary times out: later files skip the worker pass.
     summaries_disabled: bool = False
     # display path -> (root, file) for every file with a regex match.
@@ -221,18 +224,24 @@ def _search_root(
     if root.path is None:
         return
     pending: list[Path] = []
-    for candidate in _iter_candidate_files(
-        start_path or root.path,
-        root.guard,
-        context.include_patterns,
-    ):
-        pending.append(candidate)
-        if len(pending) >= MAX_BATCH_FILES:
-            if not _scan_chunk(root, pending, context):
-                return
-            pending = []
-    if pending:
-        _scan_chunk(root, pending, context)
+    sensitive = SensitiveWalkFilter(root.path, external=True)
+    try:
+        for candidate in sensitive.only_allowed(
+            _iter_candidate_files(
+                start_path or root.path,
+                root.guard,
+                context.include_patterns,
+            )
+        ):
+            pending.append(candidate)
+            if len(pending) >= MAX_BATCH_FILES:
+                if not _scan_chunk(root, pending, context):
+                    return
+                pending = []
+        if pending:
+            _scan_chunk(root, pending, context)
+    finally:
+        context.skipped_sensitive_files += sensitive.omitted
 
 
 _BINARY_BY_EXTENSION = ScanOutcome("binary")
@@ -368,8 +377,14 @@ def _summary_texts(texts: list[str]) -> list[str]:
     return texts
 
 
-def _search_note(semantic: SemanticOutcome | None, skipped_binary_files: int) -> str | None:
+def _search_note(
+    semantic: SemanticOutcome | None,
+    skipped_binary_files: int,
+    skipped_sensitive_files: int = 0,
+) -> str | None:
     notes = [semantic.note] if semantic is not None and semantic.note else []
+    if skipped_sensitive_files:
+        notes.append(sensitive_files_note(skipped_sensitive_files))
     if skipped_binary_files:
         notes.append(
             "Regex matching skips binary files; no regex match does not establish that a PDF "
@@ -411,7 +426,11 @@ def _knowledge_search_result(
         payload["source_statuses"] = semantic.source_statuses
     if passages:
         payload["passages"] = passages_payload(passages, sources)
-    note = _search_note(semantic, context.state.skipped_binary_files)
+    note = _search_note(
+        semantic,
+        context.state.skipped_binary_files,
+        context.skipped_sensitive_files,
+    )
     if note:
         payload["note"] = note
     skipped = skipped_root_labels()
@@ -421,6 +440,7 @@ def _knowledge_search_result(
         payload["file_budget_exhausted"] = True
     metadata = dict(text_result.metadata)
     metadata["files_visited"] = context.files_visited
+    metadata["skipped_sensitive_files"] = context.skipped_sensitive_files
     metadata["roots_searched"] = [root.label for root in roots]
     metadata["source_count"] = len(sources)
     if aborted_by_file_budget:

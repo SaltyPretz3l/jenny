@@ -8,15 +8,15 @@ the shared foundation tokens. There is no installable theme package.
 
 ## Contributing a built-in palette
 
-Jenny currently has eleven `styles/palette-*.css` files:
+Jenny currently has twelve `styles/palette-*.css` files:
 
 ```text
-palette-chalk.css  palette-darkroom.css  palette-jenny-day.css  palette-jenny-night.css
-palette-lexicon.css  palette-obsidian.css  palette-paper.css  palette-pewter.css
-palette-rocko.css  palette-slate.css  palette-woolly.css
+palette-aurora.css  palette-chalk.css  palette-darkroom.css  palette-jenny-day.css
+palette-jenny-night.css  palette-lexicon.css  palette-obsidian.css  palette-paper.css
+palette-pewter.css  palette-rocko.css  palette-slate.css  palette-woolly.css
 ```
 
-`midnight` is the twelfth registered palette; its baseline lives in
+`midnight` is the thirteenth registered palette; its baseline lives in
 [`styles/foundation.css`](../styles/foundation.css), not `palette-midnight.css`.
 Chalk is the light twin of Slate. Signal was retired on 2026-11-09; a stored
 `signal` id loads as `obsidian`.
@@ -66,7 +66,7 @@ Chalk is the light twin of Slate. Signal was retired on 2026-11-09; a stored
 2. **Register the palette ID.**
 
    Add an entry to `PALETTE_PRESETS` in
-   [`renderer/shared/appearance-utils.js`](../shared/appearance-utils.js).
+   [`shared/appearance-utils.js`](../shared/appearance-utils.js).
    `normalizePaletteId` accepts only keys present in that collection (plus the
    retired ids in `PALETTE_ALIASES`), so an unregistered ID normalizes to the
    fallback palette. Give the entry `scheme: 'light'` or `scheme: 'dark'`; it
@@ -83,28 +83,29 @@ Chalk is the light twin of Slate. Signal was retired on 2026-11-09; a stored
    `data-motion="standard"`. Optionally add a `THEME_BUNDLES` entry to combine
    palette, typography, surface effect, and Composer holo choices.
 
-3. **Load the stylesheet in production order.**
+3. **Register the stylesheet for lazy loading in cascade order.**
 
-   Add this import to the palette group near the top of
-   [`styles.css`](../styles.css):
+   Palettes are not statically `@import`ed in `styles.css`. Instead, add `<id>`
+   to `PALETTE_IDS` in
+   [`renderer/shared/stylesheet-manifest.js`](../renderer/shared/stylesheet-manifest.js)
+   (which generates the lazy `palettes` run at the `after-motion` slot, right
+   after `styles/motion.css` and before `styles.css`). Only the active palette
+   loads at boot (from `theme-bootstrap.js`); switching palettes waits for its
+   sheet to load into the same cascade position.
 
-   ```css
-   @import url("./styles/palette-<id>.css");
-   ```
-
-   Keep palette overrides after the foundation layers. The exact order pinned
-   by [`tests/foundation-widget-tokens.test.js`](../tests/foundation-widget-tokens.test.js)
-   is only the first four imports:
+   [`styles/foundation.css`](../styles/foundation.css) is linked in `<head>`
+   ahead of the boot curtain and `styles.css`. The exact cascade order pinned by
+   [`tests/foundation-widget-tokens.test.js`](../tests/foundation-widget-tokens.test.js)
+   is the first three non-team entries in `stylesheet-manifest.js` `CASCADE`:
 
    ```text
-   ./styles/foundation.css
-   ./styles/foundation-widget-tokens.css
-   ./styles/motion.css
-   ./styles/palette-paper.css
+   styles/foundation-widget-tokens.css
+   styles/motion.css
+   styles/palette-paper.css
    ```
 
-   Do not insert before `palette-paper.css` or disturb those positions. The
-   test does not prescribe the order among later palette files.
+   Do not insert a new palette before `paper` in `PALETTE_IDS` or disturb those
+   positions. The test does not prescribe the order among later palette IDs.
 
 4. **Verify startup-overlay behavior.**
 

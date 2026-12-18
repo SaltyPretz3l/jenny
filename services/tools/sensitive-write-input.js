@@ -11,6 +11,9 @@ const { isSensitiveFilePath } = require('./sensitive-paths');
 const CONTENT_FIELDS = Object.freeze(['content', 'file_content', 'old_string', 'new_string', 'edits']);
 const HIDDEN_TEXT = '[contents hidden: sensitive file]';
 const COUNT_CAP = 1000000;
+const MAX_EXACT_BYTES = 32 * 1024;
+const WRITE_TOOLS = new Set(['write_file', 'edit_file']);
+const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 function sensitiveGuardEnabled(env = process.env) {
   return isFeatureEnabledByDefault(env?.JENNY_ENABLE_SENSITIVE_PATH_GUARD, true);
@@ -20,29 +23,101 @@ function textOf(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-// A symlink or junction inside the project that leads to a credential file.
-function linksToSensitiveFile(rootPath, relative) {
-  try {
-    const realRoot = fs.realpathSync.native(rootPath);
-    const full = path.resolve(rootPath, relative);
-    let real;
+function resolveRealWithMissingTail(targetPath) {
+  let cursor = targetPath;
+  const tail = [];
+  for (let depth = 0; depth < 64; depth += 1) {
     try {
-      real = fs.realpathSync.native(full);
-    } catch {
-      // A file about to be created: its folder may still be a link to a credential folder.
-      real = path.join(fs.realpathSync.native(path.dirname(full)), path.basename(full));
+      const real = fs.realpathSync.native(cursor);
+      return tail.length ? path.join(real, ...tail.reverse()) : real;
+    } catch (error) {
+      if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') throw error;
+      const parent = path.dirname(cursor);
+      if (parent === cursor) throw error;
+      tail.push(path.basename(cursor));
+      cursor = parent;
     }
-    return isSensitiveFilePath(path.relative(realRoot, real));
-  } catch {
-    return false; // nothing there to follow
   }
+  throw new Error('path depth exceeded');
 }
 
-function isSensitiveWriteInput(input, { rootPath = null, env } = {}) {
+// A symlink or junction inside the project that leads to a credential file.
+function linksToSensitiveFile(rootPath, relative, memo = null) {
+  const key = memo?.byPath ? `${rootPath}\0${relative}` : '';
+  if (key && memo.byPath.has(key)) return memo.byPath.get(key);
+  let result;
+  try {
+    let realRoot = memo && memo.realRootRoot === rootPath ? memo.realRoot : null;
+    if (!realRoot) {
+      realRoot = fs.realpathSync.native(rootPath);
+      if (memo) {
+        memo.realRootRoot = rootPath;
+        memo.realRoot = realRoot;
+      }
+    }
+    const full = path.resolve(rootPath, relative);
+    const real = resolveRealWithMissingTail(full);
+    result = isSensitiveFilePath(path.relative(realRoot, real));
+  } catch {
+    result = false; // nothing there to follow
+  }
+  if (key) memo.byPath.set(key, result);
+  return result;
+}
+
+function isSensitiveProjectPath(relativePath, rootPath = null, env = process.env, memo = null) {
+  if (!sensitiveGuardEnabled(env)) return false;
+  const candidate = textOf(relativePath);
+  if (!candidate) return false;
+  return isSensitiveFilePath(candidate) || Boolean(rootPath && linksToSensitiveFile(rootPath, candidate, memo));
+}
+
+function isSensitiveWriteInput(input, { rootPath = null, env, sensitiveMemo = null } = {}) {
   if (!input || typeof input !== 'object' || !sensitiveGuardEnabled(env)) return false;
   // Both argument names are checked: the card and the tool must not disagree about which one names the file.
   const paths = [textOf(input.path), textOf(input.file_path)].filter(Boolean);
-  return paths.some((p) => isSensitiveFilePath(p) || (rootPath && linksToSensitiveFile(rootPath, p)));
+  return paths.some((p) => isSensitiveFilePath(p) || (rootPath && linksToSensitiveFile(rootPath, p, sensitiveMemo)));
+}
+
+// Row 214 S7: metadata saved beside a hidden tool_use row so a parked sensitive write can be
+// allowed from the parked list or a phone while staying bound to the real input's exact digest.
+function buildSensitiveWriteMeta(input, exactApproval, inputDigestFn) {
+  if (!exactApproval?.sensitive || !SHA256_HEX.test(String(exactApproval.sha256 || ''))) return null;
+  if (!Number.isSafeInteger(exactApproval.bytes) || exactApproval.bytes < 0 || exactApproval.bytes > MAX_EXACT_BYTES) return null;
+  const inputSha256 = typeof inputDigestFn === 'function' ? inputDigestFn(input) : '';
+  const storedSha256 = typeof inputDigestFn === 'function' ? inputDigestFn(hideSensitiveWriteInput(input)) : '';
+  if (!SHA256_HEX.test(String(inputSha256 || '')) || !SHA256_HEX.test(String(storedSha256 || ''))) return null;
+  return {
+    input_sha256: inputSha256,
+    stored_sha256: storedSha256,
+    exact_sha256: exactApproval.sha256,
+    bytes: exactApproval.bytes,
+    hidden: exactApproval.hidden && typeof exactApproval.hidden === 'object' ? exactApproval.hidden : null,
+  };
+}
+
+function rebuildHiddenExactApproval(toolName, toolCall, expectedInputSha256, buildExact, options = {}) {
+  if (!WRITE_TOOLS.has(toolName)) return null;
+  const input = toolCall?.input;
+  const meta = toolCall?.sensitive_write;
+  if (!input || typeof input !== 'object' || !meta || typeof meta !== 'object') return null;
+  if (meta.input_sha256 !== expectedInputSha256 || !SHA256_HEX.test(String(meta.exact_sha256 || ''))) return null;
+  if (!SHA256_HEX.test(String(meta.stored_sha256 || ''))) return null;
+  if (!Number.isSafeInteger(meta.bytes) || meta.bytes < 0 || meta.bytes > MAX_EXACT_BYTES) return null;
+  if (typeof options.inputDigestFn !== 'function' || options.inputDigestFn(input) !== meta.stored_sha256) return null;
+  if (!CONTENT_FIELDS.some((name) => input[name] === HIDDEN_TEXT)) return null;
+  const built = buildExact(toolName, input, options);
+  if (!built || built.too_large === true || !Array.isArray(built.fields)) return null;
+  const fields = built.fields.filter((field) => !CONTENT_FIELDS.includes(field?.name));
+  if (!fields.length) return null;
+  return {
+    schema_version: 1,
+    fields,
+    bytes: meta.bytes,
+    sha256: meta.exact_sha256,
+    sensitive: true,
+    hidden: meta.hidden && typeof meta.hidden === 'object' ? meta.hidden : null,
+  };
 }
 
 function lineCount(text) {
@@ -103,7 +178,10 @@ function hideSensitiveDiff(normalized, source, options = {}) {
   const candidates = [normalized.path, normalized.old_path, ...(normalized.path ? [] : [
     ...DIFF_PATH_FIELDS.map((field) => source[field]), options.path, input.path, input.file_path, input.display_path,
   ])];
-  if (!candidates.some((candidate) => typeof candidate === 'string' && isSensitiveFilePath(candidate))) return normalized;
+  const rootPath = options.rootPath || null;
+  const matches = (candidate) => typeof candidate === 'string'
+    && (isSensitiveFilePath(candidate) || Boolean(rootPath && linksToSensitiveFile(rootPath, candidate)));
+  if (!candidates.some(matches)) return normalized;
   return {
     ...normalized,
     hunks: [],
@@ -117,6 +195,7 @@ function hideSensitiveDiff(normalized, source, options = {}) {
 }
 
 module.exports = {
-  CONTENT_FIELDS, HIDDEN_TEXT, sensitiveGuardEnabled, isSensitiveWriteInput, lineCount,
+  CONTENT_FIELDS, HIDDEN_TEXT, sensitiveGuardEnabled, linksToSensitiveFile, isSensitiveProjectPath,
+  isSensitiveWriteInput, buildSensitiveWriteMeta, rebuildHiddenExactApproval, lineCount,
   hiddenSummary, hideSensitiveWriteInput, hideSensitiveDiff,
 };

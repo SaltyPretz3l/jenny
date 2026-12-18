@@ -77,7 +77,7 @@ def _sanitize_tool_call(candidate: Any) -> dict[str, object] | None:
         else:
             try:
                 parsed_arguments = json.loads(arguments)
-            except (json.JSONDecodeError, TypeError, ValueError):
+            except (json.JSONDecodeError, TypeError, ValueError, RecursionError):
                 parsed_arguments = {}
             arguments = parsed_arguments if isinstance(parsed_arguments, dict) else {}
     elif not isinstance(arguments, dict):

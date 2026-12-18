@@ -15,9 +15,32 @@ const SHA256_HEX = /^[0-9a-f]{64}$/u;
 const PLAN_TOOL = 'exit_plan_mode';
 const PLAN_DECISIONS = Object.freeze(['approved', 'accepted', 'rejected']);
 const MAX_PLAN_FEEDBACK = 800;
+const MAX_QUESTION_HEADER = 24;
+const MAX_OPTION_DESCRIPTION = 300;
+const MAX_OPTION_TAG = 32;
 
 function text(value, limit = MAX_PUBLIC_TEXT) {
   return String(value == null ? '' : value).trim().slice(0, limit);
+}
+
+function clipCodePoints(value, limit) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  const chars = Array.from(trimmed.length > limit * 2 ? trimmed.slice(0, limit * 2 + 2) : trimmed);
+  return chars.length > limit ? chars.slice(0, limit).join('') : trimmed;
+}
+
+function dropIfOverCodePoints(value, limit) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > limit * 2) return '';
+  return Array.from(trimmed).length <= limit ? trimmed : '';
+}
+
+function ownField(primary, fallback, key) {
+  if (primary && Object.hasOwn(primary, key)) return primary[key];
+  return fallback && Object.hasOwn(fallback, key) ? fallback[key] : undefined;
 }
 
 function pendingMap(backend, name) {
@@ -83,16 +106,32 @@ function planOptions(toolName, approved, planDecision, feedback) {
 function publicQuestions(questions) {
   return Array.isArray(questions) ? questions.slice(0, 8).map((question) => {
     if (!question || typeof question !== 'object' || Array.isArray(question)) return null;
-    const options = Array.isArray(question.options) ? question.options.slice(0, 8).map((option) => {
-      // ask-user-tool's live shape is an array of strings. Keep accepting the
-      // object shape used by older in-process callers at this boundary, while
-      // never exposing arbitrary option fields to the browser.
+    const details = Array.isArray(question.option_details) ? question.option_details : [];
+    const options = Array.isArray(question.options) ? question.options.slice(0, 8).map((option, index) => {
+      // ask-user-tool's live shape is an array of strings with parallel option_details.
+      // Keep accepting object options at this boundary, while only exposing allowlisted
+      // bounded fields (row 249 D5: description, tag, recommended).
+      const isObj = Boolean(option && typeof option === 'object' && !Array.isArray(option));
+      const detail = details[index] && typeof details[index] === 'object' && !Array.isArray(details[index])
+        ? details[index] : null;
       const id = typeof option === 'string' ? text(option, 240) : text(option?.id, 240);
       const label = typeof option === 'string' ? text(option, 240) : text(option?.label, 240);
-      return id && label ? { id, label } : null;
+      if (!id || !label) return null;
+      const obj = isObj ? option : null;
+      const description = clipCodePoints(ownField(obj, detail, 'description'), MAX_OPTION_DESCRIPTION);
+      const tag = dropIfOverCodePoints(ownField(obj, detail, 'tag'), MAX_OPTION_TAG);
+      const recommended = ownField(obj, detail, 'recommended') === true;
+      return {
+        id,
+        label,
+        ...(description ? { description } : {}),
+        ...(tag ? { tag } : {}),
+        ...(recommended ? { recommended: true } : {}),
+      };
     }).filter(Boolean) : [];
     const id = text(question.id, 128);
     const prompt = text(question.prompt, 2_000);
+    const header = dropIfOverCodePoints(question.header, MAX_QUESTION_HEADER);
     return id && prompt ? {
       id,
       prompt,
@@ -100,6 +139,8 @@ function publicQuestions(questions) {
       // Every question with options offers Other, even one stored with false before 2026-12-15.
       allow_other: options.length > 0,
       ...(question.multi_select === true ? { multi_select: true } : {}),
+      ...(header ? { header } : {}),
+      ...(question.optional === true ? { optional: true } : {}),
     } : null;
   }).filter(Boolean) : [];
 }

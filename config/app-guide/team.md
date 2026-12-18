@@ -42,7 +42,7 @@ A team project is not a personal project. A personal project is a Workspace fold
 3. Add files: on the project's Home, "Upload files" opens a menu. "Upload a folder" asks for a folder on your computer and copies it in as a new folder of the same name. "Import a folder" is for a whole existing project, such as a code repository: it shows a preview first (how many files, what is left out), then copies the folder in as many uploads as it needs behind one progress line. "Upload a file" opens the project's Files, where the upload button (or dropping a file on the list) adds one file. "Download a copy" saves the project's files to a folder you pick.
 4. Start working: "New Project Chat" on Home starts a conversation with Jenny that every member of the project can read.
 
-Your own folder is only read, never changed. After an import, Home shows "Linked to" with that folder and two buttons. "Update from my folder" previews, then sends what changed on your computer since: new files are added, and files only you changed are replaced (the old version is kept in Changes). A file that changed on the team, or on both sides, is left alone and counted; a file you deleted stays on the team. Nothing ever flows back into your folder. "Unlink" forgets the folder on this computer and changes no file. A plain "Upload a folder" is not linked.
+Your own folder is only read, never changed. After an import, Home shows "Linked to" with that folder and two buttons. A comparison card checks the folder against the team, showing "Matches the team" or counts of files changed here, on the team, or on both sides (with "Download a copy" when both sides changed). "Update from my folder" previews, then sends what changed on your computer since: new files are added, and files only you changed are replaced (the old version is kept in Changes). A file that changed on the team, or on both sides, is left alone and counted; a file you deleted stays on the team. Nothing ever flows back into your folder. "Unlink" forgets the folder on this computer and changes no file. A plain "Upload a folder" is not linked.
 
 ## Where people talk
 
@@ -63,7 +63,7 @@ In a team conversation Jenny can:
 - Propose changes to a project board. A member with write access accepts a proposal before anything changes.
 - Answer questions about Jenny from this guide.
 
-Jenny cannot, on any team: run commands, use a terminal, use Git, run Python, browse the web, or use plugins or MCP servers. There is no workspace folder to choose and no setting that adds these. She cannot see direct messages or other conversations, and she reads a channel only when someone asks her there. Mentions in a project conversation are not sent to Jenny. For work that needs commands or a terminal, use a chat in your own Jenny on your own computer.
+By default, Jenny cannot run commands or use a terminal on a team, and she can never run Python, browse the web, or use plugins or MCP servers there. Local offline Git and optional confined Docker command execution can be enabled per project by the host owner and a project admin (see the team-collaboration page). She cannot see direct messages or other conversations, and she reads a channel only when someone asks her there. Mentions in a project conversation are not sent to Jenny. For ordinary host commands or local tools, use a chat in your own Jenny on your own computer.
 
 A failed turn is not run again by itself; send the message again.
 
@@ -106,7 +106,7 @@ On a host that cannot yet give Jenny confined access to files, the project page 
 
 When Jenny wants to write or edit a file, the conversation shows an approval card. Any member with write access on the project who is viewing the conversation can answer it. The first valid answer wins, and both the person who asked Jenny and the person who approved are recorded in the project's audit log.
 
-The card has one "Allow" button with a small arrow beside it. A project admin can open the arrow and choose "Always allow edits in this project", which saves a rule for that tool in the project, for everyone's turns. Other writers see "Allow once and ask an admin for always" there, which asks an admin. Rules are listed on the project's "Always allowed" page, where an admin can add, allow, decline or remove them. A project can have 32 rules. Rules cover writing and editing files only, never folders that start with a dot, and never a plan or read-only turn. When there is any doubt, a person is asked.
+The card has one "Allow" button with a small arrow beside it. A project admin can open the arrow and choose "Always allow edits in this project", which saves a rule for that tool in the project, for everyone's turns. Other writers see "Allow once and ask an admin for always" there, which asks an admin. Rules are listed on the project's "Always allowed" page, where an admin can add, allow, decline or remove them. A project can have 32 rules. Rules cover writing and editing files only, never folders that start with a dot, and never a plan or read-only turn. When there is any doubt, a person is asked. For Second Eyes, protected paths, Deny with guidance, asking a teammate to review, parked approvals, multiplayer Project Chats, Brief and Decisions, sub-channels and safe revert, see team-collaboration.
 
 ## Boards in a team project
 

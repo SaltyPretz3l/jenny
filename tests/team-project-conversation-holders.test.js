@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const { createProjectConversations } = require('../services/team/project-conversations');
-const { fakeTimers } = require('./helpers/team-project-client-host');
+const { fakeTimers, projectTeam } = require('./helpers/team-project-client-host');
 
 const SESSION = 'sess_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const OTHER = 'sess_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
@@ -70,4 +70,17 @@ test('a close from a holder that never opened it changes nothing; an unknown hol
   await conv.call('conversationClose', { session_id: SESSION }, REMOTE);
   assert.equal(conv.isOpen(SESSION), false);
   conv.stop();
+});
+
+test('the Team service carries the remote holder through the project dispatch', async (t) => {
+  const { writer, teamId, projectId } = await projectTeam(t);
+  const made = await writer.call('conversationCreate', { team_id: teamId, project_id: projectId });
+  const ids = { team_id: teamId, session_id: made.session.session_id };
+  const service = writer.service;
+  assert.ok((await service.handle('conversationOpen', ids)).ok);
+  assert.ok((await service.handle('conversationOpen', ids, REMOTE)).ok);
+  assert.ok((await service.handle('conversationClose', ids, REMOTE)).ok);
+  assert.equal(service.projectResources().conversations, 1);
+  assert.ok((await service.handle('conversationClose', ids)).ok);
+  assert.equal(service.projectResources().conversations, 0);
 });

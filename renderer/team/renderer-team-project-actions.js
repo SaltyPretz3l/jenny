@@ -28,12 +28,13 @@
   let nodeButton;
   const actionButton = (o) => ((globalThis.inventory || 0).actionButton || nodeButton || (nodeButton = require('../inventory/action-button')))(o);
   function teamModule(global, file) { if (globalThis[global]) return globalThis[global]; try { return require(file); } catch (_error) { return null; } }
+  const teamModal = () => globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('./renderer-team-modal') : null);
 
   const TOAST_MS = 1800;
   const MEMBERS_MS = 30_000;
   const PICK_MAX = 32;
   const ROW = '.team-msg[data-message-id], .team-msg[data-turn-id]';
-  const KEEP_DEFAULT = 'a[href], pre, .markdown-code-block, .team-edit, textarea, input, select, [contenteditable="true"]';
+  const EDITABLE = 'input, textarea, select, [contenteditable="true"], [contenteditable=""]';
   const SVG = (paths) => '<svg viewBox="0 0 16 16" aria-hidden="true">' + paths + '</svg>';
   const ASK_ICON = SVG('<circle cx="6" cy="5.5" r="2.5"/><path d="M1.5 13.5c.6-2.4 2.3-3.8 4.5-3.8s3.9 1.4 4.5 3.8M12.5 5v5M10 7.5h5"/>');
   const TEAM = 'team_message';
@@ -52,8 +53,10 @@
   function createActions(d) {
     const scope = { team_id: d.teamId, project_id: d.projectId, session_id: d.sessionId };
     const doc = d.root.ownerDocument;
-    const live = { panel: null, busy: false, menu: false, disposed: false, toast: null, members: null, membersAt: -Infinity, receipts: null, key: '', placed: new Set(), reading: false, askForm: null };
+    const live = { panel: null, busy: false, menu: false, disposed: false, toast: null, members: null, membersAt: -Infinity, receipts: null, key: '', placed: new Set(), reading: false, openVersions: new Set() };
+    const modal = teamModal().createModalHost({ id: 'team-project-action-modal', doc });
     const review = teamModule('rendererTeamApprovalReview', './renderer-team-approval-review');
+    const fallback = teamModule('rendererTeamContextFallback', './renderer-team-context-fallback');
     // Save as decision: one form per view, mounted under its row (`mountDecision`, again after the log draws).
     const rowKey = (row) => (row.dataset.turnId ? 'turn:' + row.dataset.turnId : 'msg:' + row.dataset.messageId);
     const decisionRow = (key) => [...d.root.querySelectorAll(ROW)].find((el) => rowKey(el) === key) || null;
@@ -83,7 +86,7 @@
         const turn = turns.find((one) => one.id === row.dataset.turnId);
         if (!turn) return null;
         const said = savedOf(turn);
-        return { row, turn, prompt: turn.prompt || null, messageId: said ? said.id : '', text: String(turn.text || ''), jenny: true, at: said ? said.timestamp : turn.startedAt };
+        return { row, turn, prompt: turn.prompt || null, messageId: said ? said.id : '', text: String(turn.finalText || turn.text || ''), jenny: true, at: said ? said.timestamp : turn.startedAt };
       }
       const message = d.messages().find((m) => m.id === row.dataset.messageId);
       if (!message) return null;
@@ -113,13 +116,15 @@
       if (slot) slot.dispatchEvent(new (doc.defaultView.CustomEvent)('team-restore', { detail: { text: token + ' ' } }));
     }
 
-    // A teammate's message: Edit and Delete for its author, Add reaction for a writer.
+    // A teammate's message: Send to Jenny (F13), Add reaction for a writer, Edit and Delete for its author.
     function teamItems(t) {
       if (!t.team || t.deleted) return [];
       const mine = authorOf(t.message) === d.me();
       const own = mine ? '' : jt('team.actions.messageWho', 'Only the person who wrote this message can change it.');
       const why = writeBlock() || own;
+      const askWhy = writeBlock() || (typeof d.askJennyBlock === 'function' ? d.askJennyBlock() : '');
       return [
+        { value: 'send-to-jenny', label: jt('team.actions.sendToJenny', 'Send to Jenny'), ...(fallback ? { iconHtml: fallback.SPARK_ICON } : {}), ...(askWhy ? { disabled: true, description: askWhy } : {}), action: () => d.askJennyMessage?.(t.messageId) },
         { value: 'react', label: jt('team.react.add', 'Add reaction'), ...(writeBlock() ? { disabled: true, description: writeBlock() } : {}), action: () => d.react(t.messageId, t.row) },
         { value: 'message-edit', label: jt('team.actions.messageEdit', 'Edit message'), ...(why ? { disabled: true, description: why } : {}), action: () => openPanel('message-edit', t) },
         { value: 'message-delete', label: jt('team.actions.messageDelete', 'Delete message'), ...(why ? { disabled: true, description: why } : {}), action: () => openPanel('message-delete', t) },
@@ -149,6 +154,9 @@
       if (text) text.insertAdjacentHTML('afterend', decisions.html(key)); else row.insertAdjacentHTML('beforeend', decisions.html(key));
     }
 
+    const pinItem = (t, unsaved, excerpt = '') => pins.menuItem({ choices: [{ id: d.projectId, name: d.projectName(), role: d.role() }], source: { kind: 'conversation', session_id: d.sessionId, message_id: t.messageId }, excerpt,
+      blocked: unsaved || (d.online() ? '' : jt('team.actions.offline', 'Available when the team is online.')), anchor: t.row, back: () => t.row });
+
     function itemsFor(t) {
       const off = (why) => (why ? { disabled: true, description: why } : {});
       const empty = t.text ? '' : jt('team.actions.nothing', 'There is nothing to copy yet.');
@@ -165,8 +173,7 @@
         { value: 'copy-link', label: jt('team.link.copyLabel', 'Copy link'), ...off(unsaved), action: () => copyLink(t) },
         { value: 'copy-source', label: jt('team.message.copyWithSource', 'Copy with source'), ...off(empty), action: () => copySource(t) },
         { separator: true },
-        ...(t.deleted ? [] : [pins.menuItem({ choices: [{ id: d.projectId, name: d.projectName(), role: d.role() }], source: { kind: 'conversation', session_id: d.sessionId, message_id: t.messageId },
-          blocked: unsaved || (d.online() ? '' : jt('team.actions.offline', 'Available when the team is online.')), anchor: t.row, back: () => t.row })]),
+        ...(t.deleted ? [] : [pinItem(t, unsaved)]),
         { value: 'branch', label: jt('team.actions.branch', 'Branch from here'), ...off(writeBlock() || unsaved), action: () => branch(t.messageId) },
       ];
       const latest = latestPrompt();
@@ -180,15 +187,20 @@
     function showMenu(opts) {
       const api = menuApi();
       if (!api || typeof api.show !== 'function') return false;
-      api.show({ className: 'team-msg-menu', ...opts, onHide: () => { live.menu = false; } });
+      const after = opts.onHide;
+      api.show({ className: 'team-msg-menu', ...opts, onHide: () => { live.menu = false; if (typeof after === 'function') after(); } });
       live.menu = true;
       return true;
     }
-    function openRowMenu(row, point) {
+    function openRowMenu(row, point, anchor = null) {
       const t = targetOf(row);
       if (!t) return false;
-      return showMenu({ ...(point ? { anchorX: point.x, anchorY: point.y } : { anchorEl: row }), rootEl: row, restoreFocusTo: row,
-        ariaLabel: jt('team.acts.label', 'Message actions'), items: itemsFor(t) });
+      const btn = anchor || null;
+      const shown = showMenu({ ...(point ? { anchorX: point.x, anchorY: point.y } : { anchorEl: btn || row }), rootEl: btn || row, restoreFocusTo: btn || row,
+        ariaLabel: jt('team.acts.label', 'Message actions'), items: itemsFor(t),
+        onHide: () => { if (btn && btn.isConnected) btn.setAttribute('aria-expanded', 'false'); } });
+      if (shown && btn) btn.setAttribute('aria-expanded', 'true');
+      return shown;
     }
     const rowAt = (target) => {
       const row = target?.closest?.(ROW);
@@ -218,11 +230,11 @@
       if (!token) { toast(jt('team.link.copyFailed', 'The link could not be copied.')); return null; }
       return copy(token, jt('team.link.copied', 'Link copied'));
     }
-    function copySource(t) {
+    function copySource(t, text = t.text) {
       const actions = teamModule('rendererTeamMessageActions', './renderer-team-message-actions');
       if (!actions || typeof actions.buildQuote !== 'function') return null;
       const name = t.jenny ? jt('team.conv.jenny', 'Jenny') : d.nameOf(authorOf(t.message || t.prompt)) || jt('team.chat.formerMember', 'Former member');
-      return copy(actions.buildQuote({ name, where: d.projectName(), date: dayOf(t.at), text: t.text }), jt('team.message.copiedWithSource', 'Copied with source'));
+      return copy(actions.buildQuote({ name, where: d.projectName(), date: dayOf(t.at), text }), jt('team.message.copiedWithSource', 'Copied with source'));
     }
 
     async function once(method, payload) {
@@ -233,39 +245,18 @@
       return live.disposed ? null : answer;
     }
     // A refusal is said in a toast; `ok(answer)` runs on an ok answer.
-    async function act(method, extra, ok) {
+    async function act(method, extra, ok, fail) {
       const answer = await once(method, { ...scope, ...extra });
-      if (answer && !answer.ok) toast(d.errorText(answer.error)); else if (answer) ok(answer);
+      if (answer && !answer.ok) { const msg = d.errorText(answer.error); toast(msg); if (fail) fail(msg); } else if (answer) ok(answer);
       return Boolean(answer && answer.ok);
     }
     const branch = (id) => act('projectBranch', { message_id: id }, (a) => { if (d.onOpenConversation && d.onOpenConversation(a.session_id) === true) return; const n = globalThis.rendererTeamNotify; if (n && n.request) n.request({ kind: 'conversation', teamId: d.teamId, sessionId: a.session_id, projectId: d.projectId }); });
-    const ask = (id, approvalId, extra = {}) => act('projectAskTeammate', { member_id: id, ...(approvalId ? { approval_id: approvalId } : {}), ...extra }, () => toast(jt('team.actions.asked', 'Asked {name}', { name: d.nameOf(id) })));
-    // The ask form of an approval card (state here, markup in the review module). The field that held the keyboard keeps it through a redraw (the dock does that).
-    const askField = (name) => d.root.querySelector('[data-approval-ask] [data-review-field="' + name + '"]');
+    const ask = (id, approvalId, extra = {}, fail) => act('projectAskTeammate', { member_id: id, ...(approvalId ? { approval_id: approvalId } : {}), ...extra }, () => toast(jt('team.actions.asked', 'Asked {name}', { name: d.nameOf(id) })), fail);
     const askButton = (approvalId) => [...d.root.querySelectorAll('.approval-dock [data-conv-act="ask"], .team-conv-ask [data-conv-act="ask"]')].find((b) => b.dataset.approvalId === approvalId) || null;
+    const askModal = review ? review.createAskModal({ modal, isDisposed: () => live.disposed, canAsk: () => d.role() !== 'reader', snapshot: d.snapshot, root: d.root, nameOf: d.nameOf, send: ask, askButton }) : null;
     function openAsk(memberId, approvalId) {
-      live.askForm = { approvalId, memberId, note: '', tag: true, busy: false };
-      d.redraw();
-      const input = askField('note');
-      if (input) input.focus({ preventScroll: true });
-    }
-    function closeAsk(refocus) {
-      const form = live.askForm;
-      live.askForm = null;
-      d.redraw();
-      const back = refocus && form ? askButton(form.approvalId) : null;
-      if (back) back.focus({ preventScroll: true });
-    }
-    async function sendAsk() {
-      const form = live.askForm;
-      if (!form || form.busy) return;
-      const note = form.note.trim();
-      form.busy = true;
-      d.redraw();
-      const sent = await ask(form.memberId, form.approvalId, { ...(note ? { note } : {}), tag_approval: form.tag });
-      if (live.disposed) return;
-      form.busy = false;
-      if (sent && live.askForm === form) closeAsk(true); else d.redraw();
+      if (isModalPanel(live.panel)) live.panel = null;
+      askModal.open(memberId, approvalId);
     }
 
     // The project's members, kept 30 s; `quiet`: a background read says nothing when it fails.
@@ -294,36 +285,56 @@
       if (!items.length) items.push({ value: 'none', disabled: true, label: jt('team.actions.askNobody', 'Nobody else is in this project.') });
       showMenu({ anchorEl: anchor, rootEl: anchor, restoreFocusTo: anchor, heading, ariaLabel: heading, items });
     }
-    // "edited" on a teammate's message: its earlier versions, newest first, as a menu of text.
-    function versions(anchor) {
+    // Row 259 D3 B: clicking "(edited)" toggles the inline Markdown edit history under the message body.
+    function toggleVersions(anchor) {
       const row = anchor.closest(ROW);
       const t = row ? targetOf(row) : null;
-      const list = t && t.team && Array.isArray(t.message.edits) ? t.message.edits.filter((e) => e && typeof e.text === 'string').slice(-20).reverse() : [];
+      const list = t && t.team && Array.isArray(t.message.edits) ? t.message.edits.filter((e) => e && typeof e.text === 'string') : [];
       if (!list.length) return;
-      const heading = jt('team.actions.versions', 'Earlier versions');
-      showMenu({ anchorEl: anchor, rootEl: row, restoreFocusTo: row, heading, ariaLabel: heading,
-        items: list.map((e, i) => ({ value: 'v' + i, disabled: true, label: isolate(String(e.text).split('\n')[0].slice(0, 120)), description: d.timeText(e.edited_at) })) });
+      const open = !live.openVersions.has(t.messageId);
+      if (open) live.openVersions.add(t.messageId); else live.openVersions.delete(t.messageId);
+      anchor.setAttribute('aria-expanded', String(open));
+      d.redraw();
+      promptRow(t.messageId)?.querySelector('[data-team-msg-action="versions"]')?.focus({ preventScroll: true });
     }
 
     const button = (act, label, variant, disabled = false, why = '') => actionButton({ label, variant, size: 'sm', title: disabled && why ? why : label, disabled, dataset: { 'conv-act': act } });
     const waits = () => jt('team.actions.busy', 'Wait for the last action to finish.');
     const status = (note) => (note ? '<p class="team-set-note" role="status" dir="auto">' + escapeHtml(note) + '</p>' : '');
-    function panelHtml(p) {
+    const isModalPanel = (p) => Boolean(p && (p.kind === 'redo' || p.kind === 'message-delete'));
+    function panelAlive(p) {
       if (p.kind === 'message-delete') {
-        const label = jt('team.actions.messageDelete', 'Delete message');
-        return '<div class="team-set-confirm team-conv-act" role="group" aria-label="' + escapeHtml(label) + '" data-conv-act-panel="message-delete"><p dir="auto">'
-          + escapeHtml(jt('team.actions.messageDeleteConfirm', 'Delete this message for everyone? Its place says it was deleted.')) + '</p><div class="team-set-inline">'
-          + button('message-delete-go', label, 'danger', p.busy) + button('panel-cancel', jt('team.projects.cancel', 'Cancel'), 'ghost', p.busy, waits()) + '</div>' + status(p.note) + '</div>';
+        const m = d.messages().find((one) => one && one.id === p.promptId);
+        return Boolean(m && m.kind === TEAM && !m.deleted && authorOf(m) === d.me() && d.role() !== 'reader');
       }
-      if (p.kind === 'redo') {
-        const label = jt('team.actions.regenerate', 'Regenerate');
-        return '<div class="team-set-confirm team-conv-act" role="group" aria-label="' + escapeHtml(label) + '" data-conv-act-panel="redo"><p dir="auto">'
-          + escapeHtml(jt('team.actions.regenerateConfirm', 'The current answer is replaced. Branch from here first to keep it.')) + '</p><div class="team-set-inline">'
-          + button('redo-go', label, 'danger', p.busy) + button('redo-branch', jt('team.actions.branchFirst', 'Branch first'), 'secondary', p.busy || !p.answerId)
-          + button('panel-cancel', jt('team.projects.cancel', 'Cancel'), 'ghost', p.busy, waits()) + '</div>' + status(p.note) + '</div>';
+      const latest = latestPrompt();
+      return Boolean(latest && latest.id === p.promptId && d.role() !== 'reader' && (authorOf(latest) === d.me() || d.role() === 'admin') && (p.busy || !d.running()));
+    }
+    function panelSpec(p) {
+      const isRedo = p.kind === 'redo';
+      const title = isRedo ? jt('team.actions.regenerate', 'Regenerate') : jt('team.actions.messageDelete', 'Delete message');
+      const summary = isRedo ? jt('team.actions.regenerateConfirm', 'The current answer is replaced. Branch from here first to keep it.') : jt('team.actions.messageDeleteConfirm', 'Delete this message for everyone? Its place says it was deleted.');
+      const actions = [...(isRedo ? [{ id: 'branch', label: jt('team.actions.branchFirst', 'Branch first'), variant: 'secondary', disabled: p.busy || !p.answerId }] : []),
+        { id: 'cancel', label: jt('team.projects.cancel', 'Cancel'), variant: 'secondary', disabled: p.busy }, { id: 'confirm', label: title, variant: 'primary', disabled: p.busy }];
+      return {
+        key: p.kind + ':' + p.promptId, tone: 'danger', title, summary, bodyHtml: status(p.note), actions, canClose: () => !p.busy,
+        onAction: (action) => { if (action === 'confirm') void redo(); else if (action === 'branch' && p.answerId && !p.busy) { const id = p.answerId; closePanel(); void branch(id); } },
+        onClose: () => { if (live.panel === p) live.panel = null; },
+        restoreFocus: () => promptRow(p.promptId) || d.root.querySelector('.team-msg[tabindex="0"], .team-msg') || d.root,
+      };
+    }
+    function syncModal() {
+      if (live.disposed) return;
+      if (askModal && askModal.sync()) return;
+      if (isModalPanel(live.panel)) {
+        if (panelAlive(live.panel)) { modal.sync(panelSpec(live.panel)); return; }
+        live.panel = null;
       }
+      modal.sync(null);
+    }
+    function panelHtml(p) {
       const message = p.kind === 'message-edit';
-      return '<div class="team-edit team-conv-act" data-conv-act-panel="' + p.kind + '"><textarea class="team-edit__input" rows="2" dir="auto" maxlength="' + (message ? TEXT_MAX : d.promptMax) + '" aria-label="'
+      return '<div class="team-edit team-conv-act" data-conv-act-panel="' + p.kind + '"><textarea class="team-edit__input" rows="2" dir="auto" spellcheck="true" maxlength="' + (message ? TEXT_MAX : d.promptMax) + '" aria-label="'
         + escapeHtml(message ? jt('team.actions.messageEditLabel', 'Edit your message') : jt('team.actions.editLabel', 'Edit your question')) + '"' + (p.busy ? ' disabled' : '') + '></textarea><div class="team-edit__bar"><span class="team-edit__hint">'
         + escapeHtml(message ? jt('team.actions.messageEditHint', 'Enter to save · Esc to cancel') : jt('team.actions.editHint', 'Enter to send · Esc to cancel')) + '</span>' + button('panel-cancel', jt('team.projects.cancel', 'Cancel'), 'ghost', p.busy, waits())
         + button('edit-save', message ? jt('team.next.save', 'Save') : jt('team.actions.editSave', 'Save and send'), 'primary', p.busy) + '</div>' + status(p.note) + '</div>';
@@ -335,6 +346,7 @@
       const p = live.panel;
       const old = panelEl();
       if (old) old.remove();
+      if (isModalPanel(p)) { syncModal(); return; }
       const row = p ? promptRow(p.promptId) : null;
       if (!row) return;
       const text = row.querySelector('.team-msg__text');
@@ -349,18 +361,24 @@
     function openPanel(kind, t) {
       const said = t.turn ? savedOf(t.turn) : null;
       const target = t.prompt || t.message;
+      const wasModal = isModalPanel(live.panel);
       live.panel = { kind, promptId: target.id, answerId: said ? said.id : '', value: String(target.content || ''), busy: false, note: '' };
+      if (isModalPanel(live.panel)) askModal?.drop();
+      else if (wasModal && !askModal?.isActive()) modal.close({ restore: false, reason: 'replace' });
       mount(true);
     }
     function closePanel() {
-      const row = live.panel && promptRow(live.panel.promptId);
+      const p = live.panel;
       live.panel = null;
+      if (isModalPanel(p)) { if (modal.isOpen()) modal.close({ restore: true, reason: 'close' }); return; }
       mount();
+      const row = p && promptRow(p.promptId);
       if (row) row.focus({ preventScroll: true });
     }
     async function redo() {
       const p = live.panel;
       if (!p || p.busy) return;
+      if (isModalPanel(p) && !panelAlive(p)) { closePanel(); return; }
       if (p.kind === 'message-edit' || p.kind === 'message-delete') { void changeMessage(p); return; }
       const prompt = p.value.trim();
       if (p.kind === 'edit' && (!prompt || prompt.length > d.promptMax)) { p.note = prompt ? jt('team.conv.tooLong', 'That message is too long to send.') : jt('team.actions.editEmpty', 'Write the question first.'); mount(true); return; }
@@ -460,15 +478,15 @@
     const iconButton = (act, label, why, svg) => actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: label, title: why || label, disabled: Boolean(why), ariaHaspopup: 'menu',
       dataset: { 'conv-act': act }, trustedHtml: svg });
     function headHtml() {
+      if (askModal?.isActive() || isModalPanel(live.panel)) syncModal();
       if (d.board) return '';
       return iconButton('ask', jt('team.actions.ask', 'Ask a teammate'), writeBlock(), ASK_ICON);
     }
     // A reader's card has no controls (D10); the head's Ask stays greyed. `s`: the card's state (the review parts read its Second Eyes lock).
     function askHtml(a, s = {}) {
       if (d.role() === 'reader') return '';
-      const form = live.askForm;
-      if (form && review && form.approvalId === a.approval_id) return review.askFormHtml({ approvalId: form.approvalId, name: d.nameOf(form.memberId), note: form.note, tag: form.tag, busy: form.busy });
       const held = review ? review.askState(a, { ...s, projectName: d.projectName() }) : { label: '', why: '' };
+      if (askModal?.matches(a.approval_id) && (a.state === 'ready_waiting_gpu' || s.changed || held.why)) { askModal.drop(); syncModal(); }
       const label = held.label || jt('team.actions.askApproval', 'Ask a teammate…');
       const why = writeBlock() || held.why;
       return '<p class="team-conv-ask">' + actionButton({ label, variant: 'ghost', size: 'sm', title: why || jt('team.actions.askApprovalTitle', 'Ask another member to decide this approval'), disabled: Boolean(why),
@@ -477,52 +495,44 @@
 
     function onContextMenu(event) {
       const row = rowAt(event.target);
-      if (!row || event.defaultPrevented || event.target.closest(KEEP_DEFAULT)) return;
-      const selection = doc.getSelection?.();
-      if (selection && !selection.isCollapsed && String(selection).trim()) return;
-      if (openRowMenu(row, { x: event.clientX, y: event.clientY })) event.preventDefault();
+      if (!row || event.defaultPrevented || event.target.closest(EDITABLE) || event.target.isContentEditable === true) return;
+      const t = targetOf(row);
+      if (!t) return;
+      const pinEntry = !t.deleted ? pinItem(t, t.messageId ? '' : jt('team.actions.unsaved', 'This answer is not saved yet.')) : null;
+      const selItems = fallback ? fallback.buildSelectionOrTargetItems({ event, doc, copyText: (text) => copy(text, jt('team.conv.copied', 'Copied')),
+        copyWithSource: t.deleted ? null : (text) => copySource(t, text), pinSelection: pinEntry && !pinEntry.disabled ? (text) => pinItem(t, t.messageId ? '' : jt('team.actions.unsaved', 'This answer is not saved yet.'), text).action() : null,
+        rowItems: itemsFor(t), rowMenuLabel: jt('team.acts.label', 'Message actions') }) : null;
+      const shown = selItems && selItems.length
+        ? showMenu({ anchorX: event.clientX, anchorY: event.clientY, rootEl: row, restoreFocusTo: row, ariaLabel: jt('team.context.label', 'Selection actions'), items: selItems })
+        : openRowMenu(row, { x: event.clientX, y: event.clientY });
+      if (shown) event.preventDefault();
     }
     function onKeydown(event) {
       const target = event.target;
       const p = live.panel;
-      const form = live.askForm;
-      if (form && target?.closest?.('[data-approval-ask]')) {
-        if (event.key === 'Escape' || event.key === 'Esc') { event.preventDefault(); event.stopImmediatePropagation(); if (!form.busy) closeAsk(true); } else if (event.key === 'Enter' && target.dataset.reviewField === 'note' && !event.isComposing) { event.preventDefault(); void sendAsk(); }
-        return;
-      }
-      if (p && target?.closest?.('[data-conv-act-panel]')) {
+      if (p && !isModalPanel(p) && target?.closest?.('[data-conv-act-panel]')) {
         if (event.key === 'Escape' || event.key === 'Esc') { event.preventDefault(); event.stopPropagation(); if (!p.busy) closePanel(); return; }
-        if ((p.kind === 'edit' || p.kind === 'message-edit') && target.tagName === 'TEXTAREA' && event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); void redo(); }
+        if ((p.kind === 'edit' || p.kind === 'message-edit') && target.tagName === 'TEXTAREA' && event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); void redo(); }
         return;
       }
       if (live.menu || !(event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) return;
       const row = rowAt(target);
       if (row && row === target && openRowMenu(row, null)) event.preventDefault();
     }
-    // The ask form's note and tag, kept as they change (the card is not drawn again for a keystroke).
-    function onAskInput(form, el) {
-      if (el.dataset.reviewField === 'tag') { form.tag = el.checked; el.closest('.inv-checkbox')?.classList.toggle('inv-checkbox--on', el.checked); return; }
-      if (el.dataset.reviewField !== 'note') return;
-      if (review.count(el.value) > review.NOTE_MAX) el.value = [...el.value].slice(0, review.NOTE_MAX).join('');
-      form.note = el.value;
-      review.syncAsk(el.closest('[data-approval-ask]'), form.note);
-    }
     function onInput(event) {
-      if (live.panel && event.target?.closest?.('[data-conv-act-panel="edit"] textarea, [data-conv-act-panel="message-edit"] textarea')) live.panel.value = event.target.value;
-      if (live.askForm && review && event.target?.closest?.('[data-approval-ask]')) onAskInput(live.askForm, event.target);
+      if (live.panel && !isModalPanel(live.panel) && event.target?.closest?.('[data-conv-act-panel="edit"] textarea, [data-conv-act-panel="message-edit"] textarea')) live.panel.value = event.target.value;
     }
     function onClick(event) {
+      const more = event.target?.closest?.('[data-project-action="row-menu"]');
+      if (more && !more.disabled && d.root.contains(more)) { const row = rowAt(more); if (row) openRowMenu(row, null, more); return; }
       const edited = event.target?.closest?.('[data-team-msg-action="versions"]');
-      if (edited && !edited.disabled && d.root.contains(edited)) { versions(edited); return; }
+      if (edited && !edited.disabled && d.root.contains(edited)) { toggleVersions(edited); return; }
       const target = event.target?.closest?.('[data-conv-act]');
       if (!target || target.disabled || !d.root.contains(target)) return;
       switch (target.dataset.convAct) {
         case 'ask': void pick(target, target.dataset.approvalId || ''); return;
-        case 'redo-go': case 'edit-save': case 'message-delete-go': void redo(); return;
-        case 'redo-branch': if (live.panel) { const id = live.panel.answerId; closePanel(); void branch(id); } return;
-        case 'panel-cancel': if (!(live.panel && live.panel.busy)) closePanel(); return;
-        case 'ask-send': void sendAsk(); return;
-        case 'ask-cancel': if (!(live.askForm && live.askForm.busy)) closeAsk(true); return;
+        case 'edit-save': void redo(); return;
+        case 'panel-cancel': if (live.panel && !isModalPanel(live.panel) && !live.panel.busy) closePanel(); return;
         default:
       }
     }
@@ -532,6 +542,7 @@
     loadMembers();
     return {
       headHtml, askHtml, under, stepNotes,
+      versionsOpen: (id) => live.openVersions.has(id),
       // The project role's word of a member ('' until the members are read).
       roleOf: (id) => { const m = live.members && live.members.find((one) => one.member_id === id); return m ? roleWord(m.role) : ''; },
       // The @ list's people (row 223 C7): Jenny, then the project's members but this one.
@@ -541,14 +552,17 @@
       // A decision drawn under its turn: the client's copy is not drawn below.
       placed: (approvalId) => { receipts(); return live.placed.has(approvalId); },
       mark(el) {
-        if (live.panel && !panelEl() && el.querySelector(ROW)) mount(false);
+        if (askModal?.isActive() || isModalPanel(live.panel)) syncModal();
+        if (live.panel && !isModalPanel(live.panel) && !panelEl() && el.querySelector(ROW)) mount(false);
         if (decisions.isOpen() && !d.root.querySelector('[data-decision-form]') && el.querySelector(ROW)) mountDecision();
       },
-      refresh() { live.members = null; loadMembers(); },
+      refresh() { live.members = null; loadMembers(); if (askModal?.isActive() || isModalPanel(live.panel)) syncModal(); },
       dispose() {
         live.disposed = true;
         live.panel = null;
-        live.askForm = null;
+        live.openVersions.clear();
+        askModal?.drop();
+        modal.dispose();
         decisions.dispose();
         pins.dispose();
         for (const [type, handler] of listeners) d.root.removeEventListener(type, handler);

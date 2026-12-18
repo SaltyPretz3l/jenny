@@ -37,12 +37,15 @@
 
   const MODE = 'subagents';
   const RUNS_MODE = 'background_tasks';
+  const HELPERS_BACK = '[data-subagent-helpers-back]';
   const RUNS_BACK = '[data-subagent-runs-back]';
   const PANEL_BACK = '[data-subagent-panel-back]';
-  const ORIGINS = ['runs', 'chat', 'session'];
+  const ORIGINS = ['helpers', 'runs', 'chat', 'session'];
   const PANEL_ID = 'artifactReviewPanel';
   const OPEN_FILE_EVENT = 'ide:open-file-at-line';
   const globalRef = typeof globalThis !== 'undefined' ? globalThis : {};
+  const monitorViewOf = (win) => win?.rendererSubagentMonitorView || globalRef.rendererSubagentMonitorView
+    || (typeof require === 'function' ? require('../chat/renderer-subagent-monitor-view') : null);
 
   function noop() {}
 
@@ -69,15 +72,99 @@
     const getPanelSessionId = typeof d.getPanelSessionId === 'function'
       ? () => String(d.getPanelSessionId() || '').trim()
       : () => String(state.currentSessionId || '').trim();
+    const getMessages = typeof d.getMessages === 'function'
+      ? d.getMessages
+      : (sessionId) => state.messagesBySession?.get?.(sessionId) || [];
+    const openHelper = typeof d.openHelper === 'function'
+      ? d.openHelper
+      : (target) => openHelperRun({ ...target, doc: windowRef?.document, panes: state.panes?.panes });
+    const claimOwner = typeof d.claimOwner === 'function' ? d.claimOwner : noop;
+    const onSignalsChanged = typeof d.onSignalsChanged === 'function' ? d.onSignalsChanged : noop;
     const listenerToken = `subagent-rail-${Math.random().toString(36).slice(2)}`;
-    let activeHandle = null;
-    let lastSurface = null;
-    let lastMarkup = '';
-    let originalLabel = null;
-    let bound = false;
-    let disposed = false;
-    // Bumped by open/close so a deferred session restore never lands on a newer selection.
-    let generation = 0;
+    let activeHandle = null, lastSurface = null, lastMarkup = '', originalLabel = null;
+    let foldOpen = true, listSessionId = '', returnScrollTop = 0, signalKey = '';
+    let bound = false, disposed = false, generation = 0;
+
+    function readHelpers(targetSessionId) {
+      const sid = String(targetSessionId != null ? targetSessionId : getPanelSessionId()).trim();
+      const view = sid ? monitorViewOf(windowRef) : null;
+      return typeof view?.readHelperRuns === 'function' ? view.readHelperRuns(getMessages(sid), sid, windowRef?.rendererSubagentControls) : [];
+    }
+    const runningRows = (sid) => {
+      const view = monitorViewOf(windowRef);
+      return readHelpers(sid).filter((row) => row.live).map((row) => view?.helperRowData?.(row) || { id: row.id, kind: 'helper', label: row.label, detail: row.statusLabel, startedAt: row.startedAtMs || 0, canStop: false });
+    };
+    const runningCount = (sid) => readHelpers(sid).filter((row) => row.live).length;
+    const finishedCount = (sid) => readHelpers(sid).filter((row) => !row.live).length;
+    function checkSignals() {
+      if (disposed) return;
+      const rows = runningRows();
+      const key = `${getPanelSessionId()}\n${finishedCount()}\n${rows.map((r) => `${r.id}|${r.label}|${r.detail}`).join('\n')}`;
+      if (key !== signalKey) { signalKey = key; onSignalsChanged(); }
+    }
+    function paintList(surface) {
+      const view = monitorViewOf(windowRef);
+      if (typeof view?.renderHelpersList !== 'function') return false;
+      prepareSurface(surface);
+      const host = surface.previewContent;
+      if (!host) return false;
+      const sid = getPanelSessionId();
+      if (sid !== listSessionId) { listSessionId = sid; returnScrollTop = 0; }
+      const html = view.renderHelpersList(readHelpers(sid), { foldOpen });
+      const shell = host.querySelector(':scope > .subagent-monitor-shell');
+      if (html === lastMarkup && shell && shell.getAttribute('data-subagent-page') === 'list') return true;
+      const prevBody = host.querySelector('.subagent-monitor-body');
+      const prevScroll = prevBody && prevBody.getAttribute('data-subagent-page') === 'list' ? prevBody.scrollTop : returnScrollTop;
+      const active = windowRef?.document?.activeElement;
+      const focusAttr = active && host.contains(active) ? (['data-subagent-list-open', 'data-subagent-list-fold'].find((name) => active.hasAttribute?.(name)) || '') : '';
+      const focusVal = focusAttr ? active.getAttribute(focusAttr) : null;
+      host.innerHTML = html;
+      lastMarkup = html;
+      const nextBody = host.querySelector('.subagent-monitor-body');
+      if (nextBody && prevScroll) nextBody.scrollTop = prevScroll;
+      if (focusAttr) [...host.querySelectorAll(`[${focusAttr}]`)].find((node) => node.getAttribute(focusAttr) === focusVal)?.focus?.({ preventScroll: true });
+      applyLabel(jt('chat.workbench.view.helpers', 'Helpers'));
+      return true;
+    }
+    function refreshHelpers() {
+      if (disposed) return;
+      checkSignals();
+      if (lastSurface && !getRecord() && isSubagentsMode() && state.ui?.artifactReview?.enabled === true) paintList(lastSurface);
+    }
+    function openList(options = {}) {
+      if (disposed) return false;
+      const owner = String(options.sessionId || '').trim();
+      if (owner) claimOwner(owner);
+      if (getRecord()) { generation += 1; clearRecord()?.released?.('list'); }
+      lastMarkup = '';
+      if (openArtifactRail(MODE, options.focus === false ? { focus: false, userAsked: true } : { userAsked: true }) !== MODE) return false;
+      renderArtifactReviewPanel();
+      const focusId = String(options.focusTaskId || '').trim();
+      if (focusId) [...(panelEl?.querySelectorAll?.('[data-subagent-list-open]') || [])].find((node) => node.getAttribute('data-subagent-list-open') === focusId)?.focus?.({ preventScroll: true });
+      return isSubagentsMode();
+    }
+    function openRun(id, options = {}) {
+      if (disposed) return false;
+      const owner = String(options.sessionId || '').trim();
+      if (owner) claimOwner(owner);
+      const sid = owner || getPanelSessionId();
+      const targetId = String(id || options.taskId || '').trim();
+      const hit = targetId ? readHelpers(sid).find((row) => row.id === targetId) : null;
+      return hit ? openHelper({ sessionId: sid, key: hit.delegationKey, childKey: hit.childKey, origin: options.origin || 'helpers' }) === true : openList({ ...options, sessionId: sid });
+    }
+    function handleListClick(event) {
+      if (event.target.closest?.('[data-subagent-list-fold]')) { event.preventDefault(); foldOpen = !foldOpen; if (lastSurface) paintList(lastSurface); return; }
+      const openBtn = event.target.closest?.('[data-subagent-list-open]');
+      if (!openBtn) return;
+      event.preventDefault();
+      returnScrollTop = Number(panelEl?.querySelector?.('.subagent-monitor-body[data-subagent-page="list"]')?.scrollTop || 0);
+      const sid = getPanelSessionId();
+      const hit = readHelpers(sid).find((row) => row.id === (openBtn.getAttribute('data-subagent-list-open') || ''));
+      if (hit && openHelper({ sessionId: sid, key: hit.delegationKey, childKey: hit.childKey, origin: 'helpers', opener: panelEl }) !== true) {
+        const region = panelEl?.querySelector?.('[data-subagent-list-announce]');
+        if (region) region.textContent = jt('chat.subagentMonitor.detailsUnavailable', 'Details unavailable.');
+      }
+    }
 
     function getRecord() {
       const record = state.ui?.subagentMonitor;
@@ -105,10 +192,10 @@
       };
     }
 
-    function applyLabel() {
+    function applyLabel(label) {
       if (!panelEl?.setAttribute) return;
       if (originalLabel === null) originalLabel = panelEl.getAttribute('aria-label') || '';
-      panelEl.setAttribute('aria-label', jt('chat.subagentMonitor.panelLabel', 'Helper monitor'));
+      panelEl.setAttribute('aria-label', label || jt('chat.subagentMonitor.panelLabel', 'Helper monitor'));
     }
 
     function restoreLabel() {
@@ -213,7 +300,8 @@
       const host = surface.previewContent;
       if (!host) return;
       const page = normalizePage(record.page);
-      const header = record.origin === 'runs' ? parts.runsHeader : parts.backHeader;
+      const header = record.origin === 'helpers' ? parts.helpersHeader
+        : record.origin === 'runs' ? parts.runsHeader : parts.backHeader;
       const html = `<div class="subagent-monitor-shell" data-subagent-page="${page}">${header || parts.header || ''}${parts.body || ''}${parts.footer || ''}</div>`;
       const shell = host.querySelector(':scope > .subagent-monitor-shell');
       if (html === lastMarkup && shell) return;
@@ -224,15 +312,16 @@
       });
       else host.innerHTML = html;
       lastMarkup = html;
-      if (enteredDetail) host.querySelector(`${RUNS_BACK}, ${PANEL_BACK}`)?.focus?.({ preventScroll: true }); // the row that was clicked is gone: land on Back
+      if (enteredDetail) host.querySelector(`${HELPERS_BACK}, ${RUNS_BACK}, ${PANEL_BACK}`)?.focus?.({ preventScroll: true }); // the row that was clicked is gone: land on Back
 
     }
 
-    // The pull: called by renderSplitDetail for mode `subagents`. False (no
-    // record, another session, no controller) resets the mode to `artifact`.
+    // The pull: called by renderSplitDetail for mode `subagents`. With a live
+    // record it paints that helper's monitor; without one it paints the Helpers list.
     function renderSubagentsSurface(surface) {
+      if (disposed || !surface || !isSubagentsMode()) return false;
       const record = getRecord();
-      if (disposed || !surface || !record || !isSubagentsMode()) return false;
+      if (!record) { lastSurface = surface; return paintList(surface); }
       const handle = activeHandle;
       if (!handle || handle.isBoundTo?.(record) !== true) return false;
       const parts = handle.panelMarkup?.();
@@ -246,7 +335,8 @@
     function handleLayoutSync(mode, visible) {
       const record = getRecord();
       if (!record) {
-        restoreLabel();
+        if (mode === MODE && visible === true) applyLabel(jt('chat.workbench.view.helpers', 'Helpers'));
+        else restoreLabel();
         return;
       }
       if (mode !== MODE) {
@@ -254,6 +344,12 @@
         return;
       }
       if (getPanelSessionId() !== record.sessionId) {
+        // Helpers-list drill-in stays on the Helpers rail and switches to the new chat's list.
+        if (record.origin === 'helpers') {
+          drop('session');
+          lastMarkup = '';
+          return;
+        }
         // A session switch closes like an explicit close, deferred: the
         // restore re-enters the layout sync this call is part of.
         // It stands down if anything opened or closed since, or another rail
@@ -299,17 +395,45 @@
       activeHandle.close();
     }
 
+    // Back to the Helpers list inside the Helpers rail, focused on the helper's row.
+    function backToHelpers(helperId) {
+      const record = getRecord();
+      if (!record) return;
+      const id = helperId || panelEl?.querySelector?.(HELPERS_BACK)?.getAttribute?.('data-subagent-helpers-back') || '';
+      generation += 1;
+      const handle = clearRecord();
+      handle?.released?.('back');
+      lastMarkup = '';
+      renderArtifactReviewPanel();
+      if (id) {
+        const row = [...(panelEl?.querySelectorAll?.('[data-subagent-list-open]') || [])]
+          .find((node) => node.getAttribute('data-subagent-list-open') === id);
+        row?.focus?.({ preventScroll: true });
+      }
+    }
+
     // Back to the Runs list, focused on the helper's row. The list owner closes this record through the layout sync.
     function backToRuns(helperId) {
       const record = getRecord();
       if (!record) return;
+      const id = helperId || panelEl?.querySelector?.(RUNS_BACK)?.getAttribute?.('data-subagent-runs-back') || '';
       const runs = windowRef.rendererBackgroundTasksPanel;
-      if (typeof runs?.open === 'function') { void runs.open({ sessionId: record.sessionId, focusTaskId: helperId }); return; }
+      if (typeof runs?.open === 'function') { void runs.open({ sessionId: record.sessionId, focusTaskId: id }); return; }
       if (openArtifactRail(RUNS_MODE) === RUNS_MODE) renderArtifactReviewPanel();
     }
 
     function handlePanelClick(event) {
-      if (!isActive() || !panelEl?.querySelector?.('.subagent-monitor-shell')?.contains?.(event.target)) return;
+      if (disposed || !isSubagentsMode() || !panelEl?.querySelector?.('.subagent-monitor-shell')?.contains?.(event.target)) return;
+      if (!isActive()) {
+        handleListClick(event);
+        return;
+      }
+      const helpersBack = event.target.closest?.(HELPERS_BACK);
+      if (helpersBack) {
+        event.preventDefault();
+        backToHelpers(helpersBack.getAttribute('data-subagent-helpers-back'));
+        return;
+      }
       const back = event.target.closest?.(RUNS_BACK);
       if (back) {
         event.preventDefault();
@@ -334,6 +458,18 @@
     // artifact panel's own Escape handler could collapse or un-maximize.
     function handlePanelKeydown(event) {
       if (!isActive()) return;
+      if (event.key === 'Escape' && !event.isComposing && getRecord()?.origin === 'helpers') {
+        event.preventDefault();
+        event.stopPropagation();
+        backToHelpers();
+        return;
+      }
+      if (event.key === 'Escape' && !event.isComposing && getRecord()?.origin === 'runs') {
+        event.preventDefault();
+        event.stopPropagation();
+        backToRuns();
+        return;
+      }
       const link = event.target?.closest?.('[data-chat-path-open]');
       if (link && (event.key === 'Enter' || event.key === ' ')) {
         event.preventDefault();
@@ -371,34 +507,77 @@
     }
 
     const api = {
-      PANEL_ID,
-      bind,
-      close,
-      dispose,
-      getRecord,
-      handleLayoutSync,
-      open,
-      renderSubagentsSurface,
-      repaint,
-      setPage,
+      PANEL_ID, backToHelpers, backToRuns, bind, close, dispose, finishedCount, getRecord,
+      handleLayoutSync, open, openList, openRun, refreshHelpers, renderSubagentsSurface,
+      repaint, runningCount, runningRows, setPage,
     };
     return api;
   }
 
-  // Row 195 / 206 C32: a helper's row in Runs opens that helper's page by id, through the monitor of the pane that
-  // shows the chat (the pane's own controller builds the page from its messages), whether or not the helper's card
-  // is drawn in the chat. Only the panes showing that chat are asked (pane 0 when none does, as before); false when
+  // Row 195 / 206 C32: a helper's row in Helpers (or Runs) opens that helper's page by id, through the monitor of the
+  // pane that shows the chat (the pane's own controller builds the page from its messages), whether or not the helper's
+  // card is drawn in the chat. Only the panes showing that chat are asked (pane 0 when none does, as before); false when
   // none of their monitors has that delegation.
-  function openHelperRun({ doc, panes, sessionId, key, childKey }) {
+  function openHelperRun({ doc, panes, sessionId, key, childKey, origin = 'helpers' }) {
     const monitors = doc?.defaultView?.rendererSubagentMonitors;
     if (typeof monitors?.get !== 'function') return false;
     const showing = (Array.isArray(panes) ? panes : []).map((entry, index) => (entry?.sessionId === sessionId ? index : -1)).filter((index) => index >= 0);
     const ordered = (showing.length ? showing : [0]).map((paneId) => monitors.get(paneId));
-    const controller = ordered.find((entry) => entry?.open?.(String(key || ''), null, { origin: 'runs' }) === true);
+    const controller = ordered.find((entry) => entry?.open?.(String(key || ''), null, { origin }) === true);
     if (!controller) return false;
     if (childKey) controller.select(String(childKey));
     return true;
   }
 
-  return { MODE, PANEL_ID, createSubagentRail, openHelperRun };
+  function mountHelpersSignals({ state, windowRef, sidePanel, getController, ensureController, loadScripts, signalsChanged, registerCleanup }) {
+    const helpersApi = {
+      open: (options) => ensureController()?.openList?.(options) === true,
+      openRun: (id, options) => ensureController()?.openRun?.(id, options) === true,
+      runningCount: (sessionId) => {
+        const rail = getController();
+        if (rail) return rail.runningCount?.(sessionId) || 0;
+        const sid = String(sessionId != null ? sessionId : sidePanel.getSessionId() || '').trim();
+        const msgs = sid ? state.messagesBySession?.get?.(sid) || [] : [];
+        return (monitorViewOf(windowRef)?.helperRuns?.(msgs) || []).filter((row) => row.live).length;
+      },
+      runningRows: (sessionId) => {
+        const sid = String(sessionId != null ? sessionId : sidePanel.getSessionId() || '').trim();
+        return sid && sid === String(sidePanel.getSessionId() || '').trim() ? ensureController()?.runningRows?.(sid) || [] : null;
+      },
+      finishedCount: (sessionId) => ensureController()?.finishedCount?.(sessionId) ?? 0,
+      refresh: () => getController()?.refreshHelpers?.(),
+    };
+    windowRef.rendererSubagentHelpers = helpersApi;
+    let helperTimer = 0;
+    const readHelpersSoon = () => {
+      if (helperTimer) return;
+      helperTimer = windowRef.setTimeout(() => {
+        helperTimer = 0;
+        const ctrl = windowRef.rendererSubagentControls;
+        if (ctrl) { ctrl.bind?.({ windowRef, state }); ctrl.syncComposerPills?.({ documentRef: windowRef.document, state }); }
+        const messages = state.messagesBySession?.get?.(sidePanel.getSessionId()) || [];
+        const hasHelpers = messages.length && (monitorViewOf(windowRef)?.helperRuns?.(messages) || []).length > 0;
+        if (hasHelpers && !ctrl && windowRef.jennyShell?.subagentControl) {
+          void loadScripts([['renderer/chat/renderer-subagent-controls.js', 'rendererSubagentControls']]).then((ok) => {
+            if (!ok) return;
+            windowRef.rendererSubagentControls?.bind?.({ windowRef, state });
+            windowRef.rendererSubagentControls?.syncComposerPills?.({ documentRef: windowRef.document, state });
+            getController()?.refreshHelpers?.();
+            signalsChanged();
+          });
+        }
+        if (getController()) getController().refreshHelpers?.();
+        else if (hasHelpers) signalsChanged();
+      }, 500);
+    };
+    windowRef.document?.addEventListener?.('transcript-view-rendered', readHelpersSoon, true);
+    registerCleanup(() => {
+      windowRef.document?.removeEventListener?.('transcript-view-rendered', readHelpersSoon, true);
+      if (helperTimer) windowRef.clearTimeout(helperTimer);
+      windowRef.rendererSubagentControls?.dispose?.();
+      if (windowRef.rendererSubagentHelpers === helpersApi) delete windowRef.rendererSubagentHelpers;
+    });
+  }
+
+  return { MODE, PANEL_ID, createSubagentRail, openHelperRun, mountHelpersSignals };
 });

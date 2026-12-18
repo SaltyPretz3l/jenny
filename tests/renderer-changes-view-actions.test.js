@@ -9,7 +9,6 @@ const panelCodeActions = require('../renderer/features/renderer-panel-code-actio
 const panelCodeFind = require('../renderer/features/renderer-panel-code-find');
 const { createChangesView } = require('../renderer/features/renderer-changes-view');
 const fileDiffView = require('../renderer/chat/renderer-file-diff-view');
-const { renderDiffHunks } = require('../renderer/chat/renderer-diff-hunks-render');
 const actionButton = require('../renderer/inventory/action-button');
 const { escapeHtml } = require('../shared/string-utils');
 
@@ -61,7 +60,7 @@ function buildPage(options = {}) {
     getSessionId: () => 's1',
     getTurnViewModels: () => [{ turnId: 't1', user: { content: 'First' }, toolCalls: [] }, { turnId: 't2', user: { content: 'Second' }, toolCalls: [] }],
     buildLedger: () => ledger,
-    renderDiffBody: (item) => renderDiffHunks(item.hunks, escapeHtml, { path: item.path }),
+    renderDiffBody: (item) => fileDiffView.buildFileDiffBodyMarkup({ hunks: item.hunks, path: item.path, escapeHtml, lineNumbers: 'both' }),
     openInWorkspace: () => {},
   });
   if (options.scope === 'this_chat') view.mount(hostEl);

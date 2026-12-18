@@ -22,6 +22,8 @@ const {
 const MAX_SESSIONS = 256;
 const MAX_RETIRED = 64;
 const MAX_TERMINAL_REQUESTS = 64;
+const MAX_ROLLUP_TURNS = 64;
+const ACTIVE_SESSION_WINDOW_MS = 10_000;
 const SUMMARY_FIELDS = Object.freeze([
   'turn_id', 'provider_call_id', 'attempt_id', 'sampled_at', 'phase', 'provider_kind',
   'generated_tokens', 'decode_interval_tokens', 'decode_elapsed_ms', 'prompt_tokens', 'cached_prompt_tokens',
@@ -30,15 +32,19 @@ const SUMMARY_FIELDS = Object.freeze([
 ]);
 
 const unavailable = () => ({ value: null, state: 'unavailable', sampled_at: null });
+const finitePositive = (value) => typeof value === 'number' && Number.isFinite(value) && value > 0;
+const finiteNonNegative = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
 function bounded(set, value, limit) {
   set.add(value);
   if (set.size > limit) set.delete(set.values().next().value);
 }
 
-function createInferenceIntake({ now = Date.now, loadPersistedSummaries = null } = {}) {
+function createInferenceIntake({ now = Date.now, loadPersistedSummaries = null, loadPersistedHistory = null } = {}) {
   // sessionId -> { requestId, mark, attempt: {id, metrics, providerKind} | null,
+  //                attemptTerminal: boolean, lastFrameAtMs: number,
   //                turnSummaries: [], settledSnapshot: object | null,
+  //                settledTurns: Map<requestId, summary[]>, peakCombinedDecodeTps: number | null,
   //                retiredAttempts, retiredRequests }
   const sessions = new Map();
   // requestId -> { sessionId, summaries, omitted }
@@ -87,8 +93,12 @@ function createInferenceIntake({ now = Date.now, loadPersistedSummaries = null }
       requestId,
       mark,
       attempt: null,
+      attemptTerminal: false,
+      lastFrameAtMs: 0,
       turnSummaries: [],
       settledSnapshot,
+      settledTurns: previous?.settledTurns || new Map(),
+      peakCombinedDecodeTps: previous?.peakCombinedDecodeTps ?? null,
       retiredAttempts: new Set(),
       retiredRequests,
     };
@@ -110,6 +120,56 @@ function createInferenceIntake({ now = Date.now, loadPersistedSummaries = null }
     return summary;
   }
 
+  function isEntryActive(entry, nowMs) {
+    if (!entry || !entry.attempt || entry.attemptTerminal) return false;
+    const projected = entry.attempt.metrics.project(nowMs);
+    if (projected.live_decode.state === 'available' || projected.live_prefill.state === 'available') return true;
+    return entry.lastFrameAtMs > 0 && (nowMs - entry.lastFrameAtMs) < ACTIVE_SESSION_WINDOW_MS;
+  }
+
+  function collectActiveEntries(nowMs) {
+    const active = [];
+    for (const entry of sessions.values()) {
+      if (isEntryActive(entry, nowMs)) active.push(entry);
+    }
+    return active;
+  }
+
+  function computeAggregate(nowMs, meta = {}) {
+    const active = collectActiveEntries(nowMs);
+    let decodeSum = 0;
+    let decodeCount = 0;
+    let prefillSum = 0;
+    let prefillCount = 0;
+    for (const entry of active) {
+      const projected = entry.attempt.metrics.project(nowMs);
+      if (projected.live_decode.state === 'available' && finitePositive(projected.live_decode.value)) {
+        decodeSum += projected.live_decode.value;
+        decodeCount += 1;
+      }
+      if (projected.live_prefill.state === 'available' && finitePositive(projected.live_prefill.value)) {
+        prefillSum += projected.live_prefill.value;
+        prefillCount += 1;
+      }
+    }
+    const decodeTps = decodeCount > 0 ? Math.round(decodeSum * 10) / 10 : null;
+    const prefillTps = prefillCount > 0 ? Math.round(prefillSum * 10) / 10 : null;
+    if (active.length >= 2 && finitePositive(decodeTps)) {
+      for (const entry of active) {
+        if (entry.peakCombinedDecodeTps === null || decodeTps > entry.peakCombinedDecodeTps) {
+          entry.peakCombinedDecodeTps = decodeTps;
+        }
+      }
+    }
+    return {
+      active_count: active.length,
+      decode_tps: decodeTps,
+      prefill_tps: prefillTps,
+      slots: Number.isInteger(meta.slots) && meta.slots >= 1 ? meta.slots : 1,
+      model_name: typeof meta.model_name === 'string' ? meta.model_name : '',
+    };
+  }
+
   function accept(ctx, params) {
     try {
       const sessionId = ctx?.resolvedSessionId;
@@ -120,6 +180,8 @@ function createInferenceIntake({ now = Date.now, loadPersistedSummaries = null }
       }
       const observation = normalizeObservation(params);
       if (!observation) return false;
+      const nowMs = now();
+      const wasConcurrent = collectActiveEntries(nowMs).length >= 2;
       let entry = sessions.get(sessionId);
       if (entry?.retiredRequests.has(requestId)) return false;
       if (!entry || (entry.requestId && entry.requestId !== requestId)) {
@@ -137,22 +199,36 @@ function createInferenceIntake({ now = Date.now, loadPersistedSummaries = null }
         };
         entry.attempt = attempt;
       }
-      if (!attempt.metrics.observe(params, now())) return false;
-      touch(sessionId, entry);
+      if (!attempt.metrics.observe(params, nowMs)) return false;
       const terminal = TERMINAL_PHASES.includes(observation.phase);
+      entry.attemptTerminal = terminal;
+      if (!terminal) entry.lastFrameAtMs = nowMs;
+      touch(sessionId, entry);
+      const isConcurrent = collectActiveEntries(nowMs).length >= 2;
+      if (isConcurrent) computeAggregate(nowMs);
+      const aggregateChanged = wasConcurrent || isConcurrent;
       if (terminal) {
-        const projected = attempt.metrics.project(now());
+        const projected = attempt.metrics.project(nowMs);
         const summary = recordTerminal(sessionId, requestId, projected.observation || observation);
         if (hasMeasuredMetrics(summary)) {
           entry.turnSummaries.push(summary);
           if (entry.turnSummaries.length > MAX_SUMMARIES) entry.turnSummaries.shift();
           entry.settledSnapshot = aggregateTerminalSummaries(entry.turnSummaries);
+          const turnBucket = entry.settledTurns.get(requestId) || [];
+          turnBucket.push(summary);
+          if (turnBucket.length > MAX_SUMMARIES) turnBucket.shift();
+          entry.settledTurns.set(requestId, turnBucket);
+          while (entry.settledTurns.size > MAX_ROLLUP_TURNS) {
+            entry.settledTurns.delete(entry.settledTurns.keys().next().value);
+          }
         }
-        emit(sessionId, { terminal: true });
-      } else if (!entry.settledSnapshot) {
-        // Hold the settled snapshot steady across tool calls and new turns; only
-        // stream live progress when the session has no settled result yet.
-        emit(sessionId, { terminal: false });
+        emit(sessionId, aggregateChanged ? { terminal: true, aggregateChanged: true } : { terminal: true });
+      } else {
+        const projected = attempt.metrics.project(nowMs);
+        const hasLiveRate = projected.live_decode.state === 'available' || projected.live_prefill.state === 'available';
+        if (!entry.settledSnapshot || hasLiveRate || aggregateChanged) {
+          emit(sessionId, aggregateChanged ? { terminal: false, aggregateChanged: true } : { terminal: false });
+        }
       }
       return true;
     } catch (_error) {
@@ -175,6 +251,17 @@ function createInferenceIntake({ now = Date.now, loadPersistedSummaries = null }
     try {
       const entry = sessions.get(sessionId);
       if (!entry) return loadSettledFallback(sessionId);
+      // When a follow-up turn is actively streaming measured live rates, show
+      // the live attempt instead of masking it with the previous turn's settled
+      // average; keep settledSnapshot steady during warming / tool pauses.
+      if (entry.attempt && !entry.attemptTerminal) {
+        const liveProjected = entry.attempt.metrics.project(nowMs);
+        const hasLiveRate = liveProjected.live_decode.state === 'available'
+          || liveProjected.live_prefill.state === 'available';
+        if (!entry.settledSnapshot || hasLiveRate) {
+          return applyMark(liveProjected, entry.mark, entry.attempt.providerKind);
+        }
+      }
       if (entry.settledSnapshot) {
         const providerKind = entry.settledSnapshot.observation?.provider_kind ?? entry.attempt?.providerKind ?? null;
         return applyMark(cloneSnapshot(entry.settledSnapshot), entry.mark, providerKind);
@@ -190,6 +277,128 @@ function createInferenceIntake({ now = Date.now, loadPersistedSummaries = null }
         }, entry.mark, null);
       }
       return applyMark(entry.attempt.metrics.project(nowMs), entry.mark, entry.attempt.providerKind);
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  function summariesForSession(sessionId) {
+    const entry = sessions.get(sessionId);
+    const liveSummaries = [];
+    const seenAttempts = new Set();
+    let liveTurns = 0;
+    if (entry && entry.settledTurns.size > 0) {
+      liveTurns = entry.settledTurns.size;
+      for (const bucket of entry.settledTurns.values()) {
+        for (const item of bucket) {
+          liveSummaries.push(item);
+          if (item?.attempt_id) seenAttempts.add(item.attempt_id);
+        }
+      }
+    }
+    let persistedTurns = 0;
+    const persistedSummaries = [];
+    if (typeof loadPersistedHistory === 'function') {
+      try {
+        const history = loadPersistedHistory(sessionId);
+        if (history && Array.isArray(history.turns)) {
+          for (const turn of history.turns) {
+            const list = Array.isArray(turn?.summaries) ? turn.summaries : [];
+            const novel = list.filter((item) => !item?.attempt_id || !seenAttempts.has(item.attempt_id));
+            if (novel.length > 0) {
+              persistedTurns += 1;
+              persistedSummaries.push(...novel);
+            }
+          }
+        } else if (history && Number(history.turn_count) > 0 && Array.isArray(history.summaries)) {
+          const novel = history.summaries.filter((item) => !item?.attempt_id || !seenAttempts.has(item.attempt_id));
+          if (novel.length > 0) {
+            persistedTurns = Math.max(1, Number(history.turn_count) - (novel.length < history.summaries.length ? liveTurns : 0));
+            persistedSummaries.push(...novel);
+          }
+        }
+      } catch (_error) { /* ignore persistence read error */ }
+    } else if (liveTurns === 0 && typeof loadPersistedSummaries === 'function') {
+      try {
+        const persisted = loadPersistedSummaries(sessionId);
+        const list = Array.isArray(persisted) ? persisted : persisted?.summaries;
+        if (Array.isArray(list) && list.length > 0) {
+          persistedTurns = 1;
+          persistedSummaries.push(...list);
+        }
+      } catch (_error) { /* ignore persistence read error */ }
+    }
+    return {
+      turnCount: persistedTurns + liveTurns,
+      summaries: [...persistedSummaries, ...liveSummaries],
+      peakCombined: entry?.peakCombinedDecodeTps ?? null,
+    };
+  }
+
+  function sessionRollup(sessionId, { childSessions = [] } = {}) {
+    try {
+      if (typeof sessionId !== 'string' || !sessionId) return null;
+      const seen = new Set([sessionId]);
+      const targets = [{ id: sessionId, isChild: false, title: '' }];
+      for (const child of Array.isArray(childSessions) ? childSessions : []) {
+        const cid = typeof child === 'string' ? child : child?.id;
+        if (typeof cid !== 'string' || !cid || seen.has(cid)) continue;
+        seen.add(cid);
+        targets.push({ id: cid, isChild: true, title: typeof child === 'object' ? String(child.title || '').trim() : '' });
+      }
+      let turnCount = 0;
+      let generatedTokens = 0;
+      let promptTokens = 0;
+      let cachedPromptTokens = 0;
+      let decodeTokens = 0;
+      let decodeMs = 0;
+      let peakCombined = null;
+      let spawnedCount = 0;
+      const spawnedTitles = [];
+      for (const target of targets) {
+        const stats = summariesForSession(target.id);
+        if (finitePositive(stats.peakCombined) && (peakCombined === null || stats.peakCombined > peakCombined)) {
+          peakCombined = stats.peakCombined;
+        }
+        if (stats.turnCount <= 0) continue;
+        turnCount += stats.turnCount;
+        if (target.isChild) {
+          spawnedCount += 1;
+          if (target.title && spawnedTitles.length < 4) spawnedTitles.push(target.title);
+        }
+        for (const item of stats.summaries) {
+          if (!item || typeof item !== 'object') continue;
+          if (finiteNonNegative(item.generated_tokens)) generatedTokens += item.generated_tokens;
+          if (finiteNonNegative(item.prompt_tokens)) promptTokens += item.prompt_tokens;
+          if (finiteNonNegative(item.cached_prompt_tokens)) cachedPromptTokens += item.cached_prompt_tokens;
+          if (finitePositive(item.decode_interval_tokens) && finitePositive(item.decode_elapsed_ms)) {
+            decodeTokens += item.decode_interval_tokens;
+            decodeMs += item.decode_elapsed_ms;
+          }
+        }
+      }
+      if (turnCount === 0) return null;
+      const avgDecodeTps = decodeTokens > 0 && decodeMs > 0
+        ? Math.round((decodeTokens / decodeMs) * 1000 * 10) / 10
+        : null;
+      return {
+        turn_count: turnCount,
+        generated_tokens: generatedTokens,
+        prompt_tokens: promptTokens,
+        cached_prompt_tokens: cachedPromptTokens,
+        avg_decode_tps: avgDecodeTps,
+        peak_combined_decode_tps: peakCombined,
+        spawned_count: spawnedCount,
+        spawned_titles: spawnedTitles,
+      };
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  function aggregateSnapshot(nowMs = now(), meta = {}) {
+    try {
+      return computeAggregate(nowMs, meta);
     } catch (_error) {
       return null;
     }
@@ -230,7 +439,10 @@ function createInferenceIntake({ now = Date.now, loadPersistedSummaries = null }
     terminals.clear();
   }
 
-  return { accept, snapshotForSession, markRequest, onChange, forgetSession, clearAll, takeTerminalSummaries };
+  return {
+    accept, snapshotForSession, aggregateSnapshot, sessionRollup,
+    markRequest, onChange, forgetSession, clearAll, takeTerminalSummaries,
+  };
 }
 
 module.exports = { createInferenceIntake };

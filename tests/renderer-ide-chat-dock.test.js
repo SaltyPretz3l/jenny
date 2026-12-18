@@ -680,7 +680,7 @@ test('dock body is the chatdock @container and re-derives the chat width vars', 
   assert.ok(css.rulesMatching(() => true, { at: COMPACT }).length > 0, 'narrow port keys off dock width');
   // The workbench sizes the view; the column re-derives its margin from the dock body, not a saved width.
   assertDeclares(css, '.ide-chat-dock-body', {
-    '--content-column-width': 'calc(100% - 24px)',
+    '--content-column-width': 'calc(100cqi - 32px)',
     '--composer-width': 'calc(100% - 32px)',
     '--chat-user-bubble-max-width': 'max(0px, calc(100% - var(--thread-dot-hit-size) - var(--space-5)))',
   });
@@ -698,7 +698,7 @@ test('dock thread indentation spends no extra gutter at depth 1 and flattens aft
 test('compact dock nodes keep primary semantic fills with a protected edge gutter', () => {
   const compactRules = dockSheet.rulesMatching(() => true, { at: COMPACT });
   assert.ok(compactRules.length > 0, 'compact dock container exists');
-  assertDeclares(dockSheet, '.ide-chat-dock-body .chat-thread-column', { 'padding-inline-start': 'var(--space-3)', '--thread-dot-size': '7px' }, { at: COMPACT });
+  assertDeclares(dockSheet, '.ide-chat-dock-body .chat-thread-column', { 'padding-inline-start': '0', '--thread-dot-size': '7px' }, { at: COMPACT });
   assertDeclares(dockSheet, '.ide-chat-dock-body .chat-thread-toggle::before', { 'border-width': '1px' }, { at: COMPACT });
   assert.deepEqual(mentioning(dockSheet, /chat-row-node-dot/, { at: COMPACT }), [], 'rows no longer draw a gutter dot');
   assert.deepEqual(

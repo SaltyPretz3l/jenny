@@ -15,7 +15,7 @@
   /* toastController */
   const toastController = ctx.toastControllerUtils.createToastController?.({
     toastStore: ctx.toastStore, toastActionHandlers: ctx.toastActionHandlers,
-    constants: { TOAST_SOURCE: ctx.TOAST_SOURCE }, dom: { toastViewport: ctx.toastViewport },
+    constants: { TOAST_SOURCE: ctx.TOAST_SOURCE }, dom: { toastViewport: ctx.toastViewport, chatView: ctx.chatView },
   }) || null;
   const {
     dismissToast = ctx.noop, renderToastViewport = ctx.noop,

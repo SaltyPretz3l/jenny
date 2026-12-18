@@ -466,7 +466,12 @@ def stream(
                     first_chunk_logged = True
                 try:
                     chunk = json.loads(line)
-                except json.JSONDecodeError:
+                except (json.JSONDecodeError, RecursionError):
+                    malformed_line_count = _note_malformed_stream_line(
+                        engine, malformed_line_count, line
+                    )
+                    continue
+                if not isinstance(chunk, dict):
                     malformed_line_count = _note_malformed_stream_line(
                         engine, malformed_line_count, line
                     )

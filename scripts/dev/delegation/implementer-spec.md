@@ -64,7 +64,7 @@ Run the red test before you change production code and keep its failing output f
 
 - Git: do not stage, commit, push, stash, reset, rebase or amend, and do not discard changes with `git checkout --` or `git restore`. Other sessions have uncommitted work in this repository. The orchestrator stages and commits.
 - Processes: stop a process only by the PID of one you started. Never kill by image name (`taskkill /IM`, `Stop-Process -Name`, `pkill`). Leave no background process running when you finish.
-- Do not launch the app, a GUI smoke or anything that opens a window. Do not run the full gates (`scripts/run_ci.py`, `make check-all`, `npm run check:all`, `npm run smoke:gui`).
+- Do not launch the app, a GUI smoke or anything that opens a window. Do not run the full gates (`scripts/checks/run_ci.py`, `make check-all`, `npm run check:all`, `npm run smoke:gui`).
 - Node tests run through the safe wrapper, `node scripts/run-node-tests-safe.js <test files>`, never raw `node --test`. Run one pytest at a time and give it its own `--basetemp` directory with `-p no:cacheprovider`.
 - Tests exercise behaviour. Do not write a test that reads production source and matches it with a regular expression. A new source file gets a test that the runner discovers. New cases for a surface that already has a test file go into that file; create a new test file only for a new surface, a different lane, or when the existing file would pass 600 lines, and then state the reason in a `// new-test-file: <reason>` comment near its top.
 - Ratchets and size ceilings only go down. Never raise a baseline or add an exception to make a check pass: split the file, or stop and report.

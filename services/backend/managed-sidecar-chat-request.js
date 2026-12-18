@@ -204,6 +204,8 @@ async function sendManagedChatTurnRequest(service, {
         onNotificationObserved: turnEffectProbe.note,
         onApprovalObserved: turnEffectProbe.noteApproval,
         executionAuthority, turnIdentity: activeTurnLease.identity,
+        restoredTurn: Boolean(runtimeContinuation?.resumeHydration),
+        priorComputerSteps: runtimeContinuation?.resumeHydration?.priorComputerSteps,
         // The idle watchdog handles progress; transport follows the absolute cap.
         timeoutMs: streamWatchdog.getCeilings().absoluteTimeoutMs
           + CHAT_STREAM_REQUEST_SETTLE_GRACE_MS,

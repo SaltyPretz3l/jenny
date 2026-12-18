@@ -6,6 +6,7 @@
 // own `tool_test_progress` event and is equally ephemeral.
 
 const { normalizeTestProgress } = require('./chat-stream-test-progress');
+const { noteForegroundCommandChunk } = require('./chat-stream-background-jobs');
 
 const MAX_CHUNK_LINES = 50;
 const MAX_CHUNK_LINE_CHARS = 4000;
@@ -53,6 +54,7 @@ function handleToolOutputChunkNotification(service, context, notification) {
   const toolName = String(params.tool_name || '').trim();
   const sequence = Number(params.sequence) || 0;
   if (lines.length || partial) {
+    noteForegroundCommandChunk(service, { toolCallId: callId, lines, partial });
     service.emit('chat-stream', {
       type: 'tool_output_chunk',
       ...eventBase,

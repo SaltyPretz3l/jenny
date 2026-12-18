@@ -17,6 +17,7 @@ const { createOwnerControl } = require('./owner-control');
 const { allowsInput, normalizeProgramPath } = require('./program-rules');
 const fmt = require('./result-format');
 const { createTurnWatch } = require('./turn-watch');
+const { consumeStep, formatBudgetMessage, initialStepsState } = require('./step-budget');
 const { HELPER_TIMEOUT_MS, parseInput, helperTimeoutMs } = require('./parse-input');
 
 const MAX_LONG_EDGE = 1280;
@@ -80,15 +81,16 @@ function displayName(programPath) {
  * @param {() => number} [deps.now]
  * @param {(ms: number, signal?: AbortSignal) => Promise<void>} [deps.sleep]
  * @param {number} [deps.settleMs] the wait between an input and the picture that follows it
- * @param {number} [deps.stepBudget] steps a chat may take in one turn
+ * @param {number|null} [deps.stepBudget] optional steps a chat may take in one turn (null = unlimited)
+ * @param {() => (number|null)} [deps.getMaxStepsPerTurn] reads the trusted per-turn computer step limit (null = unlimited)
  * @param {{ warn?: Function }} [deps.logger]
  * @param {(state: object) => void} [deps.onTurnState] { sessionId, state: 'step'|'thinking'|'paused'|'idle', action,
  *   programName, screenPoint } for the frame, the pill and the chat; programName is the app's reading of the file
  * @param {object} [deps.hold] the owner-hold options (limitMs and timers, for tests)
  */
 function createComputerUseService({
-  getHost, finder, jennyIdentity, now = Date.now, sleep = defaultSleep, settleMs = 180, stepBudget = 60, logger,
-  onTurnState = null, hold: holdOptions = {},
+  getHost, finder, jennyIdentity, now = Date.now, sleep = defaultSleep, settleMs = 180, stepBudget = null,
+  getMaxStepsPerTurn = null, logger, onTurnState = null, hold: holdOptions = {},
 } = {}) {
   const chats = new Map();
   const lock = createMouseLock();
@@ -115,7 +117,7 @@ function createComputerUseService({
         target: null, // { hwnd, program, grant, scale, width, height, signature, bounds }
         liveTurn: null,
         capturedTurn: null,
-        steps: { turnId: null, count: 0 },
+        steps: initialStepsState(),
         tail: Promise.resolve(),
       };
       chats.set(sessionId, chat);
@@ -446,12 +448,6 @@ function createComputerUseService({
     click: inputAction, drag: inputAction, move: inputAction, scroll: inputAction, type: inputAction, key: inputAction,
   };
 
-  function countStep(chat, turnId) {
-    if (chat.steps.turnId !== turnId) chat.steps = { turnId, count: 0 };
-    chat.steps.count += 1;
-    return chat.steps.count <= stepBudget;
-  }
-
   async function perform(input, ctx, chat) {
     const parsed = parseInput(input);
     const c = {
@@ -464,8 +460,9 @@ function createComputerUseService({
       if (!parsed.ok) return out(c, 'invalid', parsed.message);
       c.host = currentHost();
       if (!c.host) return out(c, 'unavailable', 'Computer use is not available right now.');
-      if (!countStep(chat, ctx.turnId)) {
-        return out(c, 'budget', `This turn has used its ${stepBudget} computer steps. Stop and tell the owner what is left; they can say continue.`);
+      const budget = consumeStep(chat, ctx, { getMaxStepsPerTurn, stepBudget });
+      if (!budget.ok) {
+        return out(c, 'budget', formatBudgetMessage(budget), Number.isInteger(budget.limit) ? { stepLimit: budget.limit } : {});
       }
       c.gate = chat.gate.forCall({ authorize: wrapAuthorize(ctx), callId: ctx.callId, toolInput: input, signal: ctx.abortSignal });
       chat.liveTurn = ctx.turnId;

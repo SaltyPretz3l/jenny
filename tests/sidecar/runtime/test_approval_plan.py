@@ -79,13 +79,16 @@ def _stub_plan(
 
 
 def test_clamp_approval_plan_ttl_bounds_values() -> None:
+    from sidecar.runtime.approval_plan_cache import APPROVAL_PLAN_TTL_GRACE_SECONDS
+
     assert clamp_approval_plan_ttl(1.0) == 60.0
     assert clamp_approval_plan_ttl(120.0) == 120.0
     assert clamp_approval_plan_ttl(10_000.0) == 10_000.0
-    assert clamp_approval_plan_ttl(100_000.0) == 4 * 60 * 60.0
+    assert clamp_approval_plan_ttl(100_000.0) == 4 * 60 * 60.0 + APPROVAL_PLAN_TTL_GRACE_SECONDS
 
 
 def test_a_plan_may_live_as_long_as_the_longest_wait_the_dispatcher_arms() -> None:
+    from sidecar.runtime.approval_plan_cache import APPROVAL_PLAN_TTL_GRACE_SECONDS
     from sidecar.runtime.request_dispatch_chat import (
         TOOL_APPROVAL_TIMEOUT_SECONDS,
         UNATTENDED_PAUSE_APPROVAL_TIMEOUT_SECONDS,
@@ -93,6 +96,10 @@ def test_a_plan_may_live_as_long_as_the_longest_wait_the_dispatcher_arms() -> No
 
     for wait_seconds in (TOOL_APPROVAL_TIMEOUT_SECONDS, UNATTENDED_PAUSE_APPROVAL_TIMEOUT_SECONDS):
         assert clamp_approval_plan_ttl(wait_seconds) == wait_seconds
+        # JB-103: the 30s grace buffer is preserved even at the 4-hour maximum wait.
+        assert clamp_approval_plan_ttl(wait_seconds + APPROVAL_PLAN_TTL_GRACE_SECONDS) == (
+            wait_seconds + APPROVAL_PLAN_TTL_GRACE_SECONDS
+        )
 
 
 def test_approval_plan_cache_put_consume_and_expire() -> None:
@@ -208,6 +215,29 @@ def test_approval_plan_cache_rejects_missing_request_id() -> None:
 
     with pytest.raises(ValueError):
         cache.put(plan, ttl_seconds=120.0)
+
+
+def test_jb083_approval_plan_cache_renew_extends_live_and_rejects_discarded() -> None:
+    now = [100.0]
+    discarded: list[str] = []
+    cache = ApprovalPlanCache(now_fn=lambda: now[0], size_fn=lambda _plan: 1)
+    plan = _stub_plan(request_id="req-renew", call_id="call-renew")
+    cache.put(plan, ttl_seconds=60.0, on_discard=lambda: discarded.append("discarded"))
+
+    # Even right at expiry before a purge runs, renew extends without discarding.
+    now[0] = 160.0
+    assert cache.renew("req-renew", "call-renew", ttl_seconds=3600.0) is True
+    assert discarded == []
+    now[0] = 1000.0
+    assert cache.consume("req-renew", "call-renew") is plan
+
+    # Once evicted/expired and discarded, renew refuses to resurrect it.
+    cache.put(plan, ttl_seconds=60.0, on_discard=lambda: discarded.append("expired"))
+    now[0] = 1100.0
+    assert cache.consume("other", "other") is None
+    assert discarded == ["expired"]
+    assert cache.renew("req-renew", "call-renew", ttl_seconds=3600.0) is False
+    assert cache.consume("req-renew", "call-renew") is None
 
 
 def test_describe_approval_plan_changes_groups_user_facing_buckets() -> None:

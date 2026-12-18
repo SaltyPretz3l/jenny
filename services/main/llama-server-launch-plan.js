@@ -12,6 +12,7 @@
  * retried once on a live plan; a launch on a live plan is never retried here.
  */
 
+const os = require('os');
 const { probeCapabilitiesAsync } = require('../backend/llama-server-capabilities');
 const { classifyLoadFailure } = require('../backend/load-failure-classifier');
 const { largestGpuDevice, probeNvidiaSmiVram } = require('../gpu-vram-probe');
@@ -64,6 +65,9 @@ async function planLaunchFit({
         accelArgs,
         headroomMb: options.headroomMb,
         totalVramMb: card.totalMb,
+        slots: options.slots,
+        kvCacheType: options.kvCacheType,
+        skipFitCap: options.skipFitCap,
       }) : '';
     }
     const hit = useCache && key ? cache.get(key, { freeVramMb: card.freeVramMb }) : null;
@@ -142,6 +146,34 @@ async function directLoadArgs({ memory, ownArgs = [], binaryPath, probeImpl = pr
   }
 }
 
+const KV_UNIFIED_FLAGS = new Set(['-kvu', '--kv-unified', '--no-kv-unified']);
+const CACHE_RAM_FLAGS = new Set(['-cram', '--cache-ram']);
+const GIB = 1024 * 1024 * 1024;
+
+// Multi-slot launches benefit from a unified KV buffer (one shared pool instead
+// of rigid per-slot splits) and a larger RAM prompt-cache budget on machines
+// with ample host memory so starting a second chat doesn't evict the first
+// chat's cached prompt. Always capability-probed and skipped if user args set them.
+async function concurrencyLaunchArgs({
+  slots = 1, ownArgs = [], binaryPath, probeImpl = probeCapabilitiesAsync, totalMemBytes = os.totalmem(),
+} = {}) {
+  if (!(Number.isInteger(slots) && slots > 1)) return [];
+  const names = new Set((ownArgs || []).map((arg) => String(arg).split('=')[0].replace(/_/g, '-')));
+  const wantKvUnified = ![...names].some((name) => KV_UNIFIED_FLAGS.has(name));
+  const wantCacheRam = ![...names].some((name) => CACHE_RAM_FLAGS.has(name)) && totalMemBytes >= 48 * GIB;
+  if (!wantKvUnified && !wantCacheRam) return [];
+  try {
+    const capability = await probeImpl({ binaryPath });
+    if (capability?.ok !== true) return [];
+    const out = [];
+    if (wantKvUnified && capability.supportsKvUnified === true) out.push('--kv-unified');
+    if (wantCacheRam && capability.supportsCacheRam === true) out.push('--cache-ram', '16384');
+    return out;
+  } catch (_error) {
+    return [];
+  }
+}
+
 // The start option that carries the plan's card sample to the lifecycle's own check ({} when none).
 function cardSampleOption(fit) {
   const cardSample = fit.takeCardSample();
@@ -149,5 +181,5 @@ function cardSampleOption(fit) {
 }
 
 module.exports = {
-  cardSampleOption, directLoadArgs, isStartupOutOfMemory, planLaunchFit, shouldReplanLive, startWithFitRetry,
+  cardSampleOption, concurrencyLaunchArgs, directLoadArgs, isStartupOutOfMemory, planLaunchFit, shouldReplanLive, startWithFitRetry,
 };

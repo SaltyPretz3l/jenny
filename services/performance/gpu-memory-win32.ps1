@@ -155,7 +155,7 @@ public sealed class JennyGpuMemory : IDisposable {
                 for (uint i=0; i<count && i<limit; i++) {
                     if (counter>=2) result.scanned_instances++;
                     CounterItem item=(CounterItem)Marshal.PtrToStructure(IntPtr.Add(buffer, checked((int)i*stride)), typeof(CounterItem));
-                    Match match=Instance.Match(Marshal.PtrToStringUni(item.Name));
+                    Match match=Instance.Match(Marshal.PtrToStringUni(item.Name) ?? "");
                     if (!match.Success) { result.partial=true; continue; }
                     string luid="0x"+match.Groups[2].Value.ToLowerInvariant()+"_0x"+match.Groups[3].Value.ToLowerInvariant();
                     int physical=Int32.Parse(match.Groups[4].Value); string adapterKey=luid+":"+physical;

@@ -552,3 +552,46 @@ test('wave 4 (N7): the waiting line of an approval is kept across repaints', asy
   const { first, now } = await waitingLine(t, { pending_approvals: [approval()] });
   assert.equal(now, first, 'the same node: a screen reader is not told again');
 });
+
+test('C2/C5: 12 tools start compact, persist expansion across writing->done with zero collapse, and fast-lane pure deltas preserve prefix units without full redraw', async (t) => {
+  const prompt = ask('u1', 'Refresh project', 'turn_1');
+  const twelve = Array.from({ length: 12 }, (_x, i) => callPair(i + 1)).flat();
+  const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages: [prompt, ...twelve], active_turn: running('turn_1', 'u1') }) } });
+  await flush();
+  stream(m, 'started');
+  stream(m, 'delta', { content: 'First paragraph.\n\nSecond' });
+  m.frame();
+  const row = () => m.q('[data-conv-region="live"] .team-msg[data-turn-id="turn_1"]');
+  assert.equal(row().querySelector('.team-steps__head').getAttribute('aria-expanded'), 'false', '12 tools start collapsed (D2 A)');
+  assert.equal(row().querySelectorAll('.team-step').length, 0);
+  assert.ok(row().querySelector('.team-work-block--above').compareDocumentPosition(row().querySelector('.team-msg__text')) & m.window.Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.ok(row().querySelector('.team-msg__text').compareDocumentPosition(row().querySelector('.team-live-line--writing')) & m.window.Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.equal(row().querySelectorAll('.team-live-line').length, 1, 'single live status bar while writing');
+  // Fast-lane pure text deltas update only tail unit without redrawing head/log/box and keep prefix DOM node identity.
+  const firstUnit = row().querySelector('.team-msg__text > [data-stream-unit-index="0"]');
+  assert.ok(firstUnit, 'incremental stream unit mounted');
+  const before = { log: m.renders.log, head: m.renders.head, box: m.renders.box };
+  stream(m, 'delta', { content: ' paragraph **grows**' });
+  m.advance(32);
+  m.frame();
+  assert.deepEqual({ log: m.renders.log, head: m.renders.head, box: m.renders.box }, before, 'pure delta skips full draw');
+  assert.equal(row().querySelector('.team-msg__text > [data-stream-unit-index="0"]'), firstUnit, 'settled prefix DOM node kept');
+  assert.equal(row().querySelector('.team-msg__text strong').textContent, 'grows');
+  // Expanding all 12 steps persists across live ticks and across writing -> done (zero collapse jump).
+  click(m, row().querySelector('.team-steps__head'));
+  assert.deepEqual([row().querySelector('.team-steps__head').getAttribute('aria-expanded'), row().querySelectorAll('.team-step').length], ['true', 12]);
+  m.advance(1000);
+  assert.equal(row().querySelector('.team-msg__text > [data-stream-unit-index="0"]'), firstUnit, '1s tick keeps stream unit node');
+  assert.equal(row().querySelectorAll('.team-step').length, 12);
+  stream(m, 'complete');
+  m.frame();
+  assert.deepEqual([row().querySelector('.team-steps__head').getAttribute('aria-expanded'), row().querySelectorAll('.team-step').length], ['true', 12], 'writing -> done preserves expansion with zero collapse jump');
+  assert.equal(row().querySelector('.team-live-line'), null, 'Writing line clears quietly on settle');
+  // stream_reset clears incremental state cleanly.
+  stream(m, 'started');
+  stream(m, 'delta', { content: 'Old text' });
+  m.frame();
+  stream(m, 'stream_reset', { discard_scope: 'all' });
+  m.frame();
+  assert.equal(m.q('[data-conv-region="live"] .team-msg__text').textContent, '', 'stream_reset clears streamed text');
+});

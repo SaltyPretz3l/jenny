@@ -11,7 +11,10 @@ const { pathToFileURL } = require('node:url');
 const { createArchiveDestinationGate, PICK_TTL_MS } = require('../services/main/archive-destination-gate');
 const { getBridgeChannel } = require('../services/ipc-contract');
 const { MAIN_DOCUMENT_PATH } = require('../services/main/ipc-sender-authorization');
-const { registerDataLifecycleRuntime } = require('../services/main/data-lifecycle-ipc-registration');
+const {
+  registerDataLifecycleIpcHandlers,
+  registerDataLifecycleRuntime,
+} = require('../services/main/data-lifecycle-ipc-registration');
 
 const PICKED = path.join(os.tmpdir(), 'jenny-picked-archives');
 const DEFAULT_ROOT = path.join(os.tmpdir(), 'Jenny Archives');
@@ -182,4 +185,85 @@ test('runtime registration accepts the default archive root the overview shows',
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+// JB-088: restore IPC routes accept only archive paths main listed or picked for that sender.
+test('JB-088: restore candidates are admitted per sender, honor TTL, refresh on preview and stay bounded', () => {
+  const { gate, advance } = harness({ platform: 'win32' });
+  const archiveA = path.join(os.tmpdir(), 'one.jenny-archive');
+  const archiveB = path.join(os.tmpdir(), 'two.jenny-archive');
+  const refused = gate.admitRestore('s1', archiveA);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error.code, 'CMP-DATA-0001');
+  assert.equal(refused.error.reason, 'restore_source_not_chosen');
+
+  gate.recordRestoreCandidates('s1', [{ archivePath: archiveA }]);
+  assert.equal(gate.admitRestore('s1', archiveA), null);
+  assert.equal(gate.admitRestore('s1', archiveA.toUpperCase()), null);
+  assert.equal(gate.admitRestore('s2', archiveA).error.reason, 'restore_source_not_chosen');
+  assert.equal(gate.admitRestore('s1', archiveB).error.reason, 'restore_source_not_chosen');
+
+  // Refresh during preview extends TTL past the original window.
+  advance(PICK_TTL_MS - 1000);
+  assert.equal(gate.admitRestore('s1', archiveA, { refresh: true }), null);
+  advance(2000);
+  assert.equal(gate.admitRestore('s1', archiveA), null);
+  advance(PICK_TTL_MS + 1);
+  assert.equal(gate.admitRestore('s1', archiveA).error.reason, 'restore_source_not_chosen');
+
+  // Bounded sender slots.
+  for (let i = 0; i < 40; i += 1) gate.recordRestoreCandidates(`slot-${i}`, [{ archivePath: archiveA }]);
+  assert.ok(gate.restoreSize() <= 16);
+  assert.equal(gate.admitRestore('slot-39', archiveA), null);
+});
+
+test('JB-088: stageRestore, previewWorkspaceRestore and restoreWorkspace refuse unoffered paths via IPC', async () => {
+  const { EventEmitter } = require('node:events');
+  const registrations = new Map();
+  const makeSender = (id) => {
+    const url = pathToFileURL(MAIN_DOCUMENT_PATH).href;
+    const mainFrame = { url };
+    const webContents = { id, mainFrame, isDestroyed: () => false, getURL: () => url };
+    return { window: { webContents, isDestroyed: () => false }, event: { sender: webContents, senderFrame: mainFrame } };
+  };
+  const s1 = makeSender(1);
+  const s2 = makeSender(2);
+  let active = s1;
+  let clock = 10_000;
+  const calls = [];
+  const listedPath = path.join(os.tmpdir(), 'listed.jenny-archive');
+  const randomPath = path.join(os.tmpdir(), 'attacker.jenny-archive');
+  const service = Object.assign(new EventEmitter(), {
+    findRestoreCandidates: () => ({ ok: true, candidates: [{ archivePath: listedPath }] }),
+    stageRestore: async (options) => { calls.push(['stage', options.archivePath]); return { ok: true, status: 'restart_required' }; },
+    previewWorkspaceRestore: async (options) => { calls.push(['preview', options.archivePath]); return { ok: true, reviewId: 'rev-1' }; },
+    restoreWorkspace: async (options) => { calls.push(['restore', options.archivePath]); return { ok: true, status: 'workspace_restored' }; },
+  });
+  registerDataLifecycleIpcHandlers({ handle: (channel, handler) => registrations.set(channel, handler) }, {
+    service,
+    dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+    getMainWindow: () => active.window,
+    now: () => clock,
+  });
+  const invoke = (method, payload) => registrations.get(getBridgeChannel(method, 'invoke'))(active.event, payload);
+
+  // Before listing, every restore route refuses both paths and never calls the service.
+  assert.equal((await invoke('dataLifecycle.stageRestore', { archivePath: randomPath })).error.reason, 'restore_source_not_chosen');
+  assert.equal((await invoke('dataLifecycle.previewWorkspaceRestore', { archivePath: listedPath })).error.reason, 'restore_source_not_chosen');
+  assert.equal((await invoke('dataLifecycle.restoreWorkspace', { archivePath: listedPath, reviewId: 'rev-1' })).error.reason, 'restore_source_not_chosen');
+  assert.deepEqual(calls, []);
+
+  // After listing, only the listed candidate is admitted, and only for the sender that listed it.
+  await invoke('dataLifecycle.findRestoreCandidates');
+  assert.equal((await invoke('dataLifecycle.stageRestore', { archivePath: randomPath })).error.reason, 'restore_source_not_chosen');
+  assert.equal((await invoke('dataLifecycle.stageRestore', { archivePath: listedPath })).ok, true);
+  assert.equal((await invoke('dataLifecycle.previewWorkspaceRestore', { archivePath: listedPath })).ok, true);
+  assert.equal((await invoke('dataLifecycle.restoreWorkspace', { archivePath: listedPath, reviewId: 'rev-1' })).ok, true);
+
+  active = s2;
+  assert.equal((await invoke('dataLifecycle.stageRestore', { archivePath: listedPath })).error.reason, 'restore_source_not_chosen');
+  active = s1;
+  clock += PICK_TTL_MS + 1;
+  assert.equal((await invoke('dataLifecycle.restoreWorkspace', { archivePath: listedPath, reviewId: 'rev-1' })).error.reason, 'restore_source_not_chosen');
+  assert.deepEqual(calls, [['stage', listedPath], ['preview', listedPath], ['restore', listedPath]]);
 });

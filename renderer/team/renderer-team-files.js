@@ -104,6 +104,7 @@
   // ------------------------------------------------------------ the shown team's pictures
 
   function inv() { return globalThis.inventory || {}; }
+  const panelMenus = () => globalThis.rendererTeamPanelMenus || (typeof require === 'function' ? (() => { try { return require('./renderer-team-panel-menus'); } catch (_e) { return null; } })() : null);
   // The name a row and the viewer draw: chat-attachments.js `saveName`'s rule, so the save dialog suggests the same.
   function shownName(name) {
     const base = String(name || '').replaceAll('\\', '/').replace(/\/+$/u, '').split('/').pop();
@@ -347,7 +348,7 @@
         ? inv().actionButton({ plain: true, className: 'team-file__open', dataset: { 'team-file': 'preview', 'team-att': a.id }, ariaLabel: open, title: open,
           trustedHtml: '<span dir="auto">' + escapeHtml(shown) + '</span>' })
         : '<span class="team-file__name" dir="auto" title="' + escapeHtml(shown) + '">' + escapeHtml(shown) + '</span>';
-      return '<div class="team-file"' + (gone ? ' data-gone="true"' : '') + '><span class="team-file__glyph" aria-hidden="true">' + FILE_GLYPH + '</span>'
+      return '<div class="team-file"' + (gone ? ' data-gone="true"' : '') + ' data-team-att="' + a.id + '"><span class="team-file__glyph" aria-hidden="true">' + FILE_GLYPH + '</span>'
         + '<span class="team-file__text">' + name + '<span class="team-file__meta">' + escapeHtml(meta) + '</span></span><span class="team-file__dl">' + button + after + '</span></div>'
         + peekHtml(a, c);
     }
@@ -482,6 +483,58 @@
       tellViews(t);
     }
 
+    function emitPreview(el, message, attachment) {
+      const own = Boolean(message.author && message.author.kind === 'member' && message.author.member_id === ctx().me);
+      el.dispatchEvent(new (win.CustomEvent || CustomEvent)('team:file-preview', { bubbles: true, detail: { teamId, channelId: message.channel_id || channelId,
+        messageId: message.id, attachment: { id: attachment.id, name: attachment.name, mime: attachment.mime, size_bytes: attachment.size_bytes },
+        authorName: ctx().author(message.author).name, own, createdAt: message.created_at } }));
+    }
+    async function copyTextAttachment(message, attachment) {
+      const pm = panelMenus();
+      if (!pm) return;
+      const doc = (scroll && scroll.ownerDocument) || globalThis.document;
+      if (ctx().online) {
+        const answer = await call('chatAttachmentText', message, attachment, { name: attachment.name });
+        if (answer && answer.ok && typeof answer.text === 'string') { await pm.copyText(answer.text, doc); return; }
+      }
+      const peek = t.peeks.get(attachment.id);
+      if (peek && peek.state === 'shown' && Array.isArray(peek.lines)) await pm.copyText(peek.lines.join('\n'), doc);
+    }
+    function onContextMenu(event) {
+      if (disposed || !event || event.defaultPrevented) return;
+      const target = event.target;
+      if (!target || typeof target.closest !== 'function' || !scroll.contains(target)) return;
+      const hit = target.closest('.team-img[data-team-att], .team-file, .team-peek[data-team-att]');
+      if (!hit || !scroll.contains(hit)) return;
+      const attId = (hit.dataset && hit.dataset.teamAtt) || (hit.querySelector && (hit.querySelector('[data-team-att]') || {}).dataset?.teamAtt) || '';
+      const found = findAttachment(hit.closest('.team-msg'), attId);
+      const pm = panelMenus();
+      if (!found || !pm) return;
+      const { message, attachment } = found;
+      const c = ctx();
+      const save = t.saves.get(attachment.id);
+      const saved = Boolean(save && save.state === 'saved');
+      const items = [];
+      if (hit.classList.contains('team-img')) {
+        const st = pictureState(attachment, c);
+        const canDl = st !== 'gone' && c.online && !(save && save.state === 'busy');
+        const viewer = globalThis.rendererImageViewerController;
+        items.push({ value: 'view-image', label: jt('team.files.viewImage', 'View image'), disabled: st !== 'shown' || !(viewer && typeof viewer.open === 'function'), action: () => openViewer(hit, message, attachment.id) });
+        if (mimeOf(attachment) !== 'image/gif') items.push({ value: 'copy', label: jt('team.files.copy', 'Copy'), disabled: st !== 'shown' || !c.online, action: () => { void call('chatAttachmentCopy', message, attachment); } });
+        items.push({ value: 'download', label: jt('team.files.download', 'Download'), disabled: !canDl, action: () => { void download(message, attachment); } });
+      } else {
+        const gone = (t.status.get(attachment.id) || {}).state === 'gone';
+        const canDl = !gone && c.online && !(save && save.state === 'busy');
+        if (canPreview(attachment)) {
+          items.push({ value: 'open-preview', label: jt('team.files.openPreview', 'Open preview'), action: () => emitPreview(hit, message, attachment) });
+          items.push({ value: 'copy', label: jt('team.files.copy', 'Copy'), disabled: !c.online && !((t.peeks.get(attachment.id) || {}).state === 'shown'), action: () => { void copyTextAttachment(message, attachment); } });
+        }
+        items.push({ value: 'download', label: jt('team.files.download', 'Download'), disabled: !canDl, action: () => { void download(message, attachment); } });
+      }
+      if (saved) items.push({ value: 'reveal', label: jt('team.files.reveal', 'Show in folder'), action: () => { void call('chatAttachmentReveal', message, attachment); } });
+      pm.openMenu(event, items, { ariaLabel: shownName(attachment.name), restoreFocusTo: hit, stopPropagation: true });
+    }
+
     function onClick(event) {
       const control = event.target && event.target.closest ? event.target.closest('[data-team-file]') : null;
       if (!control || control.disabled || !scroll.contains(control)) return;
@@ -495,15 +548,11 @@
       else if (action === 'fetch') { request(t, message.channel_id || channelId, attachment.id, true); tellViews(t); }
       else if (action === 'download') void download(message, attachment);
       else if (action === 'reveal') void call('chatAttachmentReveal', message, attachment);
-      else if (action === 'preview') {
-        const own = Boolean(message.author && message.author.kind === 'member' && message.author.member_id === ctx().me);
-        control.dispatchEvent(new (win.CustomEvent || CustomEvent)('team:file-preview', { bubbles: true, detail: { teamId, channelId: message.channel_id || channelId,
-          messageId: message.id, attachment: { id: attachment.id, name: attachment.name, mime: attachment.mime, size_bytes: attachment.size_bytes },
-          authorName: ctx().author(message.author).name, own, createdAt: message.created_at } }));
-      }
+      else if (action === 'preview') emitPreview(control, message, attachment);
     }
     if (scroll) {
       scroll.addEventListener('click', onClick);
+      scroll.addEventListener('contextmenu', onContextMenu);
       scroll.addEventListener('scroll', soon, { passive: true });
     }
 
@@ -517,7 +566,7 @@
         t.views.delete(view);
         messages.clear();
         built.clear();
-        if (scroll) { scroll.removeEventListener('click', onClick); scroll.removeEventListener('scroll', soon); }
+        if (scroll) { scroll.removeEventListener('click', onClick); scroll.removeEventListener('contextmenu', onContextMenu); scroll.removeEventListener('scroll', soon); }
       },
     };
   }

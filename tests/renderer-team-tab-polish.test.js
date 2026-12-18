@@ -73,12 +73,12 @@ test('no direct messages: one muted line under the label and its New message plu
   assert.equal(empty.previousElementSibling.classList.contains('team-panel__label'), true, 'right under the label, as the Projects line');
 });
 
-test('the channel header\'s search button says it searches every channel', async (t) => {
+test('the channel header\'s search button says it finds in the channel (D4 A)', async (t) => {
   const { h } = await openChat();
   t.after(h.restore);
   const button = h.view.q('.team-head [data-team-tab-action="search"]');
-  assert.equal(button.getAttribute('title'), 'Search messages (Ctrl+F)');
-  assert.equal(button.getAttribute('aria-label'), 'Search messages (Ctrl+F)');
+  assert.equal(button.getAttribute('title'), 'Find in channel (Ctrl+F)');
+  assert.equal(button.getAttribute('aria-label'), 'Find in channel (Ctrl+F)');
 });
 
 test('a team message\'s text stops at the desktop chat\'s measure; blocks scroll inside it, the row does not', () => {
@@ -149,20 +149,38 @@ test('a menu item runs the toolbar\'s own action; Escape closes and gives the ro
   key(h, h.window.document.activeElement, 'Escape');
 });
 
-test('a right-click on a link, a selection, a code block or the edit box keeps the default; scrolling closes the menu', async (t) => {
-  const { h } = await openChat({ messages: [message(1, { text: 'see [docs](https://example.com) and\n```\ncode\n```' })] });
+test('D2 A: right-clicking a link, code block, or selection opens selection/target menu with Message actions submenu; edit box keeps default; scroll closes', async (t) => {
+  const { h } = await openChat({ messages: [message(1, { text: 'see [docs](https://example.com) and\n```\ncode()\n```' })] });
   t.after(h.restore);
   const text = rowEl(h, 1).querySelector('.team-msg__text');
-  for (const el of [text.querySelector('a'), text.querySelector('pre code')]) {
-    assert.equal(rightClick(h, el).defaultPrevented, false, el.nodeName);
-    assert.equal(menu(h), null);
-  }
+  const linkEv = rightClick(h, text.querySelector('a'));
+  assert.equal(linkEv.defaultPrevented, true, 'link right-click opens D2 A menu');
+  assert.deepEqual(values(h), ['copy-link', 'open-link', 'row-actions']);
+  menu(h).querySelector('[data-value="copy-link"]').click();
+  await flush();
+  assert.equal(h.copied.at(-1), 'https://example.com');
+  const codeEv = rightClick(h, text.querySelector('pre code'));
+  assert.equal(codeEv.defaultPrevented, true, 'code block right-click opens D2 A menu');
+  assert.deepEqual(values(h), ['copy-code', 'row-actions']);
+  menu(h).querySelector('[data-value="copy-code"]').click();
+  await flush();
+  assert.equal(h.copied.at(-1).trim(), 'code()');
   const selection = h.window.getSelection();
   selection.selectAllChildren(text.querySelector('p'));
-  assert.equal(rightClick(h, text.querySelector('p')).defaultPrevented, false, 'selected text keeps Copy');
-  assert.equal(menu(h), null);
+  const selEv = rightClick(h, text.querySelector('p'));
+  assert.equal(selEv.defaultPrevented, true, 'selected text opens D2 A menu');
+  assert.deepEqual(values(h), ['copy', 'copy-with-source', 'row-actions']);
+  menu(h).querySelector('[data-value="copy"]').click();
+  await flush();
+  assert.equal(h.copied.at(-1), 'see docs and');
   selection.removeAllRanges();
-  rightClick(h, text.querySelector('p'));
+  rowEl(h, 1).focus();
+  key(h, rowEl(h, 1), 'e');
+  const editInput = rowEl(h, 1).querySelector('.team-edit__input');
+  assert.equal(rightClick(h, editInput).defaultPrevented, false, 'edit box keeps text-field context menu');
+  assert.equal(menu(h), null);
+  key(h, editInput, 'Escape');
+  rightClick(h, rowEl(h, 1).querySelector('.team-msg__text p'));
   assert.ok(menu(h));
   h.view.q('.team-scroll').dispatchEvent(new h.window.Event('scroll'));
   assert.equal(menu(h), null, 'a scroll closes it');

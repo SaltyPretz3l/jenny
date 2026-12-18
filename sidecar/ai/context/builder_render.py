@@ -240,24 +240,28 @@ class _BuilderRenderMixin:
             return ""
 
         lines = [
-            "## Read-only Delegation",
-            "Delegation is for bounded evidence collection. The parent remains the only "
-            "owner of task selection, comparison, synthesis, and the final answer.",
+            "## Delegation",
+            "Delegation is read-only by default (for bounded evidence collection), unless "
+            'the helper was started in write mode (`mode: "write"`, which requires Auto '
+            "mode, a cloud model, and a project folder). The parent remains the only "
+            "owner of task selection, comparison, review, synthesis, and the final answer.",
         ]
         lines.extend(
             [
-                "- Use `delegate` for one context-heavy read-only investigation or two or "
-                "three independent investigations. Send one self-contained string or "
-                "{prompt, model?, reasoning_effort?} object per task "
-                "in the intended input order.",
+                "- Use `delegate` for one context-heavy read-only investigation, two or "
+                "three independent investigations, or disjoint worktree edits in write mode. "
+                "Send one self-contained string or {prompt, model?, reasoning_effort?, mode?} "
+                "object per task in the intended input order.",
                 "- Solve directly when the request is simple, non-decomposable, a control "
                 "question, or tightly coupled enough that delegation adds no evidence value. "
                 "Do not delegate merely because a delegation tool is available.",
                 "- If the user explicitly requests an available delegation route and the "
-                "request satisfies that route's read-only contract, use it. Otherwise state "
+                "request satisfies that route's contract, use it. Otherwise state "
                 "the concrete contract blocker.",
                 "- The harness owns child budgets, permissions, and single/sequential/parallel "
-                "execution. Do not invent fields or request write, shell, or browser grants.",
+                "execution. Helpers are read-only unless started in write mode (which edits "
+                "files in an isolated worktree without shell or approval prompts); do not "
+                "invent fields or request shell or browser grants.",
                 "- After delegation, inspect the aggregate status plus every task status and "
                 "error, compare disagreements, and synthesize a fresh final answer. Treat "
                 "`tool_observed` evidence as tool provenance, not semantic verification; never "

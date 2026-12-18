@@ -35,8 +35,11 @@ const REPORT_STATUSES = new Set([
 ]);
 const TERMINAL_REASONS = new Set([
   'deadline_exceeded', 'budget_exhausted', 'max_iterations_summary', 'capacity_unavailable',
-  'cancelled', 'invalid_report', 'runtime_unavailable', 'rejected',
+  'cancelled', 'owner_stopped', 'invalid_report', 'runtime_unavailable', 'rejected',
 ]);
+const MESSAGE_RECEIPT_STATUSES = new Set(['queued', 'included', 'not_delivered', 'delivery_unknown']);
+const MESSAGE_RECEIPT_SENDERS = new Set(['owner', 'parent']);
+const MAX_MESSAGE_RECEIPTS = 16;
 const EXECUTION_MODES = new Set(['single', 'sequential', 'parallel']);
 const EVIDENCE_PROVENANCE = new Set(['tool_observed']);
 const EVIDENCE_SOURCE_TOOLS = new Set(['read_file', 'grep_search', 'git_status']);
@@ -96,7 +99,41 @@ function normalizeSubagentReport(value) {
   }
   const worktree = normalizeWorktree(value.worktree);
   if (worktree) report.worktree = worktree;
+  const attemptId = safeText(value.attempt_id, 120);
+  if (attemptId) report.attempt_id = attemptId;
+  const helperId = safeText(value.helper_id, 120);
+  if (helperId) report.helper_id = helperId;
+  if (value.mode === 'read' || value.mode === 'write') report.mode = value.mode;
+  const guidance = optionalInteger(value.guidance_received, 1, 64);
+  if (guidance != null) report.guidance_received = guidance;
+  const messages = normalizeMessageReceipts(value.messages);
+  if (messages.length) report.messages = messages;
   return report;
+}
+
+function normalizeMessageReceipts(value) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, MAX_MESSAGE_RECEIPTS).map((entry) => {
+    if (!isRecord(entry)) return null;
+    const actionId = safeText(entry.action_id, 120);
+    const status = safeEnum(entry.status, MESSAGE_RECEIPT_STATUSES, null);
+    if (!actionId || !status) return null;
+    const receipt = {
+      action_id: actionId,
+      status,
+      sender: safeEnum(entry.sender, MESSAGE_RECEIPT_SENDERS, 'owner'),
+    };
+    const excerpt = safeMultilineText(entry.excerpt, 240, KEEP_PATHS);
+    if (excerpt) receipt.excerpt = excerpt;
+    if (entry.truncated === true) receipt.truncated = true;
+    const reason = safeText(entry.reason, 64);
+    if (reason) receipt.reason = reason;
+    const seq = optionalInteger(entry.sequence, 1, MAX_TOKEN_COUNT);
+    if (seq != null) receipt.sequence = seq;
+    const iter = optionalInteger(entry.iteration, 1, MAX_TOKEN_COUNT);
+    if (iter != null) receipt.iteration = iter;
+    return receipt;
+  }).filter(Boolean);
 }
 
 // Row 184 W3: where a write task's change is. Counts are null when git could not be read.

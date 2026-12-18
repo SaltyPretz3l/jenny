@@ -87,6 +87,9 @@ test('isSensitiveAttachmentPath reads the core tier of the shared sensitive-path
   for (const name of ['credentials', 'Login Data', 'cookies.sqlite', '.env.local', 'id_ecdsa.pub', 'server.key']) {
     assert.equal(isSensitiveAttachmentPath(path.join(dir, name)), true, name);
   }
+  assert.equal(isSensitiveAttachmentPath(path.join(dir, '.codex', 'auth.json')), true);
+  // JB-095: auth.json and Cookies are refused as attachments (while project read_file keeps locales/en/auth.json readable).
+  assert.equal(isSensitiveAttachmentPath(path.join(dir, 'locales', 'en', 'auth.json')), true);
   assert.equal(isSensitiveAttachmentPath(path.join(dir, '.aws', 'notes.txt')), true);
   assert.equal(isSensitiveAttachmentPath(path.join(dir, '.GnuPG', 'notes.txt')), true);
   // The broad tier is for change review only: these stay attachable.
@@ -495,4 +498,28 @@ test('a short-name spelling of a credential folder is rejected before the file i
   const payload = prepareAttachmentEntries([path.join(alias, 'config.json')], { cwd: tempDir });
   assert.equal(payload.accepted.length, 0);
   assert.match(payload.rejected[0].reason, /Sensitive credential/);
+});
+
+test('JB-095: auth.json, Cookies, and Chromium-family browser profiles are rejected as attachments while secret-santa stays allowed', () => {
+  const tempDir = createTrackedTempDir('jenny-attachment-jb095-');
+  const writeNested = (relDir, fileName, content) => {
+    const dir = path.join(tempDir, relDir);
+    fs.mkdirSync(dir, { recursive: true });
+    return writeTempFile(dir, fileName, content);
+  };
+  const blocked = [
+    writeNested(path.join('AppData', 'Local', 'Microsoft', 'Edge', 'User Data', 'Default', 'Network'), 'Cookies', 'cookie-db'),
+    writeNested(path.join('AppData', 'Local', 'BraveSoftware', 'Brave-Browser', 'User Data', 'Default', 'Network'), 'Cookies', 'cookie-db'),
+    writeNested(path.join('AppData', 'Local', 'Vivaldi', 'User Data', 'Default', 'Network'), 'Cookies', 'cookie-db'),
+    writeNested(path.join('.local', 'share', 'opencode'), 'auth.json', '{"token":"x"}'),
+    writeNested('misc', 'Cookies', 'cookie-db'),
+  ];
+  const allowed = writeTempFile(tempDir, 'secret-santa.txt', 'gift list');
+  const payload = prepareAttachmentEntries([...blocked, allowed], { cwd: tempDir });
+  assert.equal(payload.accepted.length, 1);
+  assert.equal(payload.accepted[0].displayName, 'secret-santa.txt');
+  assert.equal(payload.rejected.length, blocked.length);
+  for (const item of payload.rejected) {
+    assert.match(item.reason, /Sensitive credential/);
+  }
 });

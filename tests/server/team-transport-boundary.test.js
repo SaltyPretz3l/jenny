@@ -43,6 +43,19 @@ test('the boundary check passes on the real tree', () => {
   assert.match(result.out, /^PASS/m);
 });
 
+test('a gitignored artifacts copy of the repo is never scanned', () => {
+  // Release-cut export probes leave a whole copy of the tree under artifacts/ (gitignored).
+  // Its bridge crate and binary names must not read as source violations.
+  withTree({
+    'artifacts/release-cut/export-probe/native/jenny-team-bridge/Cargo.toml': BRIDGE_MANIFEST,
+    'artifacts/release-cut/export-probe/server/team/transport/bridge-binary.js':
+      "const BINARY_NAME = 'jenny-team-bridge.exe';\n",
+  }, (result) => {
+    assert.equal(result.status, 0, result.out);
+    assert.match(result.out, /^PASS/m);
+  });
+});
+
 test('a Cargo.toml outside the bridge crate that names iroh fails', () => {
   withTree({ 'native/other/Cargo.toml': IROH_MANIFEST }, (result) => {
     assert.notEqual(result.status, 0, result.out);

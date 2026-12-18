@@ -68,6 +68,7 @@ const REQUEST_TIMEOUT_MS_BY_METHOD = Object.freeze({
   // Plan Plus C4: up to 20 journaled edits, plus a full undo on a mid-call failure.
   'workspace.apply_suggested_changes': 120_000,
   'chat.send': 360_000,
+  'subagent.control': 5_000,
   // A bounded command (<= 300 s) plus its approval wait, which the transport timer is suspended for.
   'command.execute_proposal': 360_000,
   shutdown: SHUTDOWN_TIMEOUT_MS,

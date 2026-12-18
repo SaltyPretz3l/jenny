@@ -15,6 +15,9 @@ function makeService() {
   const events = [];
   return {
     events,
+    chatStreamEvents() {
+      return events.filter((entry) => entry.channel === 'chat-stream');
+    },
     emit(channel, payload) {
       events.push({ channel, payload });
     },
@@ -43,8 +46,9 @@ test('claims tool.output_chunk and forwards a bounded chat-stream event', () => 
   });
 
   assert.equal(claimed, true);
-  assert.equal(service.events.length, 1);
-  const { channel, payload } = service.events[0];
+  const streamEvents = service.chatStreamEvents();
+  assert.equal(streamEvents.length, 1);
+  const { channel, payload } = streamEvents[0];
   assert.equal(channel, 'chat-stream');
   assert.equal(payload.type, 'tool_output_chunk');
   assert.equal(payload.sessionId, 'session-1');
@@ -111,8 +115,9 @@ test('re-bounds oversized payloads at the trust boundary', () => {
     params: { tool_call_id: 'call-4', lines },
   });
 
-  assert.equal(service.events.length, 1);
-  const payload = service.events[0].payload;
+  const streamEvents = service.chatStreamEvents();
+  assert.equal(streamEvents.length, 1);
+  const payload = streamEvents[0].payload;
   assert.equal(payload.lines.length, MAX_CHUNK_LINES);
   for (const line of payload.lines) {
     assert.equal(line.text.length, MAX_CHUNK_LINE_CHARS);
@@ -136,8 +141,9 @@ test('a progress-only batch emits only tool_test_progress', () => {
     },
   });
   assert.equal(claimed, true);
-  assert.equal(service.events.length, 1);
-  const { channel, payload } = service.events[0];
+  const streamEvents = service.chatStreamEvents();
+  assert.equal(streamEvents.length, 1);
+  const { channel, payload } = streamEvents[0];
   assert.equal(channel, 'chat-stream');
   assert.equal(payload.type, 'tool_test_progress');
   assert.equal(payload.sessionId, 'session-1');
@@ -161,9 +167,10 @@ test('lines plus progress emit both events, output chunk first', () => {
       tool_call_id: 'call-6', lines: [{ stream: 'stdout', text: 'ok 1' }], test_progress: TEST_PROGRESS,
     },
   });
-  assert.deepEqual(service.events.map((entry) => entry.payload.type), ['tool_output_chunk', 'tool_test_progress']);
-  assert.equal(service.events[0].payload.lines.length, 1);
-  assert.equal('runner' in service.events[0].payload, false);
+  const streamEvents = service.chatStreamEvents();
+  assert.deepEqual(streamEvents.map((entry) => entry.payload.type), ['tool_output_chunk', 'tool_test_progress']);
+  assert.equal(streamEvents[0].payload.lines.length, 1);
+  assert.equal('runner' in streamEvents[0].payload, false);
 });
 
 test('an invalid test_progress is dropped and the output chunk is unaffected', () => {
@@ -172,10 +179,10 @@ test('an invalid test_progress is dropped and the output chunk is unaffected', (
     method: 'tool.output_chunk',
     params: { tool_call_id: 'call-7', lines: [{ stream: 'stdout', text: 'x' }], test_progress: { ...TEST_PROGRESS, runner: 'jest' } },
   });
-  assert.deepEqual(service.events.map((entry) => entry.payload.type), ['tool_output_chunk']);
+  assert.deepEqual(service.chatStreamEvents().map((entry) => entry.payload.type), ['tool_output_chunk']);
   handleToolOutputChunkNotification(service, CONTEXT, {
     method: 'tool.output_chunk',
     params: { tool_call_id: 'call-7', lines: [], test_progress: { ...TEST_PROGRESS, unit: 'suite' } },
   });
-  assert.equal(service.events.length, 1);
+  assert.equal(service.chatStreamEvents().length, 1);
 });

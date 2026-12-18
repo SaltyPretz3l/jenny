@@ -36,15 +36,42 @@ class _EngineActivityState:
     lock: threading.Lock = field(default_factory=threading.Lock)
     last_activity_monotonic: float | None = None
     active_generations: int = 0
+    request_activity_monotonic: dict[str, float] = field(default_factory=dict)
 
 
+_MAX_TRACKED_REQUESTS = 64
 _state = _EngineActivityState()
 
 
-def record_engine_activity() -> None:
-    """Stamp "the engine produced observable work just now"."""
+def record_engine_activity(request_id: str | None = None) -> None:
+    """Stamp "the engine produced observable work just now".
+
+    When ``request_id`` is provided, also stamps that specific generation so
+    concurrent turns can attribute liveness unambiguously.
+    """
+    now = time.monotonic()
+    key = str(request_id or "").strip()
     with _state.lock:
-        _state.last_activity_monotonic = time.monotonic()
+        _state.last_activity_monotonic = now
+        if key:
+            _state.request_activity_monotonic[key] = now
+            if len(_state.request_activity_monotonic) > _MAX_TRACKED_REQUESTS:
+                oldest = next(iter(_state.request_activity_monotonic))
+                _state.request_activity_monotonic.pop(oldest, None)
+
+
+def record_request_activity(request_id: str) -> None:
+    """Stamp liveness for one specific in-flight generation."""
+    key = str(request_id or "").strip()
+    if not key:
+        return
+    record_engine_activity(request_id=key)
+
+
+def last_activity_timestamp() -> float | None:
+    """Monotonic timestamp of the newest process-wide engine activity stamp."""
+    with _state.lock:
+        return _state.last_activity_monotonic
 
 
 def seconds_since_engine_activity() -> float | None:
@@ -55,16 +82,40 @@ def seconds_since_engine_activity() -> float | None:
         return max(0.0, time.monotonic() - _state.last_activity_monotonic)
 
 
+def seconds_since_request_activity(request_id: str | None) -> float | None:
+    """Age of the newest stamp for ``request_id``, or ``None`` if unstamped."""
+    key = str(request_id or "").strip()
+    if not key:
+        return None
+    with _state.lock:
+        stamped = _state.request_activity_monotonic.get(key)
+        if stamped is None:
+            return None
+        return max(0.0, time.monotonic() - stamped)
+
+
 def begin_generation() -> None:
     """Record that a streamed generation entered flight."""
     with _state.lock:
         _state.active_generations += 1
 
 
-def end_generation() -> None:
+def end_generation(request_id: str | None = None) -> None:
     """Record that a streamed generation left flight (floored at zero)."""
+    key = str(request_id or "").strip()
     with _state.lock:
         _state.active_generations = max(0, _state.active_generations - 1)
+        if key:
+            _state.request_activity_monotonic.pop(key, None)
+
+
+def clear_request_activity(request_id: str | None) -> None:
+    """Drop any per-request activity stamp for a finished generation."""
+    key = str(request_id or "").strip()
+    if not key:
+        return
+    with _state.lock:
+        _state.request_activity_monotonic.pop(key, None)
 
 
 def active_generation_count() -> int:

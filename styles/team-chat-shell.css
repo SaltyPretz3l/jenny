@@ -309,7 +309,7 @@
   flex: none;
   min-width: 18px;
   padding: 0 var(--space-2);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-xs);
   font-size: var(--font-size-caption);
   line-height: 18px;
   text-align: center;
@@ -320,7 +320,7 @@
 
 .team-count[data-mention="true"] {
   background: var(--accent);
-  color: var(--bg-base);
+  color: var(--widget-button-primary-color);
 }
 
 .team-dot {
@@ -485,4 +485,33 @@
   margin: var(--space-2) 0 0;
   font-size: var(--font-size-caption);
   color: var(--text-danger-soft);
+}
+
+/* ---- inline channel Ctrl+F find host (row 259, D4 A) ---- */
+.team-find-host {
+  flex: none;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-base);
+}
+
+.team-find-host[hidden] {
+  display: none;
+  height: 0;
+  border-bottom: 0;
+}
+
+/* ---- resizable channel thread drawer via --team-side-w (row 259, C12) ---- */
+.team-shell[data-thread="side"] {
+  --team-side: max(260px, min(var(--team-side-w, clamp(300px, 30%, 380px)), 70%, 100% - var(--team-list-w) - 320px));
+  grid-template-columns: var(--team-list-w) minmax(0, 1fr) var(--team-side);
+}
+
+@container teamview (width > 980px) {
+  .team-shell[data-list="hidden"][data-thread="side"] {
+    grid-template-columns: minmax(0, 1fr) var(--team-side);
+  }
+
+  .team-shell[data-thread="side"] > .team-rail-grip[data-side="end"] {
+    display: block;
+  }
 }

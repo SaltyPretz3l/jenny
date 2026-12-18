@@ -272,15 +272,17 @@ function isRealPathInside(realRoot, realTarget) {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
-// Whether `dir` resolves (symlinks/junctions followed) to a place inside the
-// real root. Memoized per call so each distinct directory is resolved once; an
-// unresolvable directory is treated as outside.
-async function isDirectoryContained(realRoot, dir, memo) {
+const realpathNative = typeof fsp.realpath.native === 'function' ? fsp.realpath.native : fsp.realpath;
+
+// Resolves `dir` (symlinks/junctions followed) to its real path inside the real
+// root, or null when outside/unresolvable. Memoized per call so each distinct
+// directory is resolved once.
+async function resolveContainedDir(realRoot, dir, memo) {
   let pending = memo.get(dir);
   if (!pending) {
-    pending = fsp.realpath(dir).then(
-      (realDir) => isRealPathInside(realRoot, realDir),
-      () => false
+    pending = realpathNative(dir).then(
+      (realDir) => (isRealPathInside(realRoot, realDir) ? realDir : null),
+      () => null
     );
     memo.set(dir, pending);
   }
@@ -424,7 +426,7 @@ async function getCodebaseContext(workspaceRoot, query, options = {}) {
     if (!rootStat.isDirectory()) {
       return null;
     }
-    realRoot = await fsp.realpath(workspaceRoot);
+    realRoot = await realpathNative(workspaceRoot);
   } catch {
     return null;
   }
@@ -469,8 +471,12 @@ async function getCodebaseContext(workspaceRoot, query, options = {}) {
       continue;
     }
     // Never read through a swapped directory or a link, even from the cache.
-    if (!(await isDirectoryContained(realRoot, path.dirname(absPath), directoryContainment))) {
+    const realDir = await resolveContainedDir(realRoot, path.dirname(absPath), directoryContainment);
+    if (!realDir) {
       containmentFailed = true;
+      continue;
+    }
+    if (skipSensitive && isSensitiveFilePath(toPosixRelative(realRoot, path.join(realDir, path.basename(absPath))))) {
       continue;
     }
     let stats;

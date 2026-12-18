@@ -58,8 +58,8 @@ const OVERVIEW_LIMIT = Object.freeze({ limit: 20, windowMs: 10_000, maxKeys: KEY
 const TYPING_LIMIT = Object.freeze({ limit: 1, windowMs: 3_000, maxKeys: KEYS });
 const PRESENCE_LIMIT = Object.freeze({ limit: 30, windowMs: 60_000, maxKeys: KEYS });
 const OTHER_MUTATIONS = ['team.chat.edit', 'team.chat.delete', 'team.chat.mark_read', 'team.chat.set_notify',
-  'team.chat.follow', 'team.chat.dm_open', 'team.chat.catch_up', 'team.chat.catch_up_cancel', 'team.chat.jenny_prefs',
-  'team.chat.brief_get', 'team.chat.brief_set', 'team.chat.brief_run', ...CHANNEL_OPERATIONS];
+  'team.chat.follow', 'team.chat.dm_open', 'team.chat.catch_up', 'team.chat.catch_up_cancel', 'team.chat.ask_jenny',
+  'team.chat.jenny_prefs', 'team.chat.brief_get', 'team.chat.brief_set', 'team.chat.brief_run', ...CHANNEL_OPERATIONS];
 // Reactions and pins are the most frequent writes: their own table, so a burst never blocks a read mark or an edit.
 const MARKS = ['team.chat.react', 'team.chat.pin'];
 // Post and edit grow a record, and so do adding a reaction and pinning; removing one and delete shrink it and are never gated.
@@ -72,7 +72,8 @@ const PUBLISHING = new Set(['team.chat.post', 'team.chat.edit', 'team.chat.delet
 // inside the store (the recorded limit: it lands); typing, search and the
 // overview load what they read themselves and check again after (review round two, R07-F04).
 const LOADS = new Set(['team.chat.history', 'team.chat.sync', 'team.chat.thread', 'team.chat.edit',
-  'team.chat.delete', 'team.chat.react', 'team.chat.pin', 'team.chat.edits', 'team.chat.pins', 'team.chat.catch_up']);
+  'team.chat.delete', 'team.chat.react', 'team.chat.pin', 'team.chat.edits', 'team.chat.pins', 'team.chat.catch_up',
+  'team.chat.ask_jenny']);
 // Writes whose store call waits for the channel's load before it writes read.json: follow always, a read mark when
 // the store says it will (a thread's mark, or a channel mark that moves). Their load runs here first, so the
 // check after it comes before the write.
@@ -220,6 +221,25 @@ function createTeamChatCommands({
     // The asker ends their own recap; with no coordinator there is nothing running to end.
     'team.chat.catch_up_cancel': ({ params, live }) => jenny()?.cancelRecap?.({ live, catchUpId: params.catch_up_id, channelId: params.channel_id })
       ?? { ok: true, cancelled: false },
+    // Row 259 F13: send an existing human message to Jenny without posting a duplicate.
+    'team.chat.ask_jenny': ({ params, live, key }) => {
+      const channelId = params.channel_id;
+      const header = store.channelHeader(channelId);
+      if (!header.ok) return header;
+      if (header.archived === true) return hostFailure('forbidden', 'team_chat_archived');
+      const current = store.getMessage(channelId, params.message_id);
+      if (!current.ok) return current;
+      const message = current.message;
+      if (!message) return hostFailure('forbidden', 'team_chat_not_found');
+      if (message.deleted !== null) return hostFailure('conflict', 'team_chat_deleted');
+      if (message.author?.kind !== 'member') return hostFailure('forbidden', 'team_jenny_forbidden');
+      const rootId = message.thread_root_id ?? message.id;
+      const asked = admitJenny(live, channelId, rootId);
+      if (asked.failure) return asked.failure;
+      const suffix = typeof key?.requestId === 'string' && key.requestId ? key.requestId.slice(0, 64) : String(clock());
+      asked.port.start(asked.ticket, message.id, { requestId: `jenny_${message.id}_${suffix}` });
+      return { ok: true, message_id: message.id, root_id: rootId };
+    },
     // Row 226: a channel's own Jenny settings. A change is announced to the channel's audience as `team_chat_channel`
     // `jenny` with the new settings and its log entry; the same values change nothing and announce nothing.
     'team.chat.jenny_prefs': async ({ params, live, publish }) => {

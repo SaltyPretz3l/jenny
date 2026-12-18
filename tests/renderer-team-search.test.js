@@ -43,7 +43,7 @@ test('the field shows for a connected member with its header button before the b
   assert.equal(actions[0].dataset.catchUp, 'press', 'Catch me up leads (row 223 Phase 4)');
   assert.equal(actions[1].dataset.teamPins, 'open', 'the pinned button follows (2b-2)');
   assert.equal(actions[2], searchButton(h), 'before the bell');
-  assert.equal(searchButton(h).title, 'Search messages (Ctrl+F)');
+  assert.equal(searchButton(h).title, 'Find in channel (Ctrl+F)');
   assert.equal(region(h).hidden, true, 'no list while the field is empty');
   h.listeners.state({ teams: [memberTeam({ state: 'revoked' })] });
   await flush();
@@ -112,7 +112,7 @@ test('the results replace the lists while the field holds text; X and Esc bring 
   const composer = h.view.q('.team-composer__input');
   for (const close of ['x', 'Escape']) {
     composer.focus();
-    key(h, composer, 'f', { ctrlKey: true });
+    key(h, composer, 'f', { ctrlKey: true, shiftKey: true });
     assert.equal(h.window.document.activeElement, field(h));
     await search(t, h, 'message');
     assert.equal(lists(h).hidden, true);
@@ -348,19 +348,19 @@ test('markup in an excerpt, a name, a channel and the query is text; every occur
   assert.deepEqual([...rows(h)[0].querySelectorAll('mark')].map((m) => m.textContent), ['lo', 'LO', 'lo']);
 });
 
-test('keys: Ctrl+F from the timeline and a composer, Down and Up between field and results, Esc on a result, the header button', async (t) => {
+test('keys: Ctrl+Shift+F from the timeline and a composer, Down and Up between field and results, Esc on a result, the header button', async (t) => {
   const { h } = await openChat({ messages: [message(1), message(2)], answers: { chatSearch: found([match(2), match(1)]) } });
   t.after(h.restore);
   timed(t);
   const row = h.view.q('[data-team-region="timeline"] .team-msg[data-message-id]');
   row.focus();
-  const event = key(h, row, 'f', { ctrlKey: true });
+  const event = key(h, row, 'f', { ctrlKey: true, shiftKey: true });
   assert.equal(event.defaultPrevented, true);
   assert.equal(h.window.document.activeElement, field(h));
   await search(t, h, 'message');
   const composer = h.view.q('.team-composer__input');
   composer.focus();
-  key(h, composer, 'F', { ctrlKey: true });
+  key(h, composer, 'F', { ctrlKey: true, shiftKey: true });
   assert.equal(h.window.document.activeElement, field(h));
   assert.equal(field(h).selectionStart, 0);
   assert.equal(field(h).selectionEnd, 'message'.length, 'its text selected');
@@ -377,16 +377,16 @@ test('keys: Ctrl+F from the timeline and a composer, Down and Up between field a
   assert.equal(lists(h).hidden, false);
   composer.focus();
   searchButton(h).click();
-  assert.equal(h.window.document.activeElement, field(h));
+  assert.equal(h.window.document.activeElement, h.view.q('.team-find-host .chat-search-bar-input'));
 });
 
-test('under 720 px the button shows the list screen; a jump shows the channel and Back returns to the results', async (t) => {
+test('under 720 px Ctrl+Shift+F shows the list screen; a jump shows the channel and Back returns to the results', async (t) => {
   const { h } = await openChat({ narrow: true, messages: [message(1), message(2)], answers: { chatSearch: found([match(2)]) } });
   t.after(h.restore);
   timed(t);
   const shell = h.view.q('.team-shell');
   assert.equal(shell.dataset.screen, 'channel');
-  searchButton(h).click();
+  key(h, h.view.q('.team-composer__input'), 'f', { ctrlKey: true, shiftKey: true });
   assert.equal(shell.dataset.screen, 'list');
   await search(t, h, 'message');
   rows(h)[0].click();

@@ -74,10 +74,10 @@
 
     let disposed = false, bound = false;
     let sessionId = null; // the session last painted; null until the first paint
-    let page = 'list', openTaskId = '', returnTaskId = ''; // a linked chat's page (id); returnTaskId: the row Back gives focus to
+    let page = 'list', openTaskId = '', returnTaskId = '', returnScrollTop = 0; // a linked chat's page (id); returnTaskId/ScrollTop: Back restores row & scroll
     let openRowId = ''; // the command or server row open in place (one at a time)
     let foldKeptRowId = ''; // row 206 C38: the finished row the Finished fold closed, reopened when the fold opens again
-    let filter = 'all', foldOpen = true, jobs = [], chatItems = [], helpers = [], helpersFor = '';
+    let filter = 'all', foldOpen = true, jobs = [], chatItems = [];
     let signalKey = '', runIds = new Set(); // what the last signal said; the running ids, to see a run finish
     let undoIds = []; // the ids the last Clear dismissed: the line under the list offers to bring them back
     let wasLive = false, opener = null, lastListHtml = '', lastTitle = '', hostRef = null;
@@ -86,17 +86,11 @@
 
     const sid = () => String(getPanelSessionId() || '').trim();
     const rootEl = () => panelEl?.querySelector?.('.background-tasks-panel') || null;
-    function readHelpers() {
-      helpersFor = sid();
-      const messages = helpersFor ? getMessages(helpersFor) : null;
-      helpers = Array.isArray(messages) && messages.length && typeof monitorView.helperRuns === 'function' ? monitorView.helperRuns(messages) : [];
-    }
     // The bound chat's rows. Linked chats and test runs belong to the chat last painted (they load when the panel opens).
     const tasks = () => {
       const bound = sid();
       if (!bound) return [];
-      if (helpersFor !== bound) readHelpers();
-      return rr.buildTasks({ jobs, items: sessionId === bound ? chatItems : [], helpers, sessionId: bound });
+      return rr.buildTasks({ jobs, items: sessionId === bound ? chatItems : [], sessionId: bound });
     };
     const kindOf = (task) => (task.kind === 'chat' ? 'linked' : task.kind === 'command' && task.serving ? 'server' : task.kind);
     const rowData = (task) => ({
@@ -118,13 +112,7 @@
       const key = `${sid()}\n${finishedCount()}\n${rows.map((row) => [row.id, row.label, row.detail, row.canStop].join('|')).join('\n')}`;
       if (key !== signalKey) { signalKey = key; onSignalsChanged(); }
     }
-    // Called when the chat's messages change (a helper started, moved on or finished).
-    function refreshHelpers() {
-      if (disposed) return;
-      readHelpers();
-      signalsChanged();
-      refresh();
-    }
+    const refreshHelpers = noop;
     const currentTask = () => (openTaskId ? tasks().find((task) => task.id === openTaskId) || null : null);
     const openRowTask = () => (openRowId ? tasks().find((task) => task.id === openRowId && task.kind === 'command') || null : null);
     const rowNode = (id) => Array.from(rootEl()?.querySelectorAll('[data-bgt-open]') || []).find((node) => node.getAttribute('data-bgt-open') === id) || null;
@@ -277,7 +265,6 @@
       sessionId = next;
       chatItems = [];
       undoIds = [];
-      readHelpers();
       filter = 'all';
       if (!first) leaveDetail();
       lastListHtml = '';
@@ -289,7 +276,6 @@
       if (!host || disposed) return false;
       hostRef = host;
       syncSession();
-      readHelpers(); // every panel render sees the chat's helpers as they are now
       paint();
       output.syncPolling();
       return true;
@@ -359,6 +345,7 @@
       if (task.kind === 'live') { win.rendererLiveRunView?.open?.(); return true; } // the Live tab is the one place to act on it
       if (task.kind === 'helper') { // the monitor takes the tab over; its back control returns to this row
         returnTaskId = task.id;
+        returnScrollTop = Number(rootEl()?.querySelector?.('.background-tasks-list')?.scrollTop || 0);
         Promise.resolve(openHelper({ sessionId: sid(), key: task.delegationKey, childKey: task.childKey, opener: panelEl }))
           .then((ok) => { if (ok !== true) announce(jt('chat.subagentMonitor.detailsUnavailable', 'Details unavailable.')); }, (error) => logWarn('background_tasks.helper_open_failed', error));
         return true;
@@ -391,12 +378,18 @@
       leaveDetail();
       const focusId = String(o.focusTaskId || '').trim();
       const taskId = String(o.taskId || '').trim();
+      if (o.filter && rr.FILTERS.includes(o.filter)) filter = o.filter;
       const focusTask = focusId ? tasks().find((entry) => entry.id === focusId) : null;
       const target = focusTask || (taskId ? tasks().find((entry) => entry.id === taskId) : null);
       if (target && !rr.matchesFilter(filter)(target)) filter = 'all'; // the row must be there to take focus or to open
       if (target && !target.live) foldOpen = true;
       openArtifactRail(MODE, o.focus === false ? { focus: false, userAsked: true } : undefined);
       renderArtifactReviewPanel();
+      if (focusId && returnScrollTop > 0) {
+        const listEl = rootEl()?.querySelector?.('.background-tasks-list');
+        if (listEl) listEl.scrollTop = returnScrollTop;
+        returnScrollTop = 0;
+      }
       if (focusTask) rowNode(focusId)?.focus?.();
       if (taskId) openTask(taskId, true); // an unknown id stays on the list
       return isOpen();
@@ -413,6 +406,7 @@
       closePanel();
       syncTicker();
       if (opener?.isConnected && typeof opener.focus === 'function') opener.focus();
+      else doc?.querySelector?.('[data-chat-node="chatInput"], #chatInput')?.focus?.();
       return true;
     }
 
@@ -524,7 +518,6 @@
       const workspace = workspaceApi();
       if (typeof workspace?.onChanged === 'function') unsubscribers.push(workspace.onChanged(scheduleSummary));
       void loadJobs();
-      readHelpers();
     }
 
     function dispose() {

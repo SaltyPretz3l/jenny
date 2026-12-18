@@ -28,6 +28,8 @@ const { FileJsonStore } = require('./file-json-store');
 const { TOLERANCE_MB } = require('./vram-load-preflight');
 
 const CACHE_VERSION = 1;
+// Bump when planLaunchMemory's margin/context math changes so old disk entries miss cleanly.
+const PLAN_FORMULA_VERSION = 2;
 const MAX_ENTRIES = 32;
 const CACHE_FILENAME = 'llama-server-fit-cache.json';
 const MAX_ARG_COUNT = 64;
@@ -179,7 +181,7 @@ function createLlamaServerFitCache({
     // binary that cannot be stat-ed, or no total-VRAM reading.
     async keyFor({
       modelPath = '', projectorPath = '', binaryPath = '', requestedContext, args = [], accelArgs = [], headroomMb = 0,
-      totalVramMb,
+      totalVramMb, slots = 1, kvCacheType = 'q8_0', skipFitCap = false,
     } = {}) {
       try {
         if (!modelPath || !binaryPath || !Number.isFinite(totalVramMb) || totalVramMb <= 0
@@ -187,7 +189,12 @@ function createLlamaServerFitCache({
           return '';
         }
         const files = await statParts([modelPath, projectorPath, binaryPath]);
-        return crypto.createHash('sha256').update(JSON.stringify([files, requestedContext, args, accelArgs, Number(headroomMb) || 0, totalVramMb])).digest('hex');
+        const normalizedSlots = Number.isInteger(slots) && slots >= 1 ? slots : 1;
+        const normalizedKv = typeof kvCacheType === 'string' && kvCacheType.trim() ? kvCacheType.trim().toLowerCase() : 'q8_0';
+        return crypto.createHash('sha256').update(JSON.stringify([
+          PLAN_FORMULA_VERSION, files, requestedContext, args, accelArgs, Number(headroomMb) || 0, totalVramMb,
+          normalizedSlots, normalizedKv, skipFitCap === true,
+        ])).digest('hex');
       } catch (_error) {
         return '';
       }

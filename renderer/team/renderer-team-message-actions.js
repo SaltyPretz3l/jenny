@@ -1,40 +1,7 @@
-/* What a person can do to a message in the team channel (row 123, slices
- * 2a-5b and 2a-6a), inside one shown channel's timeline or thread column: the
- * action row, Reply in thread, edit in place,
- * delete through a two-step confirm in the row, mark unread from here, Retry
- * and Delete (or Dismiss) on what the outbox could not send, and the single
- * keys on a focused message.
- *
- * - The action row (`role="toolbar"`) shows on hover and focus and holds
- *   Reply in thread (not inside a thread), Copy link (not on a deleted
- *   message) and More. Copy link and L write the message's link token
- *   (renderer-team-link.js) to the clipboard and say so in a toast placed
- *   over the log (`.team-copied`, inventory toast markup).
- *   More offers Save as decision after Pin (renderer-team-decision-save.js: a writer in a project's channel; greyed with its reason
- *   elsewhere), Edit (your own message), Delete (your own, or any for the
- *   team owner) and Mark unread; a read-only member gets Mark unread only. A
- *   message whose edit or delete is still queued offers neither until it
- *   settles. In a thread More offers Edit and Delete only.
- * - A right-click on a message (owner, 2026-11-13), the context-menu key or Shift+F10 on a focused message opens one
- *   menu with what the action row offers there: its own buttons (`rowButtons`, the one list both draw from), then
- *   More's entries, each running the same handler. A right-click on a link, a code block, a text field or selected
- *   text keeps the default menu (Copy keeps working). The menu closes on Esc, an outside click, a scroll and when
- *   its message leaves; the focus goes back to the row.
- * - R opens the message's thread (its root's, for a reply), E edits, L copies
- *   its link and Delete asks to delete, only on a focused message row, never
- *   inside a text field and never while a menu is open. Esc closes the menu
- *   (the menu's own handler), then the edit or the confirm; with nothing open
- *   it does nothing.
- * - An edit is sent with the row's `rev` as `expected_rev`. A refusal keeps
- *   the edit open with its text and says why. While an edit is open, every
- *   other way into an edit or a delete goes back to it and changes nothing: an
- *   edit ends by Save or Esc. Esc gives the composer back. The edit box is
- *   filled through `.value`.
- * - Retry on a failed entry whose re-send was queued offers Dismiss only.
- * - The timeline draws what this module answers in `parts()`: the row's edit
- *   box, foot and action row, with a signature that changes when they do. An
- *   open edit's signature is fixed, so no push redraws the text being typed.
- * Host text is untrusted: names, words and errors go through `escapeHtml`. */
+/* Message actions for one team channel timeline or thread column (row 123, slices 2a-5b/2a-6a; row 259 C1/C2/C6/C7):
+ * action row, Reply in thread, Copy/Copy as Markdown/Copy with source/Copy link, Send to Jenny, D2 A selection/link/code
+ * right-click menu, inline Markdown (edited) history (D3 B), edit in place, two-step delete confirm, mark unread, outbox
+ * Retry/Dismiss, and single-key shortcuts (R, E, L, P, Delete, Esc). Host text is untrusted: escape via `escapeHtml`. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-team-chat-writes'), require('./renderer-team-message-row'), require('./renderer-team-link'),
@@ -72,34 +39,37 @@
 
   function inv() { return globalThis.inventory || {}; }
   function menuApi() { return (globalThis.inventory && globalThis.inventory.contextMenu) || globalThis.inventoryContextMenu || null; }
+  function fallback() { return globalThis.rendererTeamContextFallback || (typeof require === 'function' ? require('./renderer-team-context-fallback') : null); }
+  function jenny() { return globalThis.rendererTeamChannelJenny || (typeof require === 'function' ? require('./renderer-team-channel-jenny') : null); }
+  const teamModal = () => globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('./renderer-team-modal') : null);
   function isTextField(el) { return Boolean(el && (el.isContentEditable || /^(TEXTAREA|INPUT|SELECT)$/.test(el.tagName))); }
 
-  // `ctx()` is the tab's context for this frame's team: { me, online, canWrite, isOwner, nameOf(id), knownName(id) }.
-  // `holdRead(on)` sets the timeline's read hold and answers what it was. `list()` answers the messages shown
-  // (the channel's timeline by default); `inThread` drops Reply in thread and Mark unread (so no `holdRead`);
-  // `onReply(message)` opens a message's thread. Esc that cancels a text composition closes nothing.
+  // `ctx()`: { me, online, canWrite, isOwner, nameOf(id), knownName(id) }; `holdRead(on)` sets read hold;
+  // `list()` returns shown messages; `inThread` drops Reply/Mark unread; `onReply(message)` opens a thread.
   function createActions({ root, chat, teamId, channelId, ctx, writes, redraw, holdRead = () => false, focusComposer, list = null, inThread = false, onReply = null, pop = null }) {
     let editing = null; // { id, rev, names }
-    let confirming = null; // message id
-    let discarding = null; // entry id of a failed post whose discard is being asked
+    let confirm = null; // { kind: 'delete' | 'discard', id }
     let menuOpen = false;
     let disposed = false;
     const actsMarkup = new Map();
     let copied = null; // { el, timer }: the toast after Copy link
     const notes = new Map(); // 'msg:<id>' or 'entry:<id>' -> words of the last refusal there
+    const asking = new Set(); // message ids with chatAskJenny in flight
 
     const shown = () => (list ? list() : chat.timeline(teamId, channelId).list);
     const messageOf = (id) => shown().find((m) => m.id === id) || null;
     const rowOf = (id) => rows.rowOf(root, id);
-    // Reactions, pins, earlier versions and "Seen by" (slice 2b-2) open in one popover per host: the timeline's, or the thread column's.
+    // Reactions, pins and "Seen by" open in one popover per host; earlier versions expand inline under the row.
     const pops = pop || popModule.createPop({ host: root.closest('.team-thread') || root.closest('.team-main') || root });
     const marks = marksModule.createMarks({ chat, teamId, channelId, ctx, writes, redraw, messageOf, rowOf, pop: pops });
-    const receipts = receiptsModule.createReceipts({ chat, teamId, channelId, ctx, writes, pop: pops, rowOf });
+    const receipts = receiptsModule.createReceipts({ chat, teamId, channelId, ctx, writes, pop: pops, rowOf, onChange: redraw });
     // Save as decision (row 223 Phase 4): the form sits in the message's foot; its typed words stay out of the row's signature.
     const decisions = decisionModule.createDecisionSave({ root, call: (method, payload) => writes.call(method, payload), errorText: (error) => reason({ error }), redraw,
       say: (text) => sayCopied(text), focusRow: (id) => { const row = rowOf(id); if (row) row.focus(); } });
     // Pin to board… (row 223 Phase 7): the list and its toast are drawn in the same host as the popover, which a redraw of the row leaves alone.
     const pins = pinModule.createPin({ teamId, call: (method, payload) => writes.call(method, payload), errorText: (error) => reason({ error }), host: () => root.closest('.team-thread') || root.closest('.team-main') || root });
+    const modal = teamModal().createModalHost({ id: inThread ? 'team-thread-msg-modal' : 'team-msg-modal', doc: () => root.ownerDocument });
+    const offChat = chat.subscribe?.((change) => { if (change?.team_id === teamId && confirm) { if (inThread) queueMicrotask(syncModal); else syncModal(); } });
     // An edit or delete of this message that is queued (not failed): a second one would be built on the old rev.
     const changing = (id) => chat.pending(teamId).some((e) => e && e.message_id === id && e.state !== 'failed' && (e.operation === 'edit' || e.operation === 'delete'));
     const canEdit = (message, c) => Boolean(c.canWrite && message && !message.deleted && rows.isOwnMessage(message, c.me) && !changing(message.id));
@@ -130,7 +100,6 @@
             : jt('team.out.notSent', 'Not sent. {reason}', { reason: why });
         const busy = writes.isBusy('retry:' + id) || writes.isBusy('discard:' + id);
         const resent = writes.wasResent(id); // sent again already: only its discard is owed
-        if (discarding === id) return failed(text) + discardHtml(id, busy);
         html = failed(text) + (resent ? '' : button(jt('team.out.retry', 'Retry'), 'retry', { entryId: id, busy }))
           + button(entry.operation === 'post' && !resent ? jt('team.out.delete', 'Delete') : jt('team.out.dismiss', 'Dismiss'), 'discard', { entryId: id, busy });
       }
@@ -138,9 +107,7 @@
       return html + (note ? failed(note) : '');
     }
 
-    // The action row's own buttons between Add reaction and More: Reply in thread (not inside a thread) and Copy link
-    // (not on a deleted message, never in a direct conversation: slice 2d). The row draws them and the message menu
-    // lists them, so the two cannot drift; Add reaction is More's first entry, with the same reason when greyed.
+    // Action-row buttons between Add reaction and More (shared with the message menu so they cannot drift).
     function rowButtons(deleted, c) {
       const list = [];
       if (!inThread && onReply) list.push({ action: 'reply', label: jt('team.acts.reply', 'Reply in thread'), title: jt('team.acts.replyKey', 'Reply in thread (R)'), key: 'R', icon: REPLY });
@@ -179,42 +146,50 @@
     }
 
     function editHtml() {
-      return '<div class="team-edit"><textarea class="team-edit__input" rows="2" dir="auto" aria-label="'
+      return '<div class="team-edit"><textarea class="team-edit__input" rows="2" dir="auto" spellcheck="true" aria-label="'
         + escapeHtml(jt('team.edit.label', 'Edit message')) + '"></textarea><div class="team-edit__bar">'
         + '<span class="team-edit__hint" role="status">' + escapeHtml(jt('team.edit.hint', 'Enter to save · Esc to cancel')) + '</span>'
         + button(jt('settings.team.cancel', 'Cancel'), 'edit-cancel') + button(jt('team.edit.save', 'Save'), 'edit-save', { variant: 'primary' })
         + '</div></div>';
     }
 
-    function discardHtml(id, busy) {
-      const ask = jt('team.out.discardConfirm', 'Discard this unsent message?');
-      return '<span class="team-confirm" role="group" aria-label="' + escapeHtml(ask) + '">' + escapeHtml(ask)
-        + button(jt('team.out.discard', 'Discard'), 'discard-confirm', { entryId: id, variant: 'danger', busy })
-        + button(jt('settings.team.cancel', 'Cancel'), 'discard-cancel', { entryId: id }) + '</span>';
+    function syncModal() {
+      if (disposed) return;
+      const c = confirm;
+      const del = c?.kind === 'delete';
+      const m = del ? messageOf(c.id) : null;
+      const e = c?.kind === 'discard' ? entryOf(c.id) : null;
+      const busy = !c ? false : del ? writes.isBusy('delete:' + c.id) : writes.isBusy('retry:' + c.id) || writes.isBusy('discard:' + c.id);
+      if (!c || (del ? !m || m.deleted || (!busy && !canDelete(m, ctx())) : !e || e.state !== 'failed' || writes.wasResent(c.id))) { confirm = null; modal.sync(null); return; }
+      const note = notes.get((del ? 'msg:' : 'entry:') + c.id);
+      modal.sync({
+        key: c.kind + ':' + c.id, tone: 'danger', canClose: () => !busy, onClose: () => { confirm = null; },
+        title: del ? jt('team.actions.messageDelete', 'Delete message') : jt('team.out.discardConfirm', 'Discard this unsent message?'),
+        summary: del ? jt('team.delete.confirm', 'Delete this message? Its edits, reactions, files and pin go with it. This cannot be undone.') : '',
+        bodyHtml: note ? '<p class="team-set-note" role="alert" dir="auto">' + escapeHtml(note) + '</p>' : '',
+        actions: [{ id: 'cancel', label: jt('settings.team.cancel', 'Cancel'), variant: 'secondary', disabled: busy }, { id: 'confirm', label: del ? jt('team.out.delete', 'Delete') : jt('team.out.discard', 'Discard'), variant: 'primary', disabled: busy }],
+        onAction: (action) => { if (action === 'confirm' && !busy) void (del ? confirmDelete(c.id) : outboxAction('discard', c.id, true)); },
+        restoreFocus: () => (del ? rowOf(c.id) : [...root.querySelectorAll('[data-team-msg-action="discard"]')].find((b) => b.dataset.entryId === c.id)) || root.querySelector('.team-msg[tabindex="0"], .team-msg') || root,
+      });
     }
 
-    function confirmHtml(id) {
-      const ask = jt('team.delete.confirm', 'Delete this message? Its edits, reactions, files and pin go with it. This cannot be undone.');
-      return '<span class="team-confirm" role="group" aria-label="' + escapeHtml(ask) + '">' + escapeHtml(ask)
-        + button(jt('team.out.delete', 'Delete'), 'delete-confirm', { variant: 'danger', busy: writes.isBusy('delete:' + id) })
-        + button(jt('settings.team.cancel', 'Cancel'), 'delete-cancel') + '</span>';
-    }
-
-    // What the timeline draws for a message row: { sig, edit, chips, facts, foot, acts }. `related`: its edit and
-    // delete entries; `c`: the pass's context; `extra.seen`: draw "Seen by" (your own latest message in the channel).
+    // What the timeline draws for a message row: { sig, edit, chips, facts, foot, acts, after, versionsOpen }.
     function parts(message, related, c, extra = {}) {
-      if (editing && editing.id === message.id) return { sig: 'edit', edit: editHtml(), foot: '', acts: '' };
+      if (confirm) syncModal();
+      if (editing && editing.id === message.id) return { sig: 'edit', edit: editHtml(), foot: '', acts: '', after: '', versionsOpen: false };
       const mark = marks.parts(message, c);
       const seen = extra.seen && !message.deleted ? receipts.seenHtml(message, c) : '';
+      const verSig = receipts.versionsSig(message);
+      const after = verSig ? receipts.inlineVersionsHtml(message, c, root.ownerDocument) : '';
       const foot = related.map((entry) => entryFoot(entry, c)).join('')
-        + (confirming === message.id ? confirmHtml(message.id) : '')
         + (notes.has('msg:' + message.id) ? failed(notes.get('msg:' + message.id)) : '') + mark.note;
-      return { sig: [foot, mark.sig, seen, c.canWrite, c.isOwner, c.online, decisions.sig(message.id)].join('|'), edit: '', chips: mark.chips, facts: mark.facts + seen,
-        foot: foot + decisions.html(message.id), acts: actsHtml(Boolean(message.deleted), c) };
+      return { sig: [foot, mark.sig, seen, verSig, c.canWrite, c.isOwner, c.online, decisions.sig(message.id)].join('|'), edit: '', chips: mark.chips, facts: mark.facts + seen,
+        foot: foot + decisions.html(message.id), acts: actsHtml(Boolean(message.deleted), c), after, versionsOpen: Boolean(verSig) };
     }
 
     // A queued or failed post's foot.
     function pendingParts(entry, c) {
+      if (confirm) syncModal();
       const foot = entryFoot(entry, c);
       return { sig: foot, foot };
     }
@@ -235,7 +210,8 @@
       const c = ctx();
       const message = messageOf(id);
       if (!canEdit(message, c)) return false;
-      confirming = null;
+      confirm = null;
+      modal.close({ restore: false, reason: 'edit' });
       const names = new Map();
       editing = { id, rev: message.rev, names };
       redraw();
@@ -300,26 +276,18 @@
 
     function askDelete(id) {
       if (backToEdit() || !canDelete(messageOf(id), ctx())) return;
-      confirming = id;
+      confirm = { kind: 'delete', id };
       notes.delete('msg:' + id);
-      redraw();
-      const cancel = rowOf(id) && rowOf(id).querySelector('[data-team-msg-action="delete-cancel"]');
-      if (cancel) cancel.focus();
+      syncModal();
     }
-
-    function endConfirm(id) {
-      confirming = null;
-      redraw();
-      const row = rowOf(id);
-      if (row) row.focus();
-    }
-
     async function confirmDelete(id) {
-      const answer = await writes.remove(channelId, id);
+      if (!canDelete(messageOf(id), ctx())) { confirm = null; syncModal(); return; }
+      const req = writes.remove(channelId, id);
+      syncModal();
+      const answer = await req;
       if (answer === null || disposed) return;
-      if (answer.ok) { endConfirm(id); return; }
-      notes.set('msg:' + id, reason(answer));
-      redraw();
+      if (answer.ok) { if (confirm?.kind === 'delete' && confirm.id === id) confirm = null; } else { notes.set('msg:' + id, reason(answer)); redraw(); }
+      syncModal();
     }
 
     async function markUnread(id) {
@@ -348,26 +316,26 @@
       return detail.done;
     }
 
-    function focusAct(action) { const el = root.querySelector('[data-team-msg-action="' + action + '"]'); if (el) el.focus(); }
-    function endDiscard() { discarding = null; redraw(); focusAct('discard'); }
-
     async function outboxAction(action, entryId, confirmed = false) {
       const entry = entryOf(entryId);
-      if (!entry) return;
+      if (!entry || (confirmed && (entry.state !== 'failed' || writes.wasResent(entryId)))) { if (confirm?.kind === 'discard' && confirm.id === entryId) { confirm = null; syncModal(); } return; }
       notes.delete('entry:' + entryId);
       const back = action === 'discard' && !confirmed && entry.operation === 'post' && !writes.wasResent(entryId);
-      if (back && !putBack(entry, true)) { discarding = entryId; redraw(); focusAct('discard-cancel'); return; }
-      discarding = null;
+      if (back && !putBack(entry, true)) { confirm = { kind: 'discard', id: entryId }; syncModal(); return; }
       const target = entry.message_id ? messageOf(entry.message_id) : null;
-      const answer = action === 'retry' ? await writes.retry(entry, target ? target.rev : 1) : await writes.discard(entryId);
+      const req = action === 'retry' ? writes.retry(entry, target ? target.rev : 1) : writes.discard(entryId);
+      if (confirm?.kind === 'discard' && confirm.id === entryId) syncModal();
+      const answer = await req;
       if (answer === null || disposed) return;
-      if (!answer.ok) notes.set('entry:' + entryId, reason(answer)); else if (back) putBack(entry); // the text goes back only once the post is gone
+      if (!answer.ok) notes.set('entry:' + entryId, reason(answer));
+      else { if (confirm?.kind === 'discard' && confirm.id === entryId) confirm = null; if (back) putBack(entry); }
       redraw();
+      syncModal();
     }
 
-    // ------------------------------------------------------------ copy link
+    // ------------------------------------------------------------ clipboard & Send to Jenny
 
-    // The toast over the log this row is in; one at a time, gone after 1.8 s.
+    // Toast over the log this row is in; one at a time, gone after 1.8 s.
     function sayCopied(text) {
       const host = root.closest('.team-thread') || root.closest('.team-main') || root;
       if (copied) { clearTimeout(copied.timer); copied.el.remove(); }
@@ -381,48 +349,94 @@
       copied = mine;
     }
 
+    async function writeClip(text, okText, failText = jt('team.message.copyFailed', 'The message could not be copied.')) {
+      const clipboard = globalThis.window && globalThis.window.jennyShell && globalThis.window.jennyShell.clipboard;
+      let ok;
+      try { ok = Boolean(text && clipboard && typeof clipboard.writeText === 'function') && (await clipboard.writeText(text), true); } catch (_error) { ok = false; }
+      if (!disposed) sayCopied(ok ? okText : failText);
+      return ok;
+    }
+
     async function copyLink(id) {
       const message = messageOf(id);
       if (!message || message.deleted || !Number.isSafeInteger(message.seq) || ctx().direct) return false;
       const token = links.build({ teamId, channelId, seq: message.seq, messageId: message.id, rootId: message.thread_root_id || null });
-      const clipboard = globalThis.window && globalThis.window.jennyShell && globalThis.window.jennyShell.clipboard;
-      let ok;
-      try { ok = Boolean(clipboard && typeof clipboard.writeText === 'function') && (await clipboard.writeText(token), true); } catch (_error) { ok = false; }
-      if (!disposed) sayCopied(ok ? jt('team.link.copied', 'Link copied') : jt('team.link.copyFailed', 'The link could not be copied.'));
+      await writeClip(token, jt('team.link.copied', 'Link copied'), jt('team.link.copyFailed', 'The link could not be copied.'));
       return true;
     }
 
-    // ------------------------------------------------------------ copy with source
+    function copyBody(id, asMarkdown) {
+      const message = messageOf(id);
+      if (!message || message.deleted) return false;
+      const c = ctx();
+      let text = chatWrites.toDisplay(message.text, c.knownName, new Map());
+      if (!asMarkdown) {
+        const body = rowOf(id) && rowOf(id).querySelector('.team-msg__text');
+        if (body) {
+          const clone = body.cloneNode(true);
+          for (const el of clone.querySelectorAll('.team-msg__edited')) el.remove();
+          text = chatWrites.toDisplay(clone.textContent || '', c.knownName, new Map()).trim() || text.trim();
+        } else text = text.trim();
+      }
+      return writeClip(text, jt('team.conv.copied', 'Copied'));
+    }
 
-    async function copyWithSource(id) {
+    async function copyWithSource(id, selected = null) {
       const message = messageOf(id);
       if (!message || message.deleted) return false;
       const c = ctx();
       const where = typeof c.channelTitleOf === 'function' ? c.channelTitleOf(message.channel_id || channelId) : c.channelTitle;
-      const text = chatWrites.toDisplay(message.text, c.knownName, new Map());
+      const text = selected !== null ? String(selected) : chatWrites.toDisplay(message.text, c.knownName, new Map());
       const quote = buildQuote({ name: c.author(message.author).name, where, date: dayOf(message.created_at), text });
-      const clipboard = globalThis.window && globalThis.window.jennyShell && globalThis.window.jennyShell.clipboard;
-      let ok;
-      try { ok = Boolean(clipboard && typeof clipboard.writeText === 'function') && (await clipboard.writeText(quote), true); } catch (_error) { ok = false; }
-      if (!disposed) sayCopied(ok ? jt('team.message.copiedWithSource', 'Copied with source') : jt('team.message.copyFailed', 'The message could not be copied.'));
+      await writeClip(quote, jt('team.message.copiedWithSource', 'Copied with source'));
       return true;
+    }
+
+    // F13: send an existing live human message to Jenny in a channel without posting a duplicate.
+    function sendToJennyItem(message, c) {
+      if (message.deleted || c.direct || !message.author || message.author.kind !== 'member') return null;
+      const opt = jenny() ? jenny().mentionOption(c) : null;
+      const why = c.archived ? jt('team.actions.archived', 'Archived channels are read-only.')
+        : (opt && opt.disabled ? opt.why : !c.canWrite ? jt('team.jenny.readOnly', 'Read-only members can’t ask Jenny.')
+          : !c.online ? jt('team.actions.offline', 'Available when the team is online.')
+            : !opt ? jt('team.actions.jennyUnavailable', 'Jenny is not available here right now.')
+              : asking.has(message.id) ? jt('team.actions.busy', 'Wait for the last action to finish.') : '');
+      const fb = fallback();
+      return { label: jt('team.actions.sendToJenny', 'Send to Jenny'), value: 'send-to-jenny', iconHtml: fb ? fb.SPARK_ICON : '',
+        ...(why ? { disabled: true, description: why } : {}), action: () => { void sendToJenny(message.id); } };
+    }
+
+    async function sendToJenny(id) {
+      const message = messageOf(id);
+      if (!message || message.deleted || asking.has(id)) return;
+      asking.add(id);
+      let answer;
+      try { answer = await writes.call('chatAskJenny', { channel_id: channelId, message_id: id }); } finally { asking.delete(id); }
+      if (disposed || !answer) return;
+      if (!answer.ok) { sayCopied(reason(answer)); return; }
+      const rootId = (typeof answer.root_id === 'string' && answer.root_id) || message.thread_root_id || message.id;
+      if (!inThread && onReply) onReply({ ...message, id: rootId, thread_root_id: null });
     }
 
     // ------------------------------------------------------------ menu and keys
 
     // Pin to board… (row 223 Phase 7): a project's channel pins into that project, any other channel into a project this member writes; a read-only member writes none.
-    function pinItem(message, c) {
+    function pinItem(message, c, excerpt = '') {
       const project = (c.kind === 'project' || c.kind === 'project_sub') && c.project ? c.project : null;
       const choices = (project ? [project] : pins.projectChoices()).map((p) => ({ id: p.id, name: p.name, role: c.canWrite ? p.role : 'reader' }));
       const more = () => { const row = rowOf(message.id); return row && row.querySelector('[data-team-msg-action="more"]'); };
-      return pins.menuItem({ choices, source: { kind: 'message', channel_id: channelId, message_id: message.id }, blocked: c.online ? '' : jt('team.actions.offline', 'Available when the team is online.'), anchor: more(), back: more });
+      return pins.menuItem({ choices, source: { kind: 'message', channel_id: channelId, message_id: message.id }, excerpt, blocked: c.online ? '' : jt('team.actions.offline', 'Available when the team is online.'), anchor: more(), back: more });
     }
 
-    // More's entries for a message: Add reaction and Pin, then Edit, Delete and Mark unread where they apply.
+    // More's entries for a message: Add reaction, Pin, Save as decision, Send to Jenny; then Copy, Pin to board, Edit, Delete, Mark unread.
     function moreItems(message, c) {
       const id = message.id;
       const items = [];
-      if (!message.deleted) items.push({ label: jt('team.message.copyWithSource', 'Copy with source'), value: 'copy-source', action: () => { void copyWithSource(id); } });
+      if (!message.deleted) items.push(
+        { label: jt('team.actions.copy', 'Copy'), value: 'copy', action: () => { void copyBody(id, false); } },
+        { label: jt('team.actions.copyMarkdown', 'Copy as Markdown'), value: 'copy-markdown', action: () => { void copyBody(id, true); } },
+        { label: jt('team.message.copyWithSource', 'Copy with source'), value: 'copy-source', action: () => { void copyWithSource(id); } },
+      );
       if (!message.deleted && !c.direct && !inThread) items.push(pinItem(message, c));
       if (canEdit(message, c)) items.push({ label: jt('team.acts.edit', 'Edit'), value: 'edit', shortcutHint: 'E', action: () => { openEdit(id); } });
       if (canDelete(message, c)) items.push({ label: jt('team.acts.delete', 'Delete'), value: 'delete', shortcutHint: 'Del', shortcutKeys: 'Delete', action: () => { askDelete(id); } });
@@ -432,25 +446,40 @@
         const project = (c.kind === 'project' || c.kind === 'project_sub') && c.project ? c.project : null;
         first.push(decisions.menuItem({ project, writer: Boolean(project && c.canWrite && (project.role === 'writer' || project.role === 'admin')),
           open: () => decisions.open({ key: id, project, ref: { kind: 'message', channel_id: channelId, message_id: id }, text: message.text, nameOf: c.knownName }) }));
+        const ask = sendToJennyItem(message, c);
+        if (ask) first.push(ask);
       }
       if (first.length && items.length) first.push({ separator: true });
       items.unshift(...first);
       return items;
     }
 
-    // More's list from its button; `whole` (a right-click at `point`, the context-menu key, Shift+F10) puts the row's
-    // own buttons first, so the menu offers what the action row offers. Closed by a scroll or its row leaving.
-    function openMenu(row, { whole = false, point = null } = {}) {
+    // More's list from its button; `whole` (a right-click at `point`, ContextMenu, Shift+F10) prepends the row's own buttons.
+    // On selected text/link/code (D2 A), shows selection/target actions first with a `Message actions` submenu.
+    function openMenu(row, { whole = false, point = null, event = null } = {}) {
       const menu = menuApi();
       const id = row && row.dataset.messageId;
       const message = id && messageOf(id);
       if (!menu || typeof menu.show !== 'function' || !message) return;
       const c = ctx();
-      const items = moreItems(message, c);
+      const rowItems = moreItems(message, c);
       if (whole) {
         const own = rowButtons(Boolean(message.deleted), c).map((b) => ({ label: b.label, value: b.action, shortcutHint: b.key, action: () => { runButton(b.action, id); } }));
-        if (own.length && items.length) own.push({ separator: true });
-        items.unshift(...own);
+        if (own.length && rowItems.length) own.push({ separator: true });
+        rowItems.unshift(...own);
+      }
+      let items = rowItems;
+      const fb = event && fallback();
+      if (fb && typeof fb.buildSelectionOrTargetItems === 'function') {
+        const pin = !message.deleted && !c.direct && !inThread ? pinItem(message, c) : null;
+        const sel = fb.buildSelectionOrTargetItems({
+          event, doc: row.ownerDocument,
+          copyText: (text) => { void writeClip(text, jt('team.conv.copied', 'Copied')); },
+          copyWithSource: message.deleted ? null : (text) => { void copyWithSource(id, text); },
+          pinSelection: pin && !pin.disabled ? (text) => pinItem(message, c, text).action() : null,
+          rowItems,
+        });
+        if (sel && sel.length) items = sel;
       }
       if (!items.length) return;
       const more = row.querySelector('[data-team-msg-action="more"]');
@@ -465,24 +494,22 @@
       menu.show({ ...(point ? { anchorX: point.x, anchorY: point.y } : { anchorEl: anchor }), rootEl: anchor, restoreFocusTo: row, className: 'team-msg-menu',
         ariaLabel: jt('team.acts.label', 'Message actions'), items,
         onHide: () => { menuOpen = false; gone.disconnect(); root.removeEventListener('scroll', close, true); if (anchor.isConnected) anchor.setAttribute('aria-expanded', 'false'); } });
-      // Audit M3: each shown shortcut is also named for assistive technology (the menu draws the hint only).
       const shown = doc.querySelector('.team-msg-menu');
       for (const item of items) { const el = shown && item.shortcutHint && item.value ? shown.querySelector('[data-value="' + item.value + '"]') : null; if (!el) continue; el.setAttribute('aria-keyshortcuts', item.shortcutKeys || item.shortcutHint); const hint = el.querySelector('.inv-context-menu-shortcut'); if (hint) hint.setAttribute('aria-hidden', 'true'); }
     }
 
-    // A right-click on a message: the message menu, unless it lands where the default menu is the useful one.
+    // D2 A: right-clicking a message opens either the selection/link/code menu (with Message actions submenu) or the row menu.
     function onContextMenu(event) {
       const target = event.target;
       const row = target && target.closest ? target.closest('.team-msg[data-message-id]') : null;
       if (!row || !root.contains(row) || event.defaultPrevented) return;
-      if (target.closest('a[href], pre, .markdown-code-block, .team-edit, .team-pop, textarea, input, select, [contenteditable="true"]')) return;
-      const selection = row.ownerDocument.getSelection && row.ownerDocument.getSelection();
-      if (selection && !selection.isCollapsed && String(selection).trim()) return;
+      if (target.closest('.team-edit, .team-pop, textarea, input, select, [contenteditable="true"], [contenteditable=""]') || target.isContentEditable === true) return;
       event.preventDefault();
-      openMenu(row, { whole: true, point: { x: event.clientX, y: event.clientY } });
+      openMenu(row, { whole: true, point: { x: event.clientX, y: event.clientY }, event });
     }
 
     function onClick(event) {
+      if (receipts.onHistClick(event, root, messageOf)) return;
       const target = event.target && event.target.closest ? event.target.closest('[data-team-msg-action]') : null;
       if (!target || target.disabled || !root.contains(target)) return;
       const row = target.closest('.team-msg');
@@ -495,16 +522,12 @@
         case 'react': if (id) void marks.react(messageOf(id), target.dataset.emoji); return;
         case 'react-pick':
         case 'react-add': if (id) marks.openPicker(messageOf(id), target); return;
-        case 'versions': if (id) receipts.openVersions(messageOf(id), target); return;
+        case 'versions': if (id) receipts.toggleVersions(messageOf(id), target); return;
         case 'seen': if (id) receipts.openSeen(messageOf(id), target); return;
         case 'edit-save': void saveEdit(); return;
         case 'edit-cancel': closeEdit(); return;
-        case 'delete-confirm': if (id) void confirmDelete(id); return;
-        case 'delete-cancel': if (id) endConfirm(id); return;
         case 'retry':
         case 'discard': void outboxAction(target.dataset.teamMsgAction, target.dataset.entryId); return;
-        case 'discard-confirm': void outboxAction('discard', target.dataset.entryId, true); return;
-        case 'discard-cancel': endDiscard(); return;
         default:
       }
     }
@@ -523,7 +546,8 @@
       if (event.key === 'Escape') {
         if (!chatWrites.isCloseKey(event) || menuOpen) return;
         if (pops.isOpen()) { event.preventDefault(); pops.close(); return; }
-        if (editing) { event.preventDefault(); closeEdit(); } else if (confirming) { event.preventDefault(); endConfirm(confirming); } else if (discarding) { event.preventDefault(); endDiscard(); }
+        if (receipts.onHistEscape(event)) return;
+        if (editing) { event.preventDefault(); closeEdit(); }
         return;
       }
       const row = target && target.classList && target.classList.contains('team-msg') && target.dataset.messageId ? target : null;
@@ -543,12 +567,12 @@
     root.addEventListener('contextmenu', onContextMenu);
 
     return {
-      parts,
-      pendingParts,
-      editLast,
-      backToEdit,
+      parts, pendingParts, editLast, backToEdit,
       dispose() {
         disposed = true;
+        confirm = null;
+        modal.dispose();
+        offChat?.();
         root.removeEventListener('click', onClick);
         root.removeEventListener('keydown', onKeydown);
         root.removeEventListener('input', onInput);
@@ -559,8 +583,10 @@
         pins.dispose();
         marks.dispose();
         receipts.dispose();
+        for (const el of root.querySelectorAll('.team-inline-hist')) el.remove();
         if (!pop) pops.dispose();
         notes.clear();
+        asking.clear();
       },
     };
   }

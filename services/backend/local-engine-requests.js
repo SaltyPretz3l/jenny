@@ -284,6 +284,7 @@ async function prepareLocalEngineChatRequest(service, {
     ...(normalizedProposalDecision ? { proposalDecision: normalizedProposalDecision } : {}),
     ...handoffFields,
     ...(normalizedApplicationTurn ? { applicationTurn: normalizedApplicationTurn } : {}),
+    ...(options?.remoteControl === true ? { remoteControl: true } : {}),
   };
 }
 

@@ -109,6 +109,54 @@ def _check_totals(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sources
 
 
+def _optional_selector(arguments: dict[str, object], key: str) -> str | None:
+    value = arguments.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise refused(f"tool argument '{key}' must be a non-empty string")
+    if len(value) > limits.MAX_SELECTOR_CHARS:
+        raise refused(
+            f"tool argument '{key}' is longer than {limits.MAX_SELECTOR_CHARS} characters"
+        )
+    # Preserve leading/trailing spaces because Excel sheet names can contain them.
+    return value
+
+
+def _optional_header(arguments: dict[str, object]) -> bool | None:
+    if "header" not in arguments or arguments["header"] is None:
+        return None
+    value = arguments["header"]
+    if not isinstance(value, bool):
+        raise refused("source argument 'header' must be a boolean")
+    return value
+
+
+def _attach_source_options(
+    source: dict[str, Any],
+    *,
+    sheet: str | None,
+    table: str | None,
+    header: bool | None,
+) -> dict[str, Any]:
+    reader = source["reader"]
+    if sheet is not None and table is not None:
+        raise refused("a source cannot set both 'sheet' and 'table'")
+    if sheet is not None:
+        if reader != limits.EXCEL_READER:
+            raise refused("'sheet' only applies to Excel (.xlsx, .xlsm) sources")
+        source["sheet"] = sheet
+    if header is not None:
+        if reader != limits.EXCEL_READER:
+            raise refused("'header' only applies to Excel (.xlsx, .xlsm) sources")
+        source["header"] = header
+    if table is not None:
+        if reader != limits.SQLITE_READER:
+            raise refused("'table' only applies to SQLite (.sqlite, .sqlite3, .db) sources")
+        source["table"] = table
+    return source
+
+
 def _query_sources(arguments: dict[str, object], workspace: WorkspaceGuard) -> list[dict[str, Any]]:
     raw = arguments.get("sources")
     if not isinstance(raw, list):
@@ -128,7 +176,11 @@ def _query_sources(arguments: dict[str, object], workspace: WorkspaceGuard) -> l
         if name.lower() in seen:
             raise refused(f"source name '{name}' is used twice")
         seen.add(name.lower())
-        sources.append(_resolve_source(name, item.get("path"), workspace))
+        sheet = _optional_selector(item, "sheet")
+        table = _optional_selector(item, "table")
+        header = _optional_header(item)
+        resolved = _resolve_source(name, item.get("path"), workspace)
+        sources.append(_attach_source_options(resolved, sheet=sheet, table=table, header=header))
     return _check_totals(sources)
 
 
@@ -142,9 +194,32 @@ def _inspect_sources(
         raise refused("tool argument 'paths' must be a list of file paths")
     if len(raw) > limits.MAX_SOURCES:
         raise refused(f"at most {limits.MAX_SOURCES} paths per call")
-    return _check_totals(
+    sheet = _optional_selector(arguments, "sheet")
+    table = _optional_selector(arguments, "table")
+    sources = _check_totals(
         [_resolve_source(f"s{index + 1}", item, workspace) for index, item in enumerate(raw)]
     )
+    if sheet is not None:
+        excel_sources = [source for source in sources if source["reader"] == limits.EXCEL_READER]
+        if not excel_sources:
+            raise refused("'sheet' only applies to Excel (.xlsx, .xlsm) files")
+        for source in excel_sources:
+            source["sheet"] = sheet
+    if table is not None:
+        sqlite_sources = [source for source in sources if source["reader"] == limits.SQLITE_READER]
+        if not sqlite_sources:
+            raise refused("'table' only applies to SQLite (.sqlite, .sqlite3, .db) files")
+        for source in sqlite_sources:
+            source["table"] = table
+    return sources
+
+
+def _worker_source_payload(source: dict[str, Any]) -> dict[str, Any]:
+    payload: dict[str, Any] = {key: source[key] for key in ("name", "paths", "reader")}
+    for option in ("sheet", "table", "header"):
+        if option in source:
+            payload[option] = source[option]
+    return payload
 
 
 def _source_summary(source: dict[str, Any]) -> dict[str, Any]:
@@ -158,9 +233,7 @@ def dataset_inspect_tool(
     request: dict[str, Any] = {
         "op": "inspect",
         "root": str(workspace.require_root()),
-        "sources": [
-            {key: source[key] for key in ("name", "paths", "reader")} for source in sources
-        ],
+        "sources": [_worker_source_payload(source) for source in sources],
         "sample_rows": _bounded_int(
             arguments, "sample_rows", limits.DEFAULT_SAMPLE_ROWS, 0, limits.MAX_SAMPLE_ROWS
         ),
@@ -208,9 +281,7 @@ def dataset_query_tool(
     request: dict[str, Any] = {
         "op": "query",
         "root": str(workspace.require_root()),
-        "sources": [
-            {key: source[key] for key in ("name", "paths", "reader")} for source in sources
-        ],
+        "sources": [_worker_source_payload(source) for source in sources],
         "sql": sql,
         "max_rows": _bounded_int(
             arguments, "max_rows", limits.DEFAULT_INLINE_ROWS, 1, limits.MAX_INLINE_ROWS

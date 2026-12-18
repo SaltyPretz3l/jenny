@@ -634,7 +634,7 @@
     function schedulePoll() {
       cancelPoll();
       if (state.disposed || state.inFlight || !windowRef || documentRef?.visibilityState === 'hidden') return;
-      if (!state.open && !needsReconciliation()) {
+      if (!state.open && (!needsReconciliation() || (!state.error && state.lifecycleDriven === true))) {
         state.recoveryPolls = 0;
         return;
       }
@@ -937,8 +937,24 @@
 
     if (documentRef) documentRef.addEventListener('visibilitychange', handleVisibilityChange);
 
+    function syncFromBackendStatus(backendStatus) {
+      if (state.disposed) return false;
+      const merged = engineUi.mergeBackendStatusSnapshot?.(state.snapshot, backendStatus);
+      if (!merged) return false;
+      state.lifecycleDriven = true;
+      state.snapshot = merged.snapshot;
+      state.toneLabel = computeSignal();
+      announceSandboxNoticeOnce(state.snapshot);
+      renderPill();
+      if (state.open) refreshPopoverContent();
+      scheduleElapsedTick();
+      if (state.open || merged.isFailure) void refresh({ silent: true }).catch(() => null);
+      return true;
+    }
+
     const controller = {
       refresh,
+      syncFromBackendStatus,
       refreshRunModeFacet,
       setRunModePauseState,
       observeStreamPayload,

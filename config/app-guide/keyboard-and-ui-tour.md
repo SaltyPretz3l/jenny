@@ -2,7 +2,7 @@
 
 ## The title bar
 
-Left to right: the Jenny wordmark with the health indicator beside it, the tabs Home, Chat, Workspace and Diagnostics, and the Settings gear. The tabs also respond to Ctrl+1 through Ctrl+5 (Home, Chat, Workspace, Diagnostics, Settings). Ctrl+K opens the command palette, where actions and skills are searchable.
+Left to right: the Jenny wordmark with the health indicator beside it, the view tabs Home, Chat, Workspace, plus Board and Team when available, and icon buttons on the right for Diagnostics and Settings. Ctrl+1 through Ctrl+5 switch to Home, Chat, Workspace, Diagnostics and Settings; Ctrl+6 and Ctrl+7 switch to Team and Board when available. Ctrl+K opens the command palette, where actions and skills are searchable.
 
 ## The Chat view
 
@@ -20,7 +20,7 @@ A small sprite on the left edge shows what Jenny is doing: working, waiting for 
 
 ### Transcript views
 
-Choose how much of the machinery shows: Answers (replies only; thinking and tool details are tucked away), Thinking (thinking opens while it streams and folds when done), or Everything (thinking and tool details open by default). Settings > Appearance > Transcript view sets the default for chats you have not set individually, and the command palette action Cycle transcript view changes the current chat.
+Choose how much of the machinery shows: Answers (replies only; thinking and tool details are tucked away), Thinking (thinking opens while it streams and folds when done), or Everything (thinking and tool details open by default). Settings > App > Chat > Layout > Transcript view sets the default for chats you have not set individually, and the command palette action Cycle transcript view changes the current chat.
 
 ### The composer
 
@@ -46,25 +46,25 @@ Press ? outside a text field to open the shortcuts overlay for the Chat view.
 - Editing: Enter on a focused user message edits it. Ctrl+Enter saves and resends. Esc cancels.
 - Selection: Shift+Click enters selection mode. Ctrl+A selects all in selection mode. Delete removes the selected messages and everything after. Esc cancels.
 - Composer: Enter sends, Shift+Enter inserts a new line, Shift+Tab cycles the run mode, Alt+P toggles Plan mode.
-- Dictation: hold Ctrl+Space anywhere in Jenny (outside other text fields) and speak; release to insert the words at the cursor. A quick press starts hands-free listening: Enter inserts, Esc discards. The mic beside Send works the same way. Dictation never sends; the speech model (673 MB, runs on the CPU, European languages) downloads from Settings > Dictation or the mic on first use, and audio never leaves the computer.
+- Dictation: hold Ctrl+Space anywhere in Jenny (outside other text fields) and speak; release to insert the words at the cursor. A quick press starts hands-free listening: Enter inserts, Esc discards. The mic beside Send works the same way. Dictation never sends; the speech model (673 MB, runs on the CPU, European languages) downloads from Settings > App > Chat > Dictation or the mic on first use, and audio never leaves the computer.
 - Zoom: Ctrl+ plus and Ctrl+ minus zoom; Ctrl+0 resets. Text size in Settings is a separate, persistent scale.
-- App: Ctrl+1 to Ctrl+5 switch views, Ctrl+N new chat, Ctrl+B chats panel, Ctrl+K command palette, Ctrl+Shift+\ split view, Ctrl+Shift+Space quick-capture a note on Home while Jenny has focus.
-- Workspace: Ctrl+G go to line, Ctrl+` toggle the bottom panel, Ctrl+F4 close the tab, Alt+Z word wrap, Ctrl+Alt+K bookmark, F3 and Shift+F3 next and previous find match in a PDF, F4 PDF sidebar, Alt+Enter accept a suggested change.
+- App: Ctrl+1 to Ctrl+5 switch views (Home, Chat, Workspace, Diagnostics, Settings), Ctrl+6 opens Team and Ctrl+7 opens Board when available, Ctrl+Alt+1 to Ctrl+Alt+7 switch views from anywhere (including inside Workspace where Ctrl+1 to Ctrl+5 switch editor groups), Ctrl+N new chat, Ctrl+B toggle the active view's side panel, Ctrl+K command palette, Ctrl+Shift+\ split view, Ctrl+Alt+W toggle Wide chat width, Ctrl+\ close the open side panel or hide the Session rail in Chat, Ctrl+` toggle the chat Terminal panel in Chat or the bottom panel in Workspace, Ctrl+Alt+B toggle the Board's chat column, Ctrl+Shift+Space quick-capture a note on Home while Jenny has focus.
+- Workspace: Ctrl+G go to line, Ctrl+` toggle the bottom panel, Ctrl+Shift+B build active target, F5 debug active C/C++/Rust target, Ctrl+F4 close the tab, Alt+Z word wrap, Ctrl+Alt+K bookmark, F3 and Shift+F3 next and previous find match in a PDF, F4 PDF sidebar, Alt+Enter accept a suggested change.
 
 In the chats panel, Up and Down, Home and End move between rows, Enter or Space opens one, Escape clears the search, and ContextMenu or Shift+F10 opens the focused row's menu.
 
 ## Themes and appearance
 
-Settings > Appearance controls the look.
+Settings > App > Appearance controls the look.
 
-- Palette: Midnight (the dark default), Paper (light), Jenny XJ-9 Daytime and Night Patrol, Darkroom, Lexicon, Obsidian, Pewter, Retro Teal, Slate, Chalk (light) and Woolly World. A Theme bundle combines a palette, typography, a background effect and the composer effect in one choice.
+- Palette: Slate (the dark default for new profiles), Midnight (dark baseline), Aurora (night snow ridge), Chalk (light), Paper (light), Jenny XJ-9 - Daytime and Night Patrol, Darkroom, Lexicon, Obsidian, Pewter, Retro Teal and Woolly World. A Theme bundle combines a palette, typography, a background effect and the composer effect in one choice.
 - Typography and Text size scale all text in Jenny. Overall app zoom scales the whole shell, and Ctrl+ plus and Ctrl+ minus zoom the window.
-- Chat width: Narrow or Standard. Open the artifact panel when an artifact arrives controls whether the side panel opens on its own.
-- Background effect behind Home and Chat: None, Reactive Grid, Atomic Burst, Circuit Trace, Context Weave or Playlist Scroll. Slate has no effect on purpose.
+- Chat width (Settings > App > Chat > Layout): Narrow, Standard or Wide (Ctrl+Alt+W toggles Wide). Open the artifact panel when an artifact arrives is under Settings > App > Chat > Side panel.
+- Background effect behind Home and Chat: None, Reactive Grid, Atomic Burst, Circuit Trace, Context Weave, Playlist Scroll or Aurora Ridge (a still painted night scene). Slate and Chalk use no effect by default.
 - Holographic typing border: a glowing animated border around the composer while you type.
 - Startup animation: a short starfield while Jenny opens, or a plain curtain; it follows your system's reduced-motion setting.
-- Language and a 24-hour clock are in the same section.
+- Language and a 24-hour clock live in Settings > App > General > Language and text.
 
 ## Notifications
 
-Settings > Notifications controls desktop notifications: master switch, only when Jenny is in the background, sound, and whether the reply text appears. Categories are a reply is ready, a run fails, Jenny needs permission, Jenny asks a question or a plan is ready, and a reminder is due. Your own Stop never notifies. The chats panel and the Needs you inbox show the same waiting items inside the app.
+Settings > App > Notifications controls desktop notifications: master switch (Desktop notifications), Only when Jenny is in the background, Play sound, and Show the first line of the reply or message. Categories under Notify me when are: a reply is ready, a run fails, Jenny needs permission, Jenny asks a question or a plan is ready, a reminder is due, and Jenny finishes a check or an update. Quiet hours in the same section silences Jenny chat desktop notifications and away digests during the chosen window. Your own Stop never notifies. The chats panel and the Needs you inbox show the same waiting items inside the app.

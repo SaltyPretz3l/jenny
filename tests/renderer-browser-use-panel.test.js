@@ -43,7 +43,7 @@ test('a first page opens the panel beside the chat without taking the keyboard',
   await ctx.sync(true);
   ctx.changed(openPage());
   await settle();
-  assert.deepEqual(ctx.opens, [['browser', { focus: false }]]);
+  assert.deepEqual(ctx.opens, [['browser', { focus: false, userAsked: true }]]);
   assert.equal(ctx.panel.isOpen(), true);
   ctx.changed(openPage({ busy: true, action: 'read' }));
   await settle();
@@ -56,7 +56,7 @@ test('a first page takes the column from an open Artifacts list, without taking 
   ctx.showRail('artifact');
   ctx.changed(openPage());
   await settle();
-  assert.deepEqual(ctx.opens, [['browser', { focus: false }]]);
+  assert.deepEqual(ctx.opens, [['browser', { focus: false, userAsked: true }]]);
   assert.equal(ctx.panel.isOpen(), true);
 });
 
@@ -253,7 +253,7 @@ test('leaving a chat with its panel up brings it back on return, without taking 
   ctx.state.currentSessionId = 's1';
   ctx.panelSession = 's1';
   await ctx.sync(true);
-  assert.deepEqual(ctx.opens.at(-1), ['browser', { focus: false }]);
+  assert.deepEqual(ctx.opens.at(-1), ['browser', { focus: false, userAsked: true }]);
   assert.equal(ctx.opens.length, 2);
 });
 

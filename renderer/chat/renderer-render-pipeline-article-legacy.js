@@ -346,7 +346,8 @@
       latestReplyAssistantMessageId,
       followUpDisabledReason,
       regenerateRequest,
-      projectionContext
+      projectionContext,
+      renderOptions
     ) {
       const messageRole = String(message?.role || '').trim();
       // A memory note always renders here by design (it belongs to no turn).
@@ -367,6 +368,36 @@
       const applicationTurn = applicationTurnOf(message);
       if (HIDDEN_APPLICATION_TURNS.has(applicationTurn)) return buildThreadCompatAnchor(message, { envelopeSibling: true });
       if (applicationTurn) return buildApplicationTurnNoteArticle(message);
+      const selectionStateLegacy = resolveSelectionState(message.id);
+      if (
+        renderOptions?.tailFirstShell
+        && typeof renderOptions.tailFirstShell.buildPlaceholder === 'function'
+        && messageRole === 'user'
+        && !message.kind
+        && message.status !== MESSAGE_STATUS.STREAMING
+        && !(Array.isArray(message.attachments) && message.attachments.length > 0)
+        && !selectionStateLegacy.selectionMode
+        && String(state.ui?.editingMessageId || '') !== String(message.id || '')
+      ) {
+        const rawText = String(message.content || '');
+        const statusStr = String(message.status || 'complete');
+        const placeholder = renderOptions.tailFirstShell.buildPlaceholder('user', statusStr, rawText);
+        const predictedHeight = Math.max(72, Math.min(1200, 56 + Math.ceil(rawText.length / 80) * 22));
+        renderOptions.tailFirstShell.shell = { rowIds: [], toolCallIds: [], semanticPreview: placeholder.semanticPreview };
+        return buildMessageShellArticle({
+          className: 'user',
+          messageId: message.id,
+          messageRole: 'user',
+          messageStatus: statusStr,
+          finalizedAt: String(message.finalizedAt || '').trim(),
+          predictedHeight,
+          extraAttributes: 'data-virtualized="true"',
+          selectionMode: false,
+          selected: false,
+          cvExempt: false,
+          innerHtml: placeholder.innerHtml,
+        });
+      }
       const messageModel = buildMessageInnerMarkup(
         message,
         messages,
@@ -385,8 +416,6 @@
       const projectedRow = message.kind === 'tool_use'
         ? resolveProjectedPrimaryRow(message, projectionContext)
         : null;
-      // F4/F5/F6: surface selection state on the article (data-selected + handle).
-      const selectionStateLegacy = resolveSelectionState(message.id);
       return buildMessageShellArticle({
         className: message.kind === 'tool_use'
           ? 'assistant tool-entry'

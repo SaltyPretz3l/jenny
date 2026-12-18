@@ -96,3 +96,67 @@ def test_terminal_lane_admitted_between_data_and_full_high_water_mark() -> None:
     finally:
         release.set()
         writer.close(join_timeout_seconds=1.0)
+
+
+def test_jb071_terminal_error_fallback_delivers_response_when_lane_is_full() -> None:
+    """When send_terminal_result hits backpressure, the worker fallback still resolves the id."""
+    from sidecar.runtime.multiplexer import StdioTransportMultiplexer
+    from sidecar.runtime.outcomes import ProcessOutcome
+    from sidecar.runtime.server_chat_workers import make_chat_send_worker
+
+    entered = threading.Event()
+    release = threading.Event()
+    written: list[dict[str, object]] = []
+
+    def _blocking_write(message: dict[str, object]) -> None:
+        written.append(message)
+        if not entered.is_set():
+            entered.set()
+            release.wait(timeout=2.0)
+
+    def _eof_reader() -> dict[str, object]:
+        raise EOFError()
+
+    transport = StdioTransportMultiplexer(
+        reader=_eof_reader,
+        write_message=_blocking_write,
+        logger=logging.getLogger("tests.multiplexer.jb071"),
+        high_water_mark_bytes=1024,
+        control_reserve_bytes=256,
+    )
+    try:
+        transport.send_control({"jsonrpc": "2.0", "id": "blocker", "result": {}})
+        assert entered.wait(timeout=1.0)
+        # Fill the outbound queue past the point where a large chat result fails.
+        transport.send_data(_sized_message(700, request_id="req_fill"))
+
+        big_outcome = ProcessOutcome(
+            initialized=True,
+            shutdown_requested=False,
+            notifications=[_sized_message(900, request_id="req_big")],
+            response={"jsonrpc": "2.0", "id": "req_big_id", "result": {"ok": True}},
+        )
+        handle = transport.register_turn(
+            request_id="req_big", trace_id=None, session_id="sess_1"
+        )
+        worker = make_chat_send_worker(
+            message={"jsonrpc": "2.0", "id": "req_big_id", "method": "chat.send", "params": {}},
+            transport=transport,
+            cancel_handle=handle,
+            request_id="req_big",
+            chat_send_runner=lambda _msg, **_kw: big_outcome,
+            logger=logging.getLogger("tests.multiplexer.jb071.worker"),
+        )
+        t = threading.Thread(target=worker)
+        t.start()
+        # Let the worker hit TransportBackpressureError and enter fallback wait, then drain.
+        threading.Timer(0.1, release.set).start()
+        t.join(timeout=5.0)
+        assert not t.is_alive()
+    finally:
+        release.set()
+        transport.close()
+
+    resolved = [msg for msg in written if msg.get("id") == "req_big_id"]
+    assert len(resolved) == 1
+    assert "error" in resolved[0]

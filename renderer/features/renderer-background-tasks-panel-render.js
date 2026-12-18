@@ -18,7 +18,7 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = stringUtils.escapeHtml;
   const button = (options) => (actionButton || globalThis.inventoryActionButton)(options);
-  const FILTERS = Object.freeze(['all', 'servers', 'commands', 'helpers', 'tests']);
+  const FILTERS = Object.freeze(['all', 'servers', 'commands', 'tests']);
   const CLOCK = '\u0001'; // stands in for the ticking clock inside a translated sentence
   const BACK_GLYPH = '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3.5 5.5 8l4.5 4.5"></path></svg>';
   const DOT_CLASS = Object.freeze({ active: 'status-dot--active', pending: 'status-dot--pending', error: 'status-dot--error', warn: 'status-dot--warn' });
@@ -73,9 +73,14 @@
 
   /* A helper the chat started (the monitor's own list: renderer-subagent-monitor-view.helperRuns). */
   function helperTask(helper) {
+    const stopping = helper.stopping === true || helper.status === 'stopping';
     return {
       id: String(helper.id), kind: 'helper', delegationKey: String(helper.delegationKey), childKey: String(helper.childKey),
-      text: String(helper.label || '').trim() || String(helper.childKey), live: helper.live === true, failed: helper.failed === true,
+      attemptId: String(helper.attemptId || ''), helperId: String(helper.helperId || ''),
+      controlRef: String(helper.controlRef || ''), status: String(helper.status || ''), stopping,
+      terminalReason: String(helper.terminalReason || ''), summary: String(helper.summary || ''),
+      text: String(helper.label || '').trim() || String(helper.childKey), live: helper.live === true,
+      failed: helper.failed === true, stopped: helper.terminalReason === 'owner_stopped',
       statusLabel: String(helper.statusLabel || ''), startedAtMs: num(helper.startedAtMs), endedAtMs: num(helper.endedAtMs),
     };
   }
@@ -105,7 +110,7 @@
   const liveWord = (task) => railModel.liveStateWord(task.runState, task.exitCode, task.phase, jt);
 
   /* This chat's tasks, running first (newest first), then finished (newest first). */
-  function buildTasks({ jobs, items, helpers, sessionId } = {}) {
+  function buildTasks({ jobs, items, sessionId } = {}) {
     const sid = String(sessionId || '');
     const tasks = [];
     const seen = new Set();
@@ -116,7 +121,6 @@
       else if (item && item.source_kind === 'workspace_test' && String(item.operation_id || '').trim()) add(testTask(item));
       else if (item && item.source_kind === 'live_run' && String(item.project_id || '').trim()) add(liveTask(item));
     }
-    for (const helper of Array.isArray(helpers) ? helpers : []) if (helper && helper.id) add(helperTask(helper));
     const newest = (key) => (a, b) => key(b) - key(a);
     const live = tasks.filter((task) => task.live).sort(newest((task) => task.startedAtMs));
     const done = tasks.filter((task) => !task.live).sort(newest((task) => task.endedAtMs || task.startedAtMs));
@@ -129,7 +133,8 @@
 
   function dotHtml(task) {
     const dot = task.kind === 'chat' || task.kind === 'test' || task.kind === 'live' ? railModel.taskDot(task.phase)
-      : task.live ? { tone: 'active', pulse: true } : task.failed && !task.stopped ? { tone: 'error', pulse: false } : null;
+      : task.live ? { tone: 'active', pulse: true }
+      : task.failed && !task.stopped ? { tone: 'error', pulse: false } : null;
     if (!dot || !DOT_CLASS[dot.tone]) return '';
     return `<span class="status-dot ${DOT_CLASS[dot.tone]}${dot.pulse ? ' session-rail-dot-pulse' : ''}" aria-hidden="true"></span>`;
   }
@@ -198,8 +203,7 @@
   }
 
   /* Linked chats show under All only; Tests only exists while the data holds a test run. */
-  const matchesFilter = (filter) => (task) => filter === 'all' || (filter === 'servers' ? Boolean(task.serving) : filter === 'commands' ? task.kind === 'command'
-    : filter === 'helpers' ? task.kind === 'helper' : task.kind === 'test');
+  const matchesFilter = (filter) => (task) => filter === 'all' || (filter === 'servers' ? Boolean(task.serving) : filter === 'commands' ? task.kind === 'command' : task.kind === 'test');
   const availableFilter = (filter, tasks) => (FILTERS.includes(filter) && (filter !== 'tests' || tasks.some((task) => task.kind === 'test')) ? filter : 'all');
 
   /* The line under the list after a Clear: what it did and the way back. */
@@ -221,21 +225,19 @@
     const all = Array.isArray(tasks) ? tasks : [];
     const current = availableFilter(filter, all);
     const toolbar = `<div class="background-tasks-toolbar">${segmentedControl({
-      id: 'bgt-filter', ariaLabel: jt('backgroundTasks.filterLabel', 'Show'), value: current, className: 'inv-segmented--compact', maxOptions: 5,
+      id: 'bgt-filter', ariaLabel: jt('backgroundTasks.filterLabel', 'Show'), value: current, className: 'inv-segmented--compact', maxOptions: 4,
       dataset: { action: 'bgt-filter' },
       options: [
         { value: 'all', label: jt('runs.filter.all', 'All') },
         { value: 'servers', label: jt('runs.filter.servers', 'Servers') },
         { value: 'commands', label: jt('runs.filter.commands', 'Commands') },
-        { value: 'helpers', label: jt('runs.filter.helpers', 'Helpers') },
       ].concat(all.some((task) => task.kind === 'test') ? [{ value: 'tests', label: jt('runs.filter.tests', 'Tests') }] : []),
     })}</div>`;
     const shown = all.filter(matchesFilter(current));
     if (!shown.length) {
       const empty = current === 'servers' ? jt('runs.empty.servers', 'No servers are running. A server Jenny starts, such as a dev server, shows up here.')
         : current === 'commands' ? jt('runs.empty.commands', 'No background commands yet. A command Jenny runs in the background shows up here.')
-        : current === 'helpers' ? jt('runs.empty.helpers', 'No helpers yet. Jenny starts one when a job is big enough to split.')
-          : jt('runs.empty.all', 'Nothing has run in this chat yet. Servers, commands and helpers Jenny starts show up here.');
+          : jt('runs.empty.allRuns', 'Nothing has run in this chat yet. Servers and commands Jenny starts show up here.');
       return `${toolbar}<p class="background-tasks-empty">${escapeHtml(empty)}</p>`;
     }
     const running = shown.filter((task) => task.live);

@@ -108,7 +108,7 @@
    * the profile (normalizeLayout's second argument); a stored layout cannot choose its own, so
    * a Workspace layout never turns into a Board one. A Board layout has one editor stack, no
    * instance views and no bindings. */
-  var BOARD_LIST_SIZE = 240;
+  var BOARD_LIST_SIZE = 280;
   var BOARD_VIEWS = Object.freeze({
     boards: Object.freeze({ home: 'left', minWidth: 200, minHeight: 120, placement: 'edge' }),
     chat: VIEW_CATALOG.chat,

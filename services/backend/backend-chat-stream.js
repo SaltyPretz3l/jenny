@@ -72,6 +72,7 @@ function cancelChatStream(service, streamId, reason = CANCEL_REASON_USER) {
   const cancelError = createCancellationError(reason);
   controller.abort(cancelError);
   service.activeStreams.delete(streamId);
+  service.subagentControl?.invalidateStream?.(streamId, reason);
   for (const [callId, pending] of service.pendingToolApprovals.entries()) {
     if (pending.streamId === streamId) {
       pending.resolve(false, 'cancelled');

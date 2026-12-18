@@ -1,6 +1,53 @@
 name: Hosted qualification
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'server/**'
+      - 'services/**'
+      - 'shared/**'
+      - 'shared/reasoning-effort-profiles.js'
+      - 'config/**'
+      - 'renderer/browser/**'
+      - 'renderer/shared/**'
+      - 'renderer/chat/**'
+      - 'renderer/inventory/**'
+      - 'renderer/shell/renderer-orchestration-controller.js'
+      - 'renderer/shell/renderer-runs-view.js'
+      - 'renderer/shell/renderer-runtime-limits-view.js'
+      - 'renderer/features/renderer-plan-document.js'
+      - 'renderer/features/renderer-memory-chat-entry.js'
+      - 'locales/**'
+      - 'sidecar/**'
+      - 'tests/server/**'
+      - 'tests/worker/**'
+      - 'tests/host-sandbox-bridge.test.js'
+      - 'tests/sidecar/test_host*.py'
+      - 'scripts/build-browser.js'
+      - 'scripts/packaging/**'
+      - 'native/Cargo.toml'
+      - 'native/Cargo.lock'
+      - 'native/.cargo/**'
+      - 'native/jenny-file-access/**'
+      - 'native/jenny-team-bridge/**'
+      - 'native/jenny-computer/**'
+      - 'tests/file-access-rules.test.js'
+      - 'tests/storage-roots.test.js'
+      - 'tests/attachment-asset-store.test.js'
+      - 'tests/sidecar/ai/tools/builtins/test_read_file_external.py'
+      - 'native/jenny-toolchain/**'
+      - 'native/jenny-win-proc/**'
+      - 'native/jenny-ndjson/**'
+      - 'package*.json'
+      - 'Dockerfile'
+      - 'Dockerfile.team'
+      - 'compose.host*.yml'
+      - 'compose.team.yml'
+      - 'docker-setup.*'
+      - '.dockerignore'
+      - '.github/workflows/hosted.yml'
   pull_request:
     paths:
       - 'server/**'
@@ -30,6 +77,11 @@ on:
       - 'native/.cargo/**'
       - 'native/jenny-file-access/**'
       - 'native/jenny-team-bridge/**'
+      - 'native/jenny-computer/**'
+      - 'tests/file-access-rules.test.js'
+      - 'tests/storage-roots.test.js'
+      - 'tests/attachment-asset-store.test.js'
+      - 'tests/sidecar/ai/tools/builtins/test_read_file_external.py'
       - 'native/jenny-toolchain/**'
       - 'native/jenny-win-proc/**'
       - 'native/jenny-ndjson/**'
@@ -79,7 +131,10 @@ jobs:
             rustup toolchain install 1.99.1 --profile minimal
             rustup default 1.99.1
           else
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.99.1
+            curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSLo "$RUNNER_TEMP/rustup-init" https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-unknown-linux-gnu/rustup-init
+            echo "20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c  $RUNNER_TEMP/rustup-init" | sha256sum -c -
+            chmod +x "$RUNNER_TEMP/rustup-init"
+            "$RUNNER_TEMP/rustup-init" -y --profile minimal --default-toolchain 1.99.1
             export PATH="$HOME/.cargo/bin:$PATH"
           fi
           rustc --version
@@ -94,8 +149,12 @@ jobs:
           export PATH="$HOME/.cargo/bin:$PATH"
           rustup component add clippy rustfmt --toolchain 1.99.1
           cargo fmt --all --check
-          cargo clippy -p jenny-toolchain -p jenny-ndjson -p jenny-win-proc --release --all-targets --locked -- -D warnings
-          cargo test -p jenny-toolchain -p jenny-ndjson -p jenny-win-proc --release --locked
+          cargo clippy -p jenny-toolchain -p jenny-ndjson -p jenny-win-proc -p jenny-computer -p jenny-team-bridge --release --all-targets --locked -- -D warnings
+          cargo test -p jenny-toolchain -p jenny-ndjson -p jenny-win-proc -p jenny-computer -p jenny-team-bridge --release --locked
+      - name: Team bridge loopback with the built binary
+        env:
+          JENNY_REQUIRE_TEAM_BRIDGE: '1'
+        run: node scripts/run-node-tests-safe.js tests/server/team-bridge-native.integration.test.js
       - name: Toolchain helper end-to-end test (built binary)
         run: |
           python scripts/packaging/build_toolchain.py
@@ -206,6 +265,11 @@ jobs:
           .venv/Scripts/python.exe -m pip install --no-build-isolation --no-deps -e .
           .venv/Scripts/python.exe -m pip check
           .venv/Scripts/python.exe -m pip install pytest pytest-asyncio pytest-mock pytest-cov pytest-xdist
+      - name: Windows junction containment
+        shell: bash
+        run: |
+          node scripts/run-node-tests-safe.js tests/file-access-rules.test.js tests/storage-roots.test.js tests/server/team-chat-store.test.js tests/server/team-transfer-core.test.js tests/attachment-asset-store.test.js
+          .venv/Scripts/python.exe -m pytest -q tests/sidecar/ai/tools/builtins/test_read_file_external.py
       - name: Crate gates, default build
         shell: bash
         working-directory: native/jenny-file-access
@@ -224,8 +288,12 @@ jobs:
         working-directory: native
         run: |
           cargo fmt --all --check
-          cargo clippy -p jenny-toolchain -p jenny-ndjson -p jenny-win-proc --release --all-targets --locked -- -D warnings
-          cargo test -p jenny-toolchain -p jenny-ndjson -p jenny-win-proc --release --locked
+          cargo clippy -p jenny-toolchain -p jenny-ndjson -p jenny-win-proc -p jenny-computer -p jenny-team-bridge --release --all-targets --locked -- -D warnings
+          cargo test -p jenny-toolchain -p jenny-ndjson -p jenny-win-proc -p jenny-computer -p jenny-team-bridge --release --locked
+      - name: Team bridge loopback with the built binary
+        env:
+          JENNY_REQUIRE_TEAM_BRIDGE: '1'
+        run: node scripts/run-node-tests-safe.js tests/server/team-bridge-native.integration.test.js
       - name: Toolchain helper end-to-end test (built binary)
         shell: bash
         run: |

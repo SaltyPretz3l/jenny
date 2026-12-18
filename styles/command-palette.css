@@ -242,7 +242,7 @@
   padding-inline-start: var(--space-7);
   padding-inline-end: var(--space-5);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-xs);
   background: color-mix(in srgb, var(--accent) 4%, transparent);
   color: var(--text-muted);
   font-family: var(--font-family-body);

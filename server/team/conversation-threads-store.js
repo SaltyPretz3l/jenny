@@ -69,6 +69,13 @@ function createConversationThreadStore({
     return built;
   }
 
+  /** True only when the thread document was read cleanly and confirms `rootId` has no replies (row 259 RC-02). */
+  function confirmedNoReplies(sessionId, rootId) {
+    const loaded = read(sessionId);
+    if (!loaded || loaded.ok !== true) return false;
+    return !loaded.doc.threads.some((thread) => thread.root_id === rootId && (thread.reply_count > 0 || thread.replies.length > 0));
+  }
+
   /** `'ok'`, `'too_large'` (nothing written) or `'failed'`. The caller has validated the changed thread. */
   function write(sessionId, doc) {
     if (!isSessionId(sessionId) || doc?.session_id !== sessionId) return 'failed';
@@ -100,7 +107,7 @@ function createConversationThreadStore({
     });
   }
 
-  return Object.freeze({ read, write, remove, prune, summaries, files });
+  return Object.freeze({ read, write, remove, prune, summaries, confirmedNoReplies, files });
 }
 
 module.exports = { createConversationThreadStore };

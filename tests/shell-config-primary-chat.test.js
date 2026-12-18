@@ -45,7 +45,7 @@ test('constants and defaults', () => {
       'schedule_cancelled', 'schedule_skipped', 'schedule_missed', 'schedule_held', 'schedule_run_anyway', 'digest_skipped', 'rule_added', 'rule_revoked', 'rule_denied']);
   assert.deepEqual({ ...PRIMARY_CHAT_LIMITS }, {
     permissions_max: 32, history_max: 200, revoked_retention_ms: 30 * 24 * 60 * 60 * 1000,
-    project_id_chars: 128, max_children_per_turn_max: 3, action_rules_max: 64, rule_message_sends_per_day: 60,
+    project_id_chars: 128, max_children_per_turn_max: 4, action_rules_max: 64, rule_message_sends_per_day: 60,
   });
   assert.deepEqual(DEFAULT_PRIMARY_CHAT, {
     schemaVersion: 1, pausedAt: null, launchPermissions: [], actionRules: [], history: [],
@@ -92,7 +92,7 @@ test('invalid permission entries are dropped', () => {
     { ...good, project_id: '' }, { ...good, project_id: 'a'.repeat(129) }, { ...good, project_id: 'a\nb' },
     { ...good, project_id: 7 },
     { ...good, run_modes: [] }, { ...good, run_modes: ['ask', 'ask'] }, { ...good, run_modes: ['nope'] }, { ...good, run_modes: 'ask' },
-    { ...good, max_children_per_turn: 0 }, { ...good, max_children_per_turn: 4 }, { ...good, max_children_per_turn: 1.5 },
+    { ...good, max_children_per_turn: 0 }, { ...good, max_children_per_turn: 5 }, { ...good, max_children_per_turn: 1.5 },
     { ...good, max_children_per_turn: '1' },
     { ...good, created_at: 'yesterday' }, { ...good, created_at: '2026-10-01' }, { ...good, created_at: '2026-13-45T00:00:00.000Z' },
     { ...good, revoked_at: 'x' }, { ...good, revoked_at: undefined },

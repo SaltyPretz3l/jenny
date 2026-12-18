@@ -109,16 +109,43 @@
     ].map((t) => '<li>' + escapeHtml(t) + '</li>').join('') + '</ul>';
   }
 
-  function exportForm(vm, team, where) {
-    return '<div class="team-set-confirm" role="group" data-team-export-form="' + where + '" aria-label="' + escapeHtml(jt('settings.team.export.row', 'Export this team')) + '">'
+  function exportSpec(vm, team, where, ctx, m) {
+    const bodyHtml = '<div data-team-export-form="' + where + '">'
       + p(jt('settings.team.export.lead', 'Export {team} to a folder you pick. Two things are saved:', { team })) + '<ul><li>'
       + escapeHtml(jt('settings.team.export.readable', 'A readable copy: every project’s files, and the messages you can read yourself (#team, the channels of your projects, your own direct conversations) as text files.'))
       + '</li><li>' + escapeHtml(jt('settings.team.export.backup', 'A backup file that can bring the whole team back: its key, members, every message and project. It is locked with a password you choose. Jenny cannot recover a lost password.'))
-      + '</li></ul><p class="settings-field-note" id="teamExportPassHint">' + escapeHtml(jt('settings.team.export.passwordHint', 'The password needs at least 10 characters.')) + '</p><div class="team-set-inline">'
+      + '</li></ul><p class="settings-field-note" id="teamExportPassHint">' + escapeHtml(jt('settings.team.export.passwordHint', 'The password needs at least 10 characters.')) + '</p><div class="team-modal-form">'
       + input({ id: 'teamExportPass', type: 'password', maxLength: 1024, dataset: SECRET, describedBy: 'teamExportPassHint', ariaLabel: jt('settings.team.export.password', 'Password for the backup'), placeholder: jt('settings.team.export.password', 'Password for the backup') })
       + input({ id: 'teamExportPass2', type: 'password', maxLength: 1024, dataset: SECRET, ariaLabel: jt('settings.team.export.again', 'The same password again'), placeholder: jt('settings.team.export.again', 'The same password again') })
-      + '</div><div class="team-set-after">' + view.button(vm, 'export-go', jt('settings.team.export.go', 'Choose a folder and export'), { variant: 'primary', busyKey: 'export' })
-      + view.button(vm, 'export-cancel', jt('settings.team.cancel', 'Cancel'), { busyKey: 'export-cancel', ids: { teamId: where } }) + '</div>' + view.note(vm.errors.export) + '</div>';
+      + '</div>' + view.note(vm.errors.export) + '</div>';
+    const leadAction = where === 'delete' && !ui.exporting
+      ? m.action('back', jt('settings.team.export.back', 'Back'), { busyKey: 'export-cancel' })
+      : m.action('cancel', jt('settings.team.cancel', 'Cancel'), { busyKey: 'export-cancel' });
+    return {
+      key: 'lifecycle-export',
+      wide: true,
+      title: jt('settings.team.export.row', 'Export this team'),
+      bodyHtml,
+      actions: [leadAction, m.action('export-go', jt('settings.team.export.go', 'Choose a folder and export'), { variant: 'primary', busyKey: 'export' })],
+      initialFocus: 'field',
+      submitAction: 'export-go',
+      canClose: () => !ui.exporting,
+      onAction: (id) => {
+        if (id === 'export-go') { void exportTeam(ctx); return true; }
+        if (id === 'back') { if (!ui.exporting) { ui.exportOpen = ''; ctx.render(); } return true; }
+        if (id === 'cancel' && ui.exporting) { void stopExport(ctx); return true; }
+      },
+      onClose: (reason) => {
+        if (ui.exporting) return false;
+        ui.exportOpen = '';
+        if (where === 'delete' && reason === 'escape') { ctx.render(); return false; }
+        if (where === 'delete') ctx.setConfirm('');
+        ctx.render();
+      },
+      restoreFocus: m.focusAny(where === 'delete'
+        ? ['[data-team-action="del-open"]', '#teamGroup-delete']
+        : ['[data-team-group="ownership"] [data-team-action="export-open"]', '#teamGroup-ownership']),
+    };
   }
 
   function exportedNote() {
@@ -128,7 +155,7 @@
     return view.note(jt('settings.team.export.done', 'Exported to {folder} ({size}). To bring the team back later: Settings, Team, Host a team, Restore a team from a backup.', { folder: ui.exported.folder, size: sizeText(ui.exported.bytes) }));
   }
 
-  function deleteConfirm(vm, data, { old = null } = {}) {
+  function deleteSpec(vm, data, ctx, m, { old = null } = {}) {
     const host = data.host;
     const team = old ? (old.team_name || words.teamName(null)) : host.team_name;
     const busyKey = old ? 'old-del:' + old.id : 'del';
@@ -136,28 +163,40 @@
     const lead = old ? jt('settings.team.del.oldLead', 'This deletes what the old team left on this PC. Nothing goes to a trash. It cannot be undone.')
       : jt('settings.team.del.lead', 'This deletes it from this PC and for everyone in it. Nothing goes to a trash. It can only be brought back from a backup you export first.');
     const running = !old && ui.inv ? (ui.inv.busy || []).map((b) => p(jt('settings.team.del.busy', 'Jenny is writing a reply in {project} right now (“{conversation}”). It is cut off.', b))).join('') : '';
-    let exportHtml;
-    if (old) exportHtml = p(jt('settings.team.del.oldExport', 'Its project files are still on this PC: use Show files to copy them out first. Its key is missing, so no export can bring this team back.'));
-    else if (ui.exportOpen === 'delete') exportHtml = exportForm(vm, team, 'delete');
-    else {
-      const first = jt('settings.team.del.exportFirst', 'Export a copy first…');
-      const noKey = keyLost(host) ? jt('settings.team.export.keyLost', 'The team’s key is missing, so no export can be made.') : '';
-      exportHtml = exportedNote() || ('<div class="team-set-after">' + view.button(vm, 'export-open', first, { ids: { teamId: 'delete' }, disabled: Boolean(noKey) || hostBusy(host), ...why(first, noKey) }) + '</div>');
-    }
+    const first = jt('settings.team.del.exportFirst', 'Export a copy first…');
+    const noKey = keyLost(host) ? jt('settings.team.export.keyLost', 'The team’s key is missing, so no export can be made.') : '';
+    const exportHtml = old
+      ? p(jt('settings.team.del.oldExport', 'Its project files are still on this PC: use Show files to copy them out first. Its key is missing, so no export can bring this team back.'))
+      : exportedNote() || ('<div class="team-set-after">' + view.button(vm, 'export-open', first, { ids: { teamId: 'delete' }, disabled: Boolean(noKey) || hostBusy(host), ...why(first, noKey) }) + '</div>');
     const named = !old || old.team_name !== null;
     const ready = ui.inv !== null || ui.invFailed;
     const matches = ui.typed === (named ? team : OLD_CONFIRM_WORD);
-    const ids = old ? { teamId: old.id } : {};
     const typeText = named ? jt('settings.team.del.type', 'Type the team’s name, {team}, to confirm.', { team })
       : jt('settings.team.del.oldUnnamed', 'This old team’s name could not be read. Type {word} to confirm.', { word: OLD_CONFIRM_WORD });
     const deleting = busy || (!old && host && host.operation === 'hostDelete');
+    const actionId = old ? 'old-del-go' : 'del-go';
     const typeRow = '<div class="team-del__type"><label for="teamDeleteName">' + escapeHtml(typeText) + '</label>'
-      + input({ id: 'teamDeleteName', value: ui.typed, ariaLabel: named ? jt('settings.team.del.typeLabel', 'The team’s name') : typeText, maxLength: NAME_FIELD_MAX, disabled: busy || !ready })
-      + view.button(vm, old ? 'old-del-go' : 'del-go', deleting ? jt('settings.team.del.deleting', 'Deleting…') : jt('settings.team.del.go', 'Delete team and files'), { variant: 'danger', ids, busyKey, disabled: !matches || !ready || hostBusy(host) })
-      + view.button(vm, 'confirm-cancel', jt('settings.team.cancel', 'Cancel'), { busyKey }) + '</div>';
-    return '<div class="team-set-confirm team-del" role="group" aria-label="' + escapeHtml(jt('settings.team.del.row', 'Delete this team')) + '">'
-      + '<p class="team-del__lead"><strong>' + escapeHtml(jt('settings.team.del.ask', 'Delete {team}?', { team })) + '</strong> ' + escapeHtml(lead) + '</p>'
-      + running + whatGoes(data, Boolean(old)) + kept(Boolean(old)) + exportHtml + typeRow + view.note(vm.errors[old ? 'old:' + old.id : 'delete']) + '</div>';
+      + input({ id: 'teamDeleteName', value: ui.typed, ariaLabel: named ? jt('settings.team.del.typeLabel', 'The team’s name') : typeText, maxLength: NAME_FIELD_MAX, disabled: busy || !ready }) + '</div>';
+    return {
+      key: old ? 'lifecycle-old-del:' + old.id : 'lifecycle-delete',
+      wide: true,
+      tone: 'danger',
+      title: jt('settings.team.del.ask', 'Delete {team}?', { team }),
+      summary: lead,
+      bodyHtml: '<div class="team-del">' + running + whatGoes(data, Boolean(old)) + kept(Boolean(old)) + exportHtml + typeRow + view.note(vm.errors[old ? 'old:' + old.id : 'delete']) + '</div>',
+      actions: [m.cancel(busyKey), m.action(actionId, deleting ? jt('settings.team.del.deleting', 'Deleting…') : jt('settings.team.del.go', 'Delete team and files'), { variant: 'primary', busyKey, disabled: !matches || !ready || hostBusy(host) })],
+      initialFocus: 'cancel',
+      submitAction: actionId,
+      canClose: () => !busy,
+      onAction: (id) => {
+        if (id === 'del-go' && !old) { if (host && ui.typed === host.team_name) void remove(ctx, host.team_name); return true; }
+        if (id === 'old-del-go' && old) { void removeOld(ctx, old.id); return true; }
+      },
+      onClose: () => { ui.exportOpen = ''; ctx.setConfirm(''); ctx.render(); },
+      restoreFocus: m.focusAny(old
+        ? ['[data-team-action="old-del"][data-team-id="' + m.escAttr(old.id) + '"]', '[data-team-action="old-del"]', '[data-team-action="del-open"]', '#teamGroup-delete']
+        : ['[data-team-action="del-open"]', '#teamGroup-host', '#teamGroup-delete', '.settings-group-heading']),
+    };
   }
 
   /** The Delete group: this team (owner, or its key lost) and each old team set aside here. */
@@ -170,7 +209,6 @@
       html += view.fieldRow('teamDeleteRow', jt('settings.team.del.row', 'Delete this team'),
         jt('settings.team.del.help', 'Deletes {team} for everyone: its members, messages, shared projects and their files on this PC. It cannot be undone.', { team: host.team_name }),
         view.button(vm, 'del-open', host.operation === 'hostDelete' ? jt('settings.team.del.deleting', 'Deleting…') : jt('settings.team.del.open', 'Delete team…'), { busyKey: 'del', disabled: hostBusy(host) }));
-      if (vm.confirm === 'delete') html += deleteConfirm(vm, data);
     }
     for (const old of olds) {
       const name = old.team_name || words.teamName(null);
@@ -180,37 +218,93 @@
           { date: dateText(old.set_aside_at), projects: jtn('settings.team.del.projectCount', old.projects, {}, '{count} project', '{count} projects'), size: sizeText(old.bytes) }),
         '<div class="team-set-inline">' + view.button(vm, 'old-show', jt('settings.team.old.show', 'Show files'), { ids, busyKey: 'old-show:' + old.id })
         + view.button(vm, 'old-del', jt('settings.team.old.delete', 'Delete…'), { ids, busyKey: 'old-del:' + old.id, disabled: hostBusy(host) }) + '</div>');
-      if (vm.confirm === 'old-del:' + old.id) html += deleteConfirm(vm, data, { old });
-      else html += view.note(vm.errors['old:' + old.id]);
+      if (vm.confirm !== 'old-del:' + old.id) html += view.note(vm.errors['old:' + old.id]);
     }
     return view.group('delete', jt('settings.team.del.heading', 'Delete'), { body: html });
   }
 
   // ------------------------------------------------------------- lost key, export, restore
 
-  function restoreRow(vm, data, { lost = false } = {}) {
+  function restoreSpec(vm, data, ctx, m, { lost = false } = {}) {
     const team = data.host && data.host.team_name;
     const label = lost ? jt('settings.team.restore.lostRow', 'Restore from a backup') : jt('settings.team.restore.row', 'Restore a team from a backup');
-    const help = lost ? jt('settings.team.restore.lostHelp', 'If you exported {team} before its key went missing, the backup brings it back with its key. What {team} left on this PC is set aside first, not deleted.', { team })
-      : jt('settings.team.restore.help', 'Brings back a team you exported from Jenny, with its members, messages and projects.');
     const busyHost = hostBusy(data.host);
-    let html = view.fieldRow('teamRestoreRow', label, help, view.button(vm, 'restore-open', jt('settings.team.restore.open', 'Restore…'), { busyKey: 'restore', disabled: busyHost }));
-    if (vm.confirm !== 'restore') return html;
     const picked = ui.picked ? '<span class="team-set-person__fact">' + escapeHtml(ui.picked.file_name + ' · ' + sizeText(ui.picked.size)) + '</span>' : '';
     let notYet = '';
     if (!ui.picked) notYet = jt('settings.team.reason.restoreNoFile', 'Choose the backup file first.');
     else if (lost && ui.restoreTyped !== team) notYet = jt('settings.team.restore.typeFirst', 'Type the team’s name first.');
     const go = jt('settings.team.restore.go', 'Restore team');
-    html += '<div class="team-set-confirm" role="group" aria-label="' + escapeHtml(label) + '">'
-      + p(lost ? jt('settings.team.restore.lostLead', 'Choose the backup file and type its password. {team} comes back on this PC as it was when you exported it, with its key. What it left here since then is set aside, not deleted. Members who still have the team in their Jenny reconnect by themselves.', { team })
-        : jt('settings.team.restore.lead', 'Choose the backup file and type its password. The team comes back on this PC as it was when you exported it. Members who still have the team in their Jenny reconnect by themselves; anyone who removed it needs a new invite.'))
-      + '<div class="team-set-inline">' + view.button(vm, 'restore-pick', jt('settings.team.restore.pick', 'Choose backup file…'), { busyKey: 'restore' }) + picked + '</div>'
-      + (lost ? '<div class="team-del__type"><label for="teamRestoreName">' + escapeHtml(jt('settings.team.del.type', 'Type the team’s name, {team}, to confirm.', { team })) + '</label>'
-        + input({ id: 'teamRestoreName', value: ui.restoreTyped, ariaLabel: jt('settings.team.del.typeLabel', 'The team’s name'), maxLength: NAME_FIELD_MAX }) + '</div>' : '')
-      + '<div class="team-set-after">' + input({ id: 'teamRestorePass', type: 'password', maxLength: 1024, dataset: SECRET, ariaLabel: jt('settings.team.export.password', 'Password for the backup'), placeholder: jt('settings.team.export.password', 'Password for the backup') })
-      + view.button(vm, 'restore-go', go, { variant: 'primary', busyKey: 'restore', disabled: Boolean(notYet) || busyHost, ...why(go, notYet) })
-      + view.button(vm, 'confirm-cancel', jt('settings.team.cancel', 'Cancel'), { busyKey: 'restore' }) + '</div>' + view.note(vm.errors.restore) + '</div>';
-    return html;
+    return {
+      key: 'lifecycle-restore',
+      wide: true,
+      title: label,
+      summary: lost ? jt('settings.team.restore.lostLead', 'Choose the backup file and type its password. {team} comes back on this PC as it was when you exported it, with its key. What it left here since then is set aside, not deleted. Members who still have the team in their Jenny reconnect by themselves.', { team })
+        : jt('settings.team.restore.lead', 'Choose the backup file and type its password. The team comes back on this PC as it was when you exported it. Members who still have the team in their Jenny reconnect by themselves; anyone who removed it needs a new invite.'),
+      bodyHtml: '<div class="team-modal-form"><div class="team-set-inline">' + view.button(vm, 'restore-pick', jt('settings.team.restore.pick', 'Choose backup file…'), { busyKey: 'restore' }) + picked + '</div>'
+        + (lost ? '<div class="team-del__type"><label for="teamRestoreName">' + escapeHtml(jt('settings.team.del.type', 'Type the team’s name, {team}, to confirm.', { team })) + '</label>'
+          + input({ id: 'teamRestoreName', value: ui.restoreTyped, ariaLabel: jt('settings.team.del.typeLabel', 'The team’s name'), maxLength: NAME_FIELD_MAX }) + '</div>' : '')
+        + input({ id: 'teamRestorePass', type: 'password', maxLength: 1024, dataset: SECRET, ariaLabel: jt('settings.team.export.password', 'Password for the backup'), placeholder: jt('settings.team.export.password', 'Password for the backup') })
+        + '</div>' + view.note(vm.errors.restore),
+      actions: [m.cancel('restore'), m.action('restore-go', go, { variant: 'primary', busyKey: 'restore', disabled: Boolean(notYet) || busyHost, ...why(go, notYet) })],
+      initialFocus: !lost && !ui.picked ? '[data-team-action="restore-pick"]' : 'field',
+      submitAction: 'restore-go',
+      canClose: () => !vm.isBusy('restore'),
+      onAction: (id) => { if (id === 'restore-go') { void restore(ctx); return true; } },
+      restoreFocus: m.focusAny(['[data-team-action="restore-open"]', '#teamGroup-host', '#teamGroup-lostkey']),
+    };
+  }
+
+  function newTeamSpec(vm, data, ctx, m) {
+    const team = data.host && data.host.team_name;
+    const label = jt('settings.team.lost.new', 'Start a new team');
+    return {
+      key: 'lifecycle-new-team',
+      wide: true,
+      title: jt('settings.team.lost.ask', 'Start a new team on this PC?'),
+      bodyHtml: '<ul>' + [
+        jt('settings.team.lost.askKey', 'It gets a new key and starts with only you in it. Nobody is moved over: you invite people again.'),
+        jt('settings.team.lost.askOld', '{team} cannot be started again without its key. Its members see it as offline.', { team }),
+        jt('settings.team.lost.askAside', 'What {team} left on this PC (its messages, projects and files) is set aside, not deleted. You delete it yourself when you are ready.', { team }),
+      ].map((t) => '<li>' + escapeHtml(t) + '</li>').join('') + '</ul><div class="team-modal-form">'
+        + input({ id: 'teamStartNewName', value: ui.newName, maxLength: 40, ariaLabel: jt('settings.team.lost.newName', 'New team’s name'), placeholder: jt('settings.team.lost.newName', 'New team’s name') })
+        + '</div>' + view.note(vm.errors.lostkey),
+      actions: [m.cancel('new'), m.action('new-go', label, { variant: 'primary', busyKey: 'new' })],
+      initialFocus: 'field',
+      submitAction: 'new-go',
+      canClose: () => !vm.isBusy('new'),
+      onAction: (id) => { if (id === 'new-go') { void startNew(ctx); return true; } },
+      restoreFocus: m.focusAny(['[data-team-action="new-open"]', '#teamGroup-lostkey']),
+    };
+  }
+
+  function modalSpec(vm, data, ctx, m) {
+    const host = data.host;
+    const owner = Boolean(vm.hosted && vm.hosted.owner);
+    const lost = keyLost(host);
+    const mayDelete = Boolean(host && host.deployed && (lost || owner || (vm.stoppedHere && host.owner === true)));
+    if (ui.exportOpen) {
+      const where = ui.exportOpen;
+      const valid = where === 'row' ? (owner || ui.exporting) : (where === 'delete' && vm.confirm === 'delete' && (mayDelete || ui.exporting));
+      if (!valid) ui.exportOpen = '';
+      else return exportSpec(vm, host && host.team_name, where, ctx, m);
+    }
+    if (vm.confirm === 'delete' && mayDelete) return deleteSpec(vm, data, ctx, m);
+    if ((vm.confirm || '').startsWith('old-del:')) {
+      const id = vm.confirm.slice('old-del:'.length);
+      const old = ((host && host.old_teams) || []).find((o) => o.id === id);
+      if (old) return deleteSpec(vm, data, ctx, m, { old });
+    }
+    if (vm.confirm === 'restore' && (vm.showHost || lost)) return restoreSpec(vm, data, ctx, m, { lost });
+    if (vm.confirm === 'new-team' && lost) return newTeamSpec(vm, data, ctx, m);
+    return null;
+  }
+
+  function restoreRow(vm, data, { lost = false } = {}) {
+    const team = data.host && data.host.team_name;
+    const label = lost ? jt('settings.team.restore.lostRow', 'Restore from a backup') : jt('settings.team.restore.row', 'Restore a team from a backup');
+    const help = lost ? jt('settings.team.restore.lostHelp', 'If you exported {team} before its key went missing, the backup brings it back with its key. What {team} left on this PC is set aside first, not deleted.', { team })
+      : jt('settings.team.restore.help', 'Brings back a team you exported from Jenny, with its members, messages and projects.');
+    return view.fieldRow('teamRestoreRow', label, help, view.button(vm, 'restore-open', jt('settings.team.restore.open', 'Restore…'), { busyKey: 'restore', disabled: hostBusy(data.host) }));
   }
 
   function lostKeyGroup(vm, data) {
@@ -220,34 +314,21 @@
     const copy = host.key === 'set_aside'
       ? jt('settings.team.lost.copyAside', 'Jenny’s saved credentials file was damaged, and the key that proves this PC is {team} was in it. Jenny kept the damaged file in its data folder, with a name starting secure-state.json.corrupt. Without the key nobody can start this team. Nothing was deleted.', { team })
       : jt('settings.team.lost.copy', 'The key that proves this PC is {team} is missing. Without the key nobody can start this team. Nothing was deleted.', { team });
-    let body = view.fieldRow('teamKeyBackRow', jt('settings.team.lost.back', 'Put the key back'),
+    const body = view.fieldRow('teamKeyBackRow', jt('settings.team.lost.back', 'Put the key back'),
       jt('settings.team.lost.backHelp', 'If you have a backup of Jenny’s data folder from before the key went missing, restore it and restart Jenny. The team then starts as before.'), '')
       + view.fieldRow('teamNewTeamRow', jt('settings.team.lost.new', 'Start a new team'),
         jt('settings.team.lost.newHelp', 'A new team with a new key on this PC. Nobody is moved over. What {team} left here is set aside until you delete it.', { team }),
-        view.button(vm, 'new-open', jt('settings.team.lost.newOpen', 'Start a new team…'), { busyKey: 'new', disabled: hostBusy(host) }));
-    if (vm.confirm === 'new-team') {
-      const label = jt('settings.team.lost.new', 'Start a new team');
-      body += '<div class="team-set-confirm" role="group" aria-label="' + escapeHtml(label) + '">' + p(jt('settings.team.lost.ask', 'Start a new team on this PC?')) + '<ul>' + [
-        jt('settings.team.lost.askKey', 'It gets a new key and starts with only you in it. Nobody is moved over: you invite people again.'),
-        jt('settings.team.lost.askOld', '{team} cannot be started again without its key. Its members see it as offline.', { team }),
-        jt('settings.team.lost.askAside', 'What {team} left on this PC (its messages, projects and files) is set aside, not deleted. You delete it yourself when you are ready.', { team }),
-      ].map((t) => '<li>' + escapeHtml(t) + '</li>').join('') + '</ul><div class="team-set-inline">'
-        + input({ id: 'teamStartNewName', value: ui.newName, maxLength: 40, ariaLabel: jt('settings.team.lost.newName', 'New team’s name'), placeholder: jt('settings.team.lost.newName', 'New team’s name') })
-        + view.button(vm, 'new-go', label, { variant: 'primary', busyKey: 'new' }) + view.button(vm, 'confirm-cancel', jt('settings.team.cancel', 'Cancel'), { busyKey: 'new' }) + '</div></div>';
-    }
-    body += restoreRow(vm, data, { lost: true }) + view.note(vm.errors.lostkey);
+        view.button(vm, 'new-open', jt('settings.team.lost.newOpen', 'Start a new team…'), { busyKey: 'new', disabled: hostBusy(host) }))
+      + restoreRow(vm, data, { lost: true }) + (vm.confirm === 'new-team' ? '' : view.note(vm.errors.lostkey));
     return view.group('lostkey', jt('settings.team.lost.heading', 'This team’s key is missing'), { copy, body });
   }
 
   /** The standing Export row (Ownership and shutdown). */
   function exportRow(vm, data) {
-    const team = data.host && data.host.team_name;
-    let html = view.fieldRow('teamExportRow', jt('settings.team.export.row', 'Export this team'),
+    const html = view.fieldRow('teamExportRow', jt('settings.team.export.row', 'Export this team'),
       jt('settings.team.export.help', 'A readable copy of its files and your messages, and a password-locked backup that can bring the whole team back.'),
       view.button(vm, 'export-open', jt('settings.team.export.open', 'Export…'), { ids: { teamId: 'row' }, busyKey: 'export', disabled: hostBusy(data.host) }));
-    if (ui.exportOpen === 'row') html += exportForm(vm, team, 'row');
-    else if (vm.confirm !== 'delete') html += exportedNote();
-    return html;
+    return ui.exportOpen !== 'row' && vm.confirm !== 'delete' ? html + exportedNote() : html;
   }
 
   /** The one line at the top after a delete or a restore, or ''. */
@@ -343,17 +424,22 @@
   async function exportTeam(ctx) {
     const password = ctx.secret('teamExportPass');
     if (password !== ctx.secret('teamExportPass2')) { ctx.setNote('export', jt('settings.team.export.mismatch', 'The two passwords are not the same.')); ctx.render(); return; }
+    const cur = ui;
     let cancelled = false;
     const answer = await ctx.run('export', 'export', async () => {
-      Object.assign(ui, { exporting: true, stopAsked: false });
+      Object.assign(cur, { exporting: true, stopAsked: false });
+      ctx.render();
       try {
         const a = await ctx.call('hostExport', { password });
         cancelled = Boolean(a && a.error && a.error.reason === 'team_export_cancelled');
         return cancelled ? { ok: false } : a;
-      } finally { ui.exporting = false; }
+      } finally { cur.exporting = false; }
     });
     // Stopped by Cancel: main removed what it wrote. A closed folder picker says nothing.
-    if (cancelled) { ctx.setNote('export', ui.stopAsked ? jt('settings.team.export.cancelled', 'Export cancelled. Nothing was kept.') : ''); ctx.render(); return; }
+    if (cancelled) {
+      if (cur === ui) { ctx.setNote('export', ui.stopAsked ? jt('settings.team.export.cancelled', 'Export cancelled. Nothing was kept.') : ''); ctx.render(); }
+      return;
+    }
     if (!answer) return;
     ui.exported = { folder: answer.folder, bytes: answer.bytes, leftOut: answer.backup_left_out === true };
     ui.exportOpen = '';
@@ -409,23 +495,6 @@
     await ctx.refreshAll();
   }
 
-  // Closes the export form and puts focus back on the button that opened it.
-  function closeExport(ctx, where, doc) {
-    ui.exportOpen = '';
-    ctx.render();
-    const opener = doc.querySelector('[data-team-action="export-open"][data-team-id="' + where + '"]');
-    if (opener) opener.focus({ preventScroll: true });
-  }
-
-  // Escape inside the export form closes it (and nothing around it); true when it did.
-  function onEscape(event, ctx) {
-    const form = event.target.closest && event.target.closest('[data-team-export-form]');
-    if (!form) return false;
-    if (ui.exporting) return true; // the form holds the only Cancel of a running export
-    closeExport(ctx, form.getAttribute('data-team-export-form'), form.ownerDocument);
-    return true;
-  }
-
   function onClick(event, ctx) {
     const button = event.target.closest && event.target.closest('[data-team-action]');
     if (!button || button.disabled) return false;
@@ -438,7 +507,7 @@
       case 'old-del-go': void removeOld(ctx, teamId); return true;
       case 'old-show': void ctx.run('old-show:' + teamId, 'old:' + teamId, () => ctx.call('hostOldShow', { set_aside_id: teamId })); return true;
       case 'export-open': ui.exportOpen = teamId; ui.exported = null; ctx.setNote('export', ''); ctx.render(); return true;
-      case 'export-cancel': if (ui.exporting) void stopExport(ctx); else closeExport(ctx, teamId, button.ownerDocument); return true;
+      case 'export-cancel': if (ui.exporting) void stopExport(ctx); else { ui.exportOpen = ''; ctx.render(); } return true;
       case 'export-go': void exportTeam(ctx); return true;
       case 'new-open': ui.newName = ''; ctx.setConfirm('new-team'); ctx.render(); return true;
       case 'new-go': void startNew(ctx); return true;
@@ -466,5 +535,5 @@
 
   function reset() { ui = fresh(); asked += 1; }
 
-  return { lostKeyGroup, deleteGroup, exportRow, restoreRow, banner, status, hostStatus, keyLost, hostBusy, onClick, onEscape, onInput, reset };
+  return { lostKeyGroup, deleteGroup, exportRow, restoreRow, modalSpec, banner, status, hostStatus, keyLost, hostBusy, onClick, onInput, reset };
 });

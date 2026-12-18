@@ -140,6 +140,7 @@
   --z-popover: 70;
   --z-toast: 75;
   --z-overlay: 80;
+  --z-tooltip: 88;
   --z-boot-curtain: 90;
   --z-window-controls: 95;
   --sidebar-width: 320px;
@@ -230,26 +231,18 @@
   --transition-emphasis: var(--motion-duration-emphasis) var(--motion-ease-emphasis);
   --focus-outline: rgba(122, 139, 255, 0.68);
   --surface-body-background:
-    radial-gradient(circle at 48% 46%, rgba(31, 42, 102, 0.2), rgba(11, 13, 20, 0) 26%),
-    radial-gradient(circle at 52% 62%, rgba(21, 236, 255, 0.05), rgba(11, 13, 20, 0) 21%),
     #0b0d14;
   --surface-shell-background:
-    linear-gradient(180deg, rgba(24, 25, 38, 0.98), rgba(12, 13, 20, 0.98)),
-    var(--bg-base);
-  --surface-titlebar-background: linear-gradient(90deg, rgba(29, 31, 46, 0.98), rgba(20, 21, 33, 0.98));
+    #0b0d14;
+  --surface-titlebar-background: #191c29;
   --surface-sidebar-background:
-    linear-gradient(180deg, rgba(23, 27, 40, 0.98), rgba(15, 18, 29, 0.98)),
-    var(--bg-sidebar);
+    #191c29;
   --surface-main-stage-background:
-    radial-gradient(circle at 48% 44%, rgba(38, 43, 94, 0.1), rgba(11, 13, 20, 0) 26%),
-    radial-gradient(circle at 50% 88%, rgba(67, 103, 255, 0.08), rgba(11, 13, 20, 0) 22%),
-    linear-gradient(180deg, #0d1018, #090c13 78%);
+    #0b0d14;
   --surface-main-stage-overlay:
-    linear-gradient(90deg, rgba(103, 118, 255, 0.03), rgba(0, 0, 0, 0) 16%, rgba(0, 0, 0, 0) 84%, rgba(18, 233, 255, 0.026)),
-    radial-gradient(circle at 50% 66%, rgba(255, 255, 255, 0.018), rgba(255, 255, 255, 0) 36%);
+    none;
   --surface-main-stage-glow:
-    radial-gradient(circle at 50% 55%, rgba(109, 130, 255, 0.07), rgba(11, 13, 20, 0) 22%),
-    radial-gradient(circle at 50% 96%, rgba(109, 130, 255, 0.08), rgba(11, 13, 20, 0) 18%);
+    none;
   --surface-card-background:
     linear-gradient(180deg, rgba(28, 31, 44, 0.9), rgba(20, 22, 33, 0.96)),
     radial-gradient(circle at top left, rgba(98, 144, 255, 0.08), transparent 58%);
@@ -272,6 +265,13 @@
    * hex in all 11 palettes) so toasts theme with zero per-palette
    * declarations; tone lives on the mark, not the surface. */
   --surface-toast-background: color-mix(in srgb, var(--bg-surface) 93%, var(--text-primary));
+  /* One opaque, gradient-free tooltip fill for every palette (light-dark
+   * resolves via each palette's declared color-scheme with zero per-palette
+   * declarations; TOOLTIPS_SPEC_2026-12-17 D1 A). */
+  --surface-tooltip-background: light-dark(
+    color-mix(in srgb, var(--bg-surface) 92%, #ffffff),
+    color-mix(in srgb, var(--bg-surface) 88%, var(--text-primary))
+  );
   /* Command palette dialog. Same derivation (and same zero-per-palette
    * rationale) as the toast fill above — one flat opaque surface that themes
    * with every palette rather than a card gradient. */

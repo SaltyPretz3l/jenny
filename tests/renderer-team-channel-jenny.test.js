@@ -356,7 +356,9 @@ function promoteSetup(h, { c = ctxOf(), answer = { ok: true, session_id: 'sess_n
   box = jenny.createThreadJenny({ scroll, chat: { jennyFrame: () => null }, teamId: OTHER, channelId: 'chan_project_site', rootId: ROOT, ctx, writes, rootText: () => rootText, redraw: draw });
   draw();
   const q = (selector) => scroll.querySelector(selector);
-  return { h, scroll, calls, opened, box, draw, q, field: () => q('.team-promote .inv-text-field-control'), create: () => q('[data-jenny-act="promote-create"]'), more: () => q('.team-steps__more') };
+  const modal = (selector) => h.modal(selector);
+  if (Array.isArray(h.cleanups)) h.cleanups.push(() => box.dispose());
+  return { h, scroll, calls, opened, box, draw, q, modal, field: () => modal('[data-jenny-field="title"]'), create: () => modal('[data-step-modal-action="create"]'), more: () => q('.team-steps__more') };
 }
 
 test('Continue in Project Chat is on a reply for a project writer or admin only', (t) => {
@@ -371,19 +373,18 @@ test('Continue in Project Chat is on a reply for a project writer or admin only'
   assert.ok(promoteSetup(h, { c: ctxOf({ kind: 'team', project: null }) }).q('.team-jenny-foot'), 'the quiet line stays');
 });
 
-test('pressing Continue opens one group under the reply; Create sends the exact call and opens the new Project Chat', async (t) => {
+test('pressing Continue opens one modal while keeping the link mounted; Create sends the exact call and opens the new Project Chat', async (t) => {
   const h = env(t);
   const s = promoteSetup(h);
   s.more().click();
-  const group = s.q('.team-promote');
-  assert.equal(group.getAttribute('role'), 'group');
-  assert.equal(group.getAttribute('aria-label'), 'Continue in Project Chat');
-  assert.equal(s.more(), null, 'the button is swapped for the group');
-  assert.equal(strip(group.querySelector('.inv-text-field-label').textContent), 'New Project Chat in Site');
+  const dialog = s.modal('[role="dialog"][aria-modal="true"]');
+  assert.equal(dialog.querySelector('.inv-step-modal-title').textContent, 'Continue in Project Chat');
+  assert.ok(s.more() && s.q('[data-jenny-promote]') === null, 'the button stays visible in the row behind the modal');
+  assert.equal(strip(dialog.querySelector('.inv-text-field-label').textContent), 'New Project Chat in Site');
   assert.equal(s.field().value, '@Jenny why does it load twice?', 'the thread root’s first line, its mention shown by name');
   assert.equal(s.field().getAttribute('maxlength'), '200');
-  assert.equal(group.querySelector('.inv-text-field-hint').textContent, 'The thread goes in with names. Jenny starts only when someone asks her there.');
-  assert.deepEqual([...group.querySelectorAll('button')].map((b) => b.textContent), ['Create', 'Cancel']);
+  assert.equal(dialog.querySelector('.inv-text-field-hint').textContent, 'The thread goes in with names. Jenny starts only when someone asks her there.');
+  assert.deepEqual([...dialog.querySelectorAll('.inv-step-modal-actions button')].map((b) => b.textContent), ['Cancel', 'Create']);
   assert.ok(s.create().classList.contains('btn--primary'));
   assert.equal(s.h.window.document.activeElement, s.field(), 'the field has the focus');
   s.field().value = 'Palette loads twice';
@@ -393,11 +394,11 @@ test('pressing Continue opens one group under the reply; Create sends the exact 
   assert.deepEqual(s.calls, [{ method: 'chatPromote', payload: { channel_id: 'chan_project_site', root_id: ROOT, project_id: 'project_site', title: 'Palette loads twice',
     note: 'Continued in Project Chat: Palette loads twice' } }]);
   assert.deepEqual(s.opened, ['sess_new', 'project_site'], 'opened with the project, for a list that does not hold it yet');
-  assert.equal(s.q('.team-promote'), null, 'the group is gone');
-  assert.ok(s.more(), 'and Continue is back');
+  assert.equal(s.modal(), null, 'the modal is gone');
+  assert.ok(s.more(), 'and Continue is still there');
 });
 
-test('Create is busy while the call is out and sends once; a refusal keeps the group, the text and says why under the field', async (t) => {
+test('Create is busy while the call is out and sends once; a refusal keeps the modal, the text and says why under the field', async (t) => {
   let release = null;
   const h = env(t);
   const s = promoteSetup(h, { answer: () => new Promise((resolve) => { release = resolve; }) });
@@ -411,27 +412,27 @@ test('Create is busy while the call is out and sends once; a refusal keeps the g
   assert.equal(s.calls[0].payload.title.length, 200, 'a title is at most 200 characters');
   release(refusal);
   await flush();
-  assert.ok(s.q('.team-promote'), 'the group stays');
+  assert.ok(s.modal(), 'the modal stays');
   assert.equal(s.field().value.length, 200, 'with its text');
-  assert.equal(s.q('.team-promote__error').textContent, words.errorText(refusal.error));
+  assert.equal(s.modal('.team-promote__error').textContent, words.errorText(refusal.error));
   assert.equal(s.create().disabled, false);
   assert.deepEqual(s.opened, []);
 });
 
-test('Enter in the field creates, Escape cancels and stays inside the group; one group is open at a time', async (t) => {
+test('Enter in the field creates, Escape cancels and stays inside the modal; one dialog is open at a time', async (t) => {
   const two = [jmsg(), jmsg({ id: 'msg_k' })];
   const h = env(t);
   const s = promoteSetup(h, { messages: two });
   const buttons = () => [...s.scroll.querySelectorAll('.team-steps__more')];
   buttons()[0].click();
-  assert.equal(s.scroll.querySelectorAll('.team-promote').length, 1);
-  buttons()[0].click(); // the second reply's Continue (the first one's is swapped for the group)
-  assert.equal(s.scroll.querySelectorAll('.team-promote').length, 1, 'opening another closes the first');
-  assert.equal(s.scroll.querySelector('.team-promote').closest('.team-msg').dataset.messageId, 'msg_k');
-  assert.equal(buttons().length, 1, 'the first reply has its Continue back');
+  assert.equal(h.window.document.querySelectorAll('[role="dialog"]').length, 1);
+  buttons()[1].click();
+  assert.equal(h.window.document.querySelectorAll('[role="dialog"]').length, 1, 'opening another replaces the first');
+  assert.equal(buttons().length, 2, 'both Continue links stay mounted behind the modal');
   const esc = key(s.h, s.field(), 'Escape');
   assert.equal(esc.defaultPrevented, true, 'the thread column does not close for it');
-  assert.equal(s.q('.team-promote'), null);
+  assert.equal(s.modal(), null);
+  assert.equal(h.window.document.activeElement, buttons()[1], 'focus returns to the trigger');
   buttons()[1].click();
   key(s.h, s.field(), 'Enter');
   await flush();
@@ -531,8 +532,11 @@ test('the open thread follows the stream: her place in line, reading, her words 
   assert.equal(replying(h)[0].dataset.teamMsgAction, 'thread');
   chatPush(h, { ...STREAM, state: 'reading' });
   assert.equal(liveIn(h).querySelector('.team-live-line__label').textContent, 'Reading the thread');
-  chatPush(h, { ...STREAM, state: 'writing', text: '<img src=x onerror=boom()> so far' });
-  assert.equal(liveIn(h).querySelector('.team-jenny-live__text').textContent, '<img src=x onerror=boom()> so far');
+  chatPush(h, { ...STREAM, state: 'writing', text: '<img src=x onerror=boom()> **bold** `app.js`' });
+  assert.equal(liveIn(h).querySelector('.team-jenny-live__text').classList.contains('chat-bubble-markdown'), true);
+  assert.equal(liveIn(h).querySelector('.team-jenny-live__text strong').textContent, 'bold');
+  assert.equal(liveIn(h).querySelector('.team-jenny-live__text code').textContent, 'app.js');
+  assert.equal(liveIn(h).querySelector('.team-jenny-live__text').textContent, '<img src=x onerror=boom()> bold app.js');
   assert.equal(threadOf(h).querySelector('img'), null);
   assert.equal(liveIn(h).querySelector('.team-live-line__label').textContent, 'Writing…');
   chatPush(h, { ...STREAM, state: 'failed', reason: 'team_jenny_failed' });

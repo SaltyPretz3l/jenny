@@ -22,16 +22,32 @@ const INSTALLED = Symbol.for('jenny.ipcHandlerTiming');
 function installIpcHandlerTiming(ipcMainLike, { log = () => {}, now = Date.now, thresholdMs = SLOW_IPC_HANDLER_MS } = {}) {
   if (!ipcMainLike || typeof ipcMainLike.handle !== 'function' || ipcMainLike[INSTALLED]) return false;
   const handle = ipcMainLike.handle;
+  const inflightByChannel = new Map();
   ipcMainLike.handle = function timedHandle(channel, listener) {
     if (typeof listener !== 'function') return handle.call(this, channel, listener);
+    const channelName = String(channel).slice(0, 80);
     return handle.call(this, channel, function timedListener(...args) {
       const startedAt = now();
+      const concurrentCallers = (inflightByChannel.get(channelName) || 0) + 1;
+      inflightByChannel.set(channelName, concurrentCallers);
+      let settled = false;
       const report = () => {
+        if (settled) return;
+        settled = true;
+        const remaining = (inflightByChannel.get(channelName) || 1) - 1;
+        if (remaining <= 0) inflightByChannel.delete(channelName);
+        else inflightByChannel.set(channelName, remaining);
         const durationMs = now() - startedAt;
         if (durationMs <= thresholdMs) return;
         try {
           const level = syncMs >= BLOCKING_SYNC_MS || durationMs >= STALLED_HANDLER_MS ? 'WARN' : 'INFO';
-          log(level, 'ipc.handler_slow', { channel: String(channel).slice(0, 80), durationMs, syncMs });
+          log(level, 'ipc.handler_slow', {
+            channel: channelName,
+            durationMs,
+            syncMs,
+            asyncMs: Math.max(durationMs - syncMs, 0),
+            concurrentCallers,
+          });
         } catch (_error) { /* timing must never fail the handler */ }
       };
       let syncMs = 0;

@@ -64,7 +64,7 @@ test('the project menu: the project shown is the checked row of one closed set, 
   assert.equal(own.menu().getAttribute('role'), 'menu');
   assert.ok(own.menu().getAttribute('aria-label'), 'the menu is named');
   hide(own);
-  own.q('[data-board-id] [data-board-action="export"]').click();
+  own.q('[data-board-id] [data-board-action="menu"]').click();
   await own.flush();
   items(own).find((el) => el.textContent.trim() === 'Copy to a team project…').click();
   await own.flush();
@@ -168,10 +168,11 @@ test('a control the role does not allow is off with its reason as the title, the
   await K.pickTeam(m);
   await m.flush();
   const why = m.page.getTeamSource().whyNot('create');
-  const create = m.q('[data-board-action="new"]');
-  assert.deepEqual([create.disabled, create.title, create.textContent.trim()], [true, why, 'New board']);
-  const rename = m.q('[data-board-id] [data-board-action="rename"]');
-  assert.deepEqual([rename.disabled, rename.title], [true, m.page.getTeamSource().whyNot('rename')]);
+  const create = m.q('[data-wb-action="view:new-board"]');
+  assert.deepEqual([create.disabled, create.title, create.getAttribute('aria-label')], [true, why, 'New board']);
+  m.q('[data-board-id] [data-board-action="menu"]').click();
+  const rename = m.q('.inv-context-menu [data-value="rename"]');
+  assert.deepEqual([rename.disabled, m.doc.getElementById(rename.getAttribute('aria-describedby')).textContent], [true, m.page.getTeamSource().whyNot('rename')]);
 });
 
 test('the stylesheet of the team half has nothing that animates or transitions under reduced motion', () => {

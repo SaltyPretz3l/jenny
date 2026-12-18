@@ -16,6 +16,52 @@ _TOOL_FIELDS_BY_METHOD = {
     "tool.result": ("tool_input", "output", "metadata"),
 }
 _SAFE_TOKEN_RE = re.compile(r"[^a-zA-Z0-9_.-]+")
+_SENSITIVE_CONTENT_FIELDS = ("content", "file_content", "old_string", "new_string", "edits")
+_HIDDEN_TEXT = "[contents hidden: sensitive file]"
+
+
+def _links_to_sensitive_file(workspace_root: Path, raw_path: str) -> bool:
+    from sidecar.ai.tools.builtins.filesystem_common import is_sensitive_read
+
+    try:
+        real_root = workspace_root.resolve(strict=True)
+        full = Path(raw_path) if Path(raw_path).is_absolute() else real_root / raw_path
+        resolved = full.resolve(strict=False)
+        return is_sensitive_read(resolved, real_root, raw_path)
+    except OSError:
+        return False
+
+
+def _hide_sensitive_tool_input(value: Any, *, workspace_root: Path | None) -> Any:
+    """Row 214 S7: hide credential-file contents before any 64 KiB preview or disk spill."""
+    if not isinstance(value, dict):
+        return value
+    if not any(field in value for field in _SENSITIVE_CONTENT_FIELDS):
+        return value
+    paths = [
+        candidate.strip()
+        for key in ("path", "file_path")
+        if isinstance((candidate := value.get(key)), str) and candidate.strip()
+    ]
+    if not paths:
+        return value
+    from sidecar.ai.tools.builtins.filesystem_common import guard_enabled
+    from sidecar.ai.tools.sensitive_paths import is_sensitive_file_path
+
+    if not guard_enabled():
+        return value
+    sensitive = any(
+        is_sensitive_file_path(item)
+        or (workspace_root is not None and _links_to_sensitive_file(workspace_root, item))
+        for item in paths
+    )
+    if not sensitive:
+        return value
+    hidden = dict(value)
+    for field in _SENSITIVE_CONTENT_FIELDS:
+        if field in hidden:
+            hidden[field] = _HIDDEN_TEXT
+    return hidden
 
 
 def _clamp_max_inline_payload_bytes(value: Any) -> int:
@@ -73,14 +119,23 @@ class IpcPayloadExternalizer:
 
     root: Path
     max_inline_payload_bytes: int = DEFAULT_MAX_INLINE_PAYLOAD_BYTES
+    workspace_root: Path | None = None
 
     @classmethod
-    def from_config(cls, config: Any) -> "IpcPayloadExternalizer":
+    def from_config(
+        cls, config: Any, *, workspace_root: str | Path | None = None
+    ) -> "IpcPayloadExternalizer":
+        raw_workspace = (
+            str(workspace_root).strip()
+            if workspace_root is not None and str(workspace_root).strip()
+            else str(getattr(config, "tools_workspace_root", "") or "").strip()
+        )
         return cls(
             root=_default_ipc_payload_root(config),
             max_inline_payload_bytes=_clamp_max_inline_payload_bytes(
                 getattr(config, "max_inline_payload_bytes", DEFAULT_MAX_INLINE_PAYLOAD_BYTES)
             ),
+            workspace_root=Path(raw_workspace).expanduser() if raw_workspace else None,
         )
 
     def harden_tool_notification(
@@ -101,6 +156,9 @@ class IpcPayloadExternalizer:
             if field not in shaped:
                 continue
             value = shaped[field]
+            if field == "tool_input":
+                value = _hide_sensitive_tool_input(value, workspace_root=self.workspace_root)
+                shaped[field] = value
             size_bytes = _byte_size(value)
             if size_bytes <= self.max_inline_payload_bytes:
                 continue

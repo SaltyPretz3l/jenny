@@ -91,9 +91,20 @@ pub fn parse_duration(req: &Request) -> Result<u64, ProtoError> {
     req.u64_arg("duration_ms", 200, 100, 2000)
 }
 
-/// `hold_ms` of a key: 0 to 2000, default 0.
+/// `hold_ms` of a key or click: 0 to 2000, default 0.
 pub fn parse_hold(req: &Request) -> Result<u64, ProtoError> {
     req.u64_arg("hold_ms", 0, 0, 2000)
+}
+
+/// `hold_ms` of `input.click`: 0 to 2000, positive only for a single left click.
+pub fn parse_click_hold(req: &Request, button: Button, count: u32) -> Result<u64, ProtoError> {
+    let hold_ms = parse_hold(req)?;
+    if hold_ms > 0 && (button != Button::Left || count != 1) {
+        return Err(bad(
+            "hold_ms is only supported for a single left click (button left, count 1)",
+        ));
+    }
+    Ok(hold_ms)
 }
 
 fn notches(req: &Request, key: &str) -> Result<i32, ProtoError> {
@@ -226,6 +237,44 @@ mod tests {
             json!({"id":1,"op":"x","duration_ms":50}),
         )));
         is_bad(parse_hold(&req(json!({"id":1,"op":"x","hold_ms":2001}))));
+        assert_eq!(
+            parse_click_hold(
+                &req(json!({"id":1,"op":"input.click","hold_ms":500})),
+                Button::Left,
+                1
+            )
+            .unwrap(),
+            500
+        );
+        assert_eq!(
+            parse_click_hold(
+                &req(json!({"id":1,"op":"input.click","hold_ms":0})),
+                Button::Right,
+                2
+            )
+            .unwrap(),
+            0
+        );
+        is_bad(parse_click_hold(
+            &req(json!({"id":1,"op":"input.click","hold_ms":200})),
+            Button::Right,
+            1,
+        ));
+        is_bad(parse_click_hold(
+            &req(json!({"id":1,"op":"input.click","hold_ms":200})),
+            Button::Middle,
+            1,
+        ));
+        is_bad(parse_click_hold(
+            &req(json!({"id":1,"op":"input.click","hold_ms":200})),
+            Button::Left,
+            2,
+        ));
+        is_bad(parse_click_hold(
+            &req(json!({"id":1,"op":"input.click","hold_ms":2001})),
+            Button::Left,
+            1,
+        ));
     }
 
     #[test]

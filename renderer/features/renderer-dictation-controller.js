@@ -66,6 +66,12 @@
     for (let el = node && node.parentElement; el; el = el.parentElement) { const hit = el.querySelector(selector); if (hit) return hit; }
     return null;
   }
+  // Scope Team/custom composers to their own `.team-composer` / `[data-dictation-host]` so sibling composers
+  // (e.g. a channel composer beside an open thread composer) never grab each other's textarea or mic button.
+  function paired(node, selector) {
+    const host = node && typeof node.closest === 'function' ? node.closest('.team-composer, [data-dictation-host]') : null;
+    return host ? host.querySelector(selector) : near(node, selector);
+  }
   function isUsable(el) {
     return isComposerInput(el) && el.disabled !== true && el.readOnly !== true
       && typeof el.getClientRects === 'function' && el.getClientRects().length > 0;
@@ -131,14 +137,30 @@
       });
     }
 
+    function resolveTeamTarget(active) {
+      const teamView = documentRef && typeof documentRef.getElementById === 'function'
+        ? documentRef.getElementById('teamView')
+        : null;
+      if (!teamView) return null;
+      const scope = active && teamView.contains(active) && typeof active.closest === 'function'
+        ? active.closest('.team-thread, .team-col-thread, .team-main')
+        : null;
+      const candidates = [
+        ...(scope ? Array.from(scope.querySelectorAll('[data-dictation-target]')) : []),
+        ...Array.from(teamView.querySelectorAll('[data-dictation-target]')),
+      ];
+      return candidates.find((el) => isUsable(el)) || null;
+    }
+
     function resolveTarget(fromButton) {
       if (fromButton) {
         const composer = fromButton.closest && fromButton.closest('.composer');
-        const input = composer ? composer.querySelector('textarea.composer-input') : near(fromButton, '[data-dictation-target]');
+        const input = composer ? composer.querySelector('textarea.composer-input') : paired(fromButton, '[data-dictation-target]');
         return isUsable(input) ? input : null;
       }
       const active = documentRef.activeElement;
       if (isUsable(active)) return active;
+      if (state?.ui?.activeView === 'team') return resolveTeamTarget(active);
       const composition = getPaneComposition();
       if (composition && composition.getPaneCount?.() > 1 && composition.focusComposer?.() && isUsable(documentRef.activeElement)) {
         return documentRef.activeElement;
@@ -149,7 +171,7 @@
 
     function buttonFor(input) {
       const composer = input && input.closest && input.closest('.composer');
-      return composer ? composer.querySelector('.composer-dictate-button') : near(input, '[data-dictation-button]');
+      return composer ? composer.querySelector('.composer-dictate-button') : paired(input, '[data-dictation-button]');
     }
     function setPressed(pressed) {
       const button = buttonFor(target);

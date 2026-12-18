@@ -231,8 +231,8 @@ function pageHarness(t, { seed = [], projectsOf, project = { id: PROJECT, name: 
     names: () => [...doc.querySelectorAll('[data-board-id] .session-row__title-text')].map((el) => el.textContent),
     row: (name) => [...doc.querySelectorAll('[data-board-id]')].find((el) => el.getAttribute('data-board-name') === name),
     openName: () => doc.querySelector('[data-board-id].active')?.getAttribute('data-board-name') || '',
-    act: (row, action) => row.querySelector(`[data-board-action="${action}"]`),
-    button: (action) => doc.querySelector(`[data-board-list] > .board-list__new [data-board-action="${action}"]`),
+    act: (row, action) => (action === 'open' || action === 'menu' ? row.querySelector(`[data-board-action="${action}"]`) : (row.querySelector('[data-board-action="menu"]').click(), doc.querySelector(`.inv-context-menu [data-value="${action}"]`))),
+    button: (action) => (action === 'new' ? doc.querySelector('[data-board-action="new"], [data-wb-action="view:new-board"]') : doc.querySelector('[data-board-action="import"]')),
     editor: () => doc.querySelector('.inv-inline-title-editor'),
     async type(value, key = 'Enter') {
       const input = h.editor();
@@ -279,7 +279,7 @@ test('an empty project shows the empty list, a New board button and a hint in th
   assert.match(h.doc.querySelector('[data-board-empty]').textContent, /^Double-click to add a note, drop a file or picture here/);
   assert.equal(h.doc.querySelector('[data-board-note]').hidden, true);
   h.button('new').click(); await flush(); await h.type('Roadmap');
-  assert.deepEqual(h.names(), ['New board', 'Roadmap'], 'the second new board takes the typed name');
+  assert.deepEqual(h.names(), ['Roadmap', 'New board'], 'the second new board takes the typed name and sorts newest first');
 });
 
 test('create, open, rename in place, and a refused name shown inline with the field reopened', async (t) => {
@@ -287,15 +287,15 @@ test('create, open, rename in place, and a refused name shown inline with the fi
   await h.boardWith('First');
   await h.boardWith('Second');
   await h.start();
-  assert.equal(h.openName(), 'First');
-  h.act(h.row('Second'), 'open').click();
-  await flush();
   assert.equal(h.openName(), 'Second');
+  h.act(h.row('First'), 'open').click();
+  await flush();
+  assert.equal(h.openName(), 'First');
   h.act(h.row('Second'), 'rename').click();
   assert.ok(h.editor(), 'the name becomes a field');
   assert.equal(h.editor().maxLength, 200);
   await h.type('Renamed');
-  assert.deepEqual(h.names(), ['First', 'Renamed']);
+  assert.deepEqual(h.names(), ['Renamed', 'First']);
   assert.equal(h.editor(), null);
   h.act(h.row('Renamed'), 'rename').click();
   await h.type('bad\u0007name');
@@ -306,9 +306,9 @@ test('create, open, rename in place, and a refused name shown inline with the fi
   assert.equal(message.getAttribute('role'), 'alert');
   assert.match(message.textContent, /1 to 200 characters on one line/);
   assert.equal(h.editor().getAttribute('aria-describedby'), message.id);
-  assert.deepEqual(h.names(), ['First', 'Renamed'], 'nothing changed');
+  assert.deepEqual(h.names(), ['Renamed', 'First'], 'nothing changed');
   await h.type('Fixed');
-  assert.deepEqual(h.names(), ['First', 'Fixed']);
+  assert.deepEqual(h.names(), ['Fixed', 'First']);
   assert.equal(h.doc.querySelector('[data-board-rename-error]'), null);
   h.act(h.row('Fixed'), 'rename').click();
   await h.type('Fixed', 'Escape');
@@ -322,20 +322,20 @@ test('duplicate adds a copy and opens it; delete shows "Board deleted. Undo" and
   await h.start();
   h.act(h.row('Plan'), 'duplicate').click();
   await flush();
-  assert.deepEqual(h.names(), ['Plan', 'Other', 'Plan copy']);
+  assert.deepEqual(h.names(), ['Plan copy', 'Other', 'Plan']);
   assert.equal(h.openName(), 'Plan copy');
   assert.equal(h.cards().length, 1, 'the copy has the card');
   h.act(h.row('Plan copy'), 'delete').click();
   await flush();
-  assert.deepEqual(h.names(), ['Plan', 'Other']);
-  assert.equal(h.openName(), 'Plan', 'the next board opens');
+  assert.deepEqual(h.names(), ['Other', 'Plan']);
+  assert.equal(h.openName(), 'Other', 'the next board opens');
   assert.equal(h.toasts.length, 1);
   assert.equal(h.toasts[0].message, 'Board deleted.');
   assert.equal(h.toasts[0].actions[0].label, 'Undo');
   assert.equal(h.toasts[0].actions[0].kind, 'primary');
   h.toasts[0].actions[0].onClick();
   await flush();
-  assert.deepEqual(h.names(), ['Plan', 'Other', 'Plan copy']);
+  assert.deepEqual(h.names(), ['Plan copy', 'Other', 'Plan']);
   assert.equal(h.openName(), 'Plan copy', 'the board that was open is open again');
   assert.equal(plan.id.startsWith('board_'), true);
 });
@@ -391,7 +391,7 @@ test('a change from outside updates the list and the open board; one for another
   assert.deepEqual(h.names(), ['Plan']);
   await h.source.create({ projectId: PROJECT, name: 'From elsewhere' });
   await flush();
-  assert.deepEqual(h.names(), ['Plan', 'From elsewhere']);
+  assert.deepEqual(h.names(), ['From elsewhere', 'Plan']);
   assert.equal(h.openName(), 'Plan', 'the open board stays open');
   await h.source.apply({ boardId: board.id, batch: batchOf(board.id, [card(1, 'note', { text: 'Added outside' })], 'ext1') });
   await flush();
@@ -494,7 +494,7 @@ test('hostile board names and card text are text: no element, no script, nothing
   assert.equal(root.querySelector('script'), null);
   assert.equal(h.window.__pwned, undefined);
   assert.equal(h.row(evil).querySelector('.session-row__title-text').textContent, evil);
-  assert.ok(h.act(h.row(evil), 'delete').getAttribute('aria-label').includes(evil));
+  assert.ok(h.act(h.row(evil), 'menu').getAttribute('aria-label').includes(evil));
   assert.equal(h.cards().find((el) => el.getAttribute('data-card-kind') === 'note').querySelector('[data-card-text]').textContent, `${evil}\n${script}`);
   assert.equal(h.doc.querySelector('.inv-board-connectors text').textContent, script);
   await h.source.rename({ boardId: board.id, name: script });

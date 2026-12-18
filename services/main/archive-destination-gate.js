@@ -15,7 +15,9 @@ const { t } = require('../i18n-main');
 
 const PICK_TTL_MS = 10 * 60 * 1000;
 const MAX_PICKS = 16;
+const MAX_RESTORE_CANDIDATES = 64;
 const DESTINATION_NOT_CHOSEN = 'destination_not_chosen';
+const RESTORE_SOURCE_NOT_CHOSEN = 'restore_source_not_chosen';
 
 function createArchiveDestinationGate({
   dialogImpl = null,
@@ -28,6 +30,8 @@ function createArchiveDestinationGate({
 } = {}) {
   // sender slot -> { root, until }: the newest pick per sender, at most MAX_PICKS senders.
   const picks = new Map();
+  // JB-088: sender slot -> Map<normalizedArchivePath, until> of restore candidates main listed or picked.
+  const restoreCandidates = new Map();
   const identity = (value) => {
     const resolved = path.resolve(value);
     return platform === 'win32' ? resolved.toLowerCase() : resolved;
@@ -114,7 +118,61 @@ function createArchiveDestinationGate({
     return confirmed ? null : dataLifecycleResult('canceled', { destinationRoot: options.destinationRoot || '' });
   }
 
-  return { admit, chooseDestination, recordPick, size: () => picks.size };
+  // JB-088: record restore archive paths that main listed or picked for this sender.
+  function recordRestoreCandidates(slot, candidates) {
+    if (!Array.isArray(candidates) || !candidates.length) return;
+    const currentTime = now();
+    const existing = restoreCandidates.get(slot) || new Map();
+    for (const [key, until] of existing) {
+      if (until <= currentTime) existing.delete(key);
+    }
+    let added = false;
+    for (const entry of candidates) {
+      const candidatePath = typeof entry === 'string' ? entry : entry?.archivePath;
+      if (typeof candidatePath !== 'string' || !candidatePath || !path.isAbsolute(candidatePath)) continue;
+      const key = identity(candidatePath);
+      existing.delete(key);
+      existing.set(key, currentTime + ttlMs);
+      if (existing.size > MAX_RESTORE_CANDIDATES) existing.delete(existing.keys().next().value);
+      added = true;
+    }
+    if (!added) return;
+    restoreCandidates.delete(slot);
+    restoreCandidates.set(slot, existing);
+    if (restoreCandidates.size > MAX_PICKS) restoreCandidates.delete(restoreCandidates.keys().next().value);
+  }
+
+  // null: go ahead. Otherwise the refusal to return instead of restoring.
+  function admitRestore(slot, archivePath, { refresh = false } = {}) {
+    const slotMap = restoreCandidates.get(slot);
+    const wanted = typeof archivePath === 'string' && archivePath && path.isAbsolute(archivePath)
+      ? identity(archivePath)
+      : '';
+    const until = wanted && slotMap ? slotMap.get(wanted) : undefined;
+    if (until === undefined || until <= now()) {
+      if (slotMap && wanted && until !== undefined) {
+        slotMap.delete(wanted);
+        if (!slotMap.size) restoreCandidates.delete(slot);
+      }
+      try { log('WARN', 'data_lifecycle.restore_source_refused', { reason: RESTORE_SOURCE_NOT_CHOSEN }); } catch (_error) { /* logging never changes a result */ }
+      return dataLifecycleFailure({ code: DATA_ERROR_CODES.INVALID_REQUEST, reason: RESTORE_SOURCE_NOT_CHOSEN });
+    }
+    if (refresh) {
+      slotMap.delete(wanted);
+      slotMap.set(wanted, now() + ttlMs);
+    }
+    return null;
+  }
+
+  return {
+    admit,
+    admitRestore,
+    chooseDestination,
+    recordPick,
+    recordRestoreCandidates,
+    size: () => picks.size,
+    restoreSize: () => restoreCandidates.size,
+  };
 }
 
 module.exports = { PICK_TTL_MS, createArchiveDestinationGate };

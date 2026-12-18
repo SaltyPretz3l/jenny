@@ -1,7 +1,8 @@
 /* ---------------------------------------------------- project Settings in groups (row 231, owner picks D1 B, D2 A, D3 A, D4 A) */
 
 /* The Settings row's tokens: settings-rows.css sets them on .settings-view, which the Team tab is not inside. */
-.team-page {
+.team-page,
+.team-modal {
   --settings-row-control-width: calc(164px * var(--font-scale, 1.2) / 1.2);
   --settings-row-control-wide: calc(260px * var(--font-scale, 1.2) / 1.2);
   --settings-row-hairline: color-mix(in srgb, var(--settings-shell-muted-border) 55%, transparent);
@@ -141,6 +142,97 @@
   max-inline-size: none;
 }
 
+/* People tab: fixed-layout add bar above the list and aligned member action columns (D3 B). */
+.team-members-add {
+  display: grid;
+  grid-template-columns: minmax(0, var(--settings-row-control-wide, 260px)) var(--settings-row-control-width, 164px) auto;
+  align-items: center;
+  gap: var(--space-3);
+  margin-block: 0 var(--space-2);
+}
+
+.team-members-add .inv-select-field,
+.team-members-add .inv-select-field-control {
+  inline-size: 100%;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  height: var(--settings-control-height, 34px);
+}
+
+.team-members-add .inv-select-field-control {
+  box-sizing: border-box;
+  padding-block: 0;
+}
+
+.team-members-add .btn {
+  min-inline-size: 72px;
+  white-space: nowrap;
+  --btn-min-height: var(--settings-control-height, 34px);
+}
+
+.team-set-reason {
+  min-block-size: 1lh;
+  margin-block: 0 var(--space-2);
+  margin-inline: 0;
+  font-size: var(--font-size-footnote);
+  color: var(--text-muted);
+}
+
+.team-members-list .team-set-person__acts {
+  display: grid;
+  grid-template-columns: var(--settings-row-control-width, 164px) var(--team-member-remove-width, 84px);
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.team-members-list .team-set-person__acts .inv-select-field,
+.team-members-list .team-set-person__acts .inv-select-field-control {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.team-members-list .team-set-person__acts .btn {
+  justify-self: end;
+}
+
+@container teamview (max-width: 560px) {
+  .team-members-add {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .team-members-add .inv-select-field:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .team-members-list .team-set-person {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .team-members-list .team-set-person__acts {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 560px) {
+  .team-members-add {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .team-members-add .inv-select-field:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .team-members-list .team-set-person {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .team-members-list .team-set-person__acts {
+    justify-content: flex-start;
+  }
+}
+
 /* A protected path reads as a path. */
 .team-set-person__name--path {
   font-family: var(--font-family-mono);
@@ -169,20 +261,27 @@
   margin-block: 0 var(--space-3);
 }
 
-.team-brief__editor {
+.team-modal .team-brief__editor,
+.team-modal .team-brain__form {
   display: grid;
   gap: var(--space-3);
-  margin-block-start: var(--space-3);
+  inline-size: 100%;
+  margin-block-start: 0;
 }
 
-.team-brief__editor .inv-text-field-control {
+.team-modal .team-brief__editor .inv-text-field-control {
   min-block-size: 9em;
+  min-height: 9em;
   resize: vertical;
   font-family: inherit;
 }
 
-.team-brief__editor .team-page__acts {
-  margin-block-start: 0;
+.team-modal .team-brain__over:empty {
+  display: none;
+}
+
+.team-modal .inv-step-modal-actions > [data-project-action="brain-show"] {
+  margin-inline-end: auto;
 }
 
 /* Their saved text under the editor while the conflict is open: read-only, a quiet block. */
@@ -235,17 +334,6 @@
   display: flex;
   gap: var(--space-2);
   flex: none;
-}
-
-.team-brain__form {
-  display: grid;
-  gap: var(--space-3);
-  inline-size: 100%;
-  margin-block-start: var(--space-3);
-}
-
-.team-brain__form .team-set-inline {
-  margin: 0;
 }
 
 .team-page .settings-fold.team-brain__archived {
@@ -458,6 +546,5 @@
   vertical-align: -2px;
 }
 
-/* Row 145 C4: the Commands section: the Dependencies status line and the Synced confirm in the page's row rhythm. */
+/* Row 145 C4: the Commands section: the Dependencies status line in the page's row rhythm. */
 [data-team-project-section="commands"] .team-relay-state { margin-block: 0 var(--space-3); }
-[data-team-project-section="commands"] .team-set-confirm { margin-block: var(--space-2) var(--space-3); }

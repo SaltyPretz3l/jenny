@@ -140,10 +140,16 @@
           return adapter.normalize(adapter.ack(ack, payload, composed));
         })
         .then((accepted) => {
+          const prevBaseline = baseline;
           baseline = accepted;
           inFlight = null;
           applyState(keys, true);
-          batch.forEach((entry) => entry.resolve(baseline));
+          batch.forEach((entry) => {
+            if (typeof entry.onCommitted === 'function') {
+              try { entry.onCommitted(getPath(prevBaseline, entry.key), getPath(accepted, entry.key)); } catch (_error) { /* logging never blocks a save */ }
+            }
+            entry.resolve(baseline);
+          });
           hook('onSettled', true, keys);
         }, (error) => {
           inFlight = null;
@@ -155,13 +161,13 @@
         })
         .then(flush);
     }
-    function write(key, value) {
+    function write(key, value, onCommitted) {
       if (!inFlight && !pending.length) baseline = adapter.normalize(adapter.read());
       let resolve;
       let reject;
       const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
       promise.catch(noop);
-      pending.push({ key, value, resolve, reject });
+      pending.push({ key, value, onCommitted, resolve, reject });
       if (adapter.optimistic !== false) applyState([key], false);
       flush();
       return promise;
@@ -211,8 +217,8 @@
     function read(descriptor) {
       return descriptors.normalizeSettingValue(descriptor, getPath(entryFor(descriptor).coordinator.current(), descriptor.key));
     }
-    function write(descriptor, value) {
-      return entryFor(descriptor).coordinator.write(descriptor.key, value);
+    function write(descriptor, value, onCommitted) {
+      return entryFor(descriptor).coordinator.write(descriptor.key, value, onCommitted);
     }
     function revert(descriptor) {
       return write(descriptor, descriptor.default);
@@ -426,7 +432,7 @@
     const settingsField = inventoryFn('settingsField', o.inventory);
     if (!settingsField) return control;
     // The title labels a single control; a segmented group has no one element to point at.
-    return settingsField({ id: descriptor.id, label: copy.label, help, helpId: descriptor.controlId + 'Description', labelFor: descriptor.control === 'segmented' ? '' : descriptor.controlId,
+    return settingsField({ id: descriptor.id, label: o.label || copy.label, help, helpId: descriptor.controlId + 'Description', labelFor: descriptor.control === 'segmented' ? '' : descriptor.controlId,
       detail, detailLabel: jt('settings.field.detailAria', 'More about {label}', { label: copy.label }),
       metaHtml: buildSettingMetaHtml(descriptor, value, Object.assign({}, o, { tagged: Boolean(why.tag) })), variant: 'row', reason: why.reason, tag: why.tag,
       className: [o.rowClassName, o.sub === true ? 'settings-field--sub' : '', why.unavailable ? 'settings-field--unavailable' : ''].filter(Boolean).join(' '),
@@ -781,7 +787,16 @@
       const el = container.querySelector(selector);
       if (el && !el.disabled) el.focus({ preventScroll: true });
     }
-    function commit(d, value) {
+    function notifySettingChange(d, before, after, who) {
+      if (before === after) return;
+      const entry = { settingId: d.id, before, after, who };
+      try {
+        if (typeof o.onRecordChange === 'function') { o.onRecordChange(entry); return; }
+        const api = globalThis.jennyShell && globalThis.jennyShell.settingsChangeLog;
+        if (api && typeof api.record === 'function') Promise.resolve(api.record(entry)).catch(noop);
+      } catch (_error) { /* logging never blocks saving a setting */ }
+    }
+    function commit(d, value, commitOptions) {
       const check = descriptors.validateSettingValue(d, value);
       if (!check.ok) {
         showError(d, new Error(check.error));
@@ -791,15 +806,28 @@
       }
       clearError(d);
       const focused = focusedSelector(d);
-      const before = d.restartRequired ? registry.read(d) : undefined;
+      let before;
+      let hasBefore = false;
+      try { before = registry.read(d); hasBefore = true; } catch (_error) { /* unreadable before value */ }
+      let settledDelta = null;
       markBusy(d, 1);
       let written;
-      try { written = registry.write(d, check.value); } catch (error) { written = Promise.reject(error); }
+      try {
+        written = registry.write(d, check.value, (prevRaw, nextRaw) => {
+          settledDelta = {
+            before: descriptors.normalizeSettingValue(d, prevRaw),
+            after: descriptors.normalizeSettingValue(d, nextRaw),
+          };
+        });
+      } catch (error) { written = Promise.reject(error); }
       // An optimistic apply may have re-rendered the rows synchronously: busy again on the new nodes.
       reapplyBusy();
       return written.then(() => {
         markBusy(d, -1);
-        if (d.restartRequired) restartList().track(d.id, resolveSettingCopy(d).label, before, check.value);
+        const logBefore = settledDelta ? settledDelta.before : before;
+        const logAfter = settledDelta ? settledDelta.after : check.value;
+        if (d.restartRequired) restartList().track(d.id, resolveSettingCopy(d).label, logBefore, logAfter);
+        if (settledDelta || hasBefore) notifySettingChange(d, logBefore, logAfter, (commitOptions && commitOptions.who) || 'you');
         sync(d, true);
         reapplyBusy();
         onApplied(d, check.value);
@@ -828,11 +856,11 @@
       const d = descriptorFor(event);
       if (!d) return;
       if (event.type === 'click' && event.target.closest('[data-setting-revert="' + d.id + '"]')) {
-        void commit(d, d.default);
+        void commit(d, d.default, { who: 'reset' });
         return;
       }
       const read = readControlValue(d, event);
-      if (read) void commit(d, read.value);
+      if (read) void commit(d, read.value, { who: 'you' });
     }
     ['inv-toggle-change', 'inv-segmented-change', 'change', 'click'].forEach((type) => o.registerListener(container, type, handle, o.listenerOptions));
     return { descriptors: list, sync: (id) => { const d = id ? list.find((entry) => entry.id === id) : null; (d ? [d] : list).forEach((entry) => sync(entry)); }, commit, dispose };

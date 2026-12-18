@@ -40,7 +40,11 @@ function normalizeDelegateChild(value) {
     summary: text(value.summary, MAX_SUMMARY_CHARS),
     terminal_reason: text(value.terminal_reason, MAX_TOKEN_CHARS),
     model: text(value.model, MAX_ROUTE_CHARS),
+    provider: text(value.provider, 96),
     reasoning_effort: text(value.reasoning_effort, MAX_TOKEN_CHARS),
+    attempt_id: text(value.attempt_id, 120),
+    helper_id: text(value.helper_id, 120),
+    mode: value.mode === 'write' ? 'write' : (value.mode === 'read' ? 'read' : ''),
   };
   const optionalNumbers = {
     ordinal: positiveInteger(value.ordinal, MAX_CHILD_COUNT),
@@ -56,6 +60,7 @@ function normalizeDelegateChild(value) {
     status,
     child_terminal: value.child_terminal === true,
     child_success: value.child_success === true,
+    ...(typeof value.route_bound === 'boolean' ? { route_bound: value.route_bound } : {}),
     ...Object.fromEntries(Object.entries(optionalText).filter(([, field]) => field)),
     ...Object.fromEntries(Object.entries(optionalNumbers).filter(([, field]) => field != null)),
     ...(usage ? { usage } : {}),
@@ -84,7 +89,11 @@ function applyDelegateChildEvent(children, event, nowMs = Date.now()) {
   const existing = index === -1 ? null : rows[index];
   if (existing?.child_terminal) return null;
   const settles = event.childTerminal === true;
-  if (existing && !settles && existing.status === event.status) return null;
+  if (existing?.status === 'stopping' && !settles && (event.status === 'running' || event.status === 'queued')) {
+    return null;
+  }
+  const routeChanged = typeof event.routeBound === 'boolean' && existing && existing.route_bound !== event.routeBound;
+  if (existing && !settles && !routeChanged && existing.status === event.status) return null;
   const started = !existing || (existing.status === 'queued' && event.status === 'running');
   const row = normalizeDelegateChild({
     tool_call_id: event.toolCallId,
@@ -102,7 +111,12 @@ function applyDelegateChildEvent(children, event, nowMs = Date.now()) {
     child_success: event.childSuccess === true,
     terminal_reason: event.terminalReason,
     model: event.model || existing?.model,
+    provider: event.provider || existing?.provider,
     reasoning_effort: event.reasoningEffort || existing?.reasoning_effort,
+    attempt_id: event.attemptId || existing?.attempt_id,
+    helper_id: event.helperId || existing?.helper_id,
+    mode: event.childMode || existing?.mode,
+    route_bound: typeof event.routeBound === 'boolean' ? event.routeBound : existing?.route_bound,
     usage: event.usage || existing?.usage,
     started_at_ms: started ? nowMs : existing.started_at_ms,
     updated_at_ms: nowMs,

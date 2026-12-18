@@ -181,7 +181,12 @@ test('right stack: an open side panel moves into the drawer; Session opens besid
   rig.rail.open('background_tasks');
   assert.equal(rig.bench.isViewVisible('runs'), true, 'Runs is a permanent view');
   rig.rail.open('subagents');
-  assert.equal(rig.bench.isViewVisible('runs'), true, "a helper's page is inside Runs");
+  assert.equal(rig.bench.isViewVisible('helpers'), true, 'Helpers has its own dedicated right-rail view');
+  rig.icon('helpers').click();
+  assert.equal(rig.bench.isViewVisible('helpers'), false, 'clicking Helpers again collapses the drawer');
+  rig.icon('helpers').click();
+  assert.equal(rig.bench.isViewVisible('helpers'), true, 'clicking Helpers opens subagents mode');
+  assert.equal(rig.rail.mode, 'subagents');
 
   rig.icon('artifacts').click();
   assert.equal(rig.rail.mode, 'artifact', 'an icon opens its mode');

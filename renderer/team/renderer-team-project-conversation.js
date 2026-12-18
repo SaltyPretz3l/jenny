@@ -64,7 +64,7 @@
   // Row 175 item 1: path chips, the Files button and @file (the app's global, or under Node the file); without it none of them is drawn.
   const NO_PATHS = { adopt: () => false, mark() {}, enabled: () => false, refresh() {}, headButton: () => '', dispose() {} };
   // Row 175 items 5, 6, 11, F13: the message menu, redo, branch, ask and placed receipts; without it none of them.
-  const NO_ACTS = { headHtml: () => '', askHtml: () => '', under: () => '', underKey: () => '', placed: () => false, roleOf: () => '', mentionable: () => [], mark() {}, refresh() {}, dispose() {} };
+  const NO_ACTS = { headHtml: () => '', askHtml: () => '', under: () => '', underKey: () => '', placed: () => false, roleOf: () => '', mentionable: () => [], versionsOpen: () => false, mark() {}, refresh() {}, dispose() {} };
   // Row 175 item 7: plan mode (the app's global, or under Node the file); without it the Plan chip and the plan row are not drawn.
   const NO_PLAN = { visible: (x) => x, blank: (x) => x, join: (x) => x, box: () => ({}), on: () => false, version: () => 0, footHtml: () => '', popHtml: () => '', cardsHtml: () => '', click: () => false, key: () => false, blur() {}, decided: () => false };
   const sendState = teamModule('rendererTeamProjectSendState', './renderer-team-project-send-state');
@@ -85,7 +85,7 @@
     const lastBox = { above: null, next: null, staged: null, locked: null, left: null, bar: null, below: null };
     const liveCache = { text: null, at: -Infinity };
     let names = new Map(); // '@Name' as typed -> '<@member_id>' (a teammate picked from the @ list)
-    let tick = null; let ticking = false;
+    let fastLane = null; let tick = null; let ticking = false;
     let opening = false;
     let retried = false;
     let pinned = true;
@@ -154,13 +154,13 @@
     const stage = { teamId, key: sessionId, pick: (space) => store.call('chatAttachPick', { team_id: teamId, room: space }), upload: (file) => store.call('conversationAttach', { ...ids, ...file }), cancel: (uploadId) => store.call('conversationAttachCancel', { team_id: teamId, upload_id: uploadId }) }; // files for Jenny and for a thread reply
     const attachments = teamModule('rendererTeamProjectAttachments', './renderer-team-project-attachments').createAttachments({ teamId, projectId, sessionId, call: (method, payload) => store.call(method, payload), online: () => !connection(), changed: () => { if (!s.disposed) { ch.invalidate(); s.patchLog = true; draw(); s.patchLog = false; } } }); // row 223 L73, L74.2: the files of a sent ask and of a reply
     const rows = channelRows.createRows({ nameOf: (id) => c().nameOf(id), markdown, liveMarkdown, timeText: msgRow.timeText, dayLabel: (key) => msgRow.dayLabel(key, clock()),
-      roleOf: (id) => acts.roleOf(id), online: () => !connection(), marks: (m) => reactions.of(m), threads: () => pop, refChips: refsUi, files: attachments });
+      roleOf: (id) => acts.roleOf(id), online: () => !connection(), marks: (m) => reactions.of(m), threads: () => pop, refChips: refsUi, files: attachments, versionsOpen: (id) => acts.versionsOpen(id) });
     // Row 145 C6, C7: what a running command's output brought, for its live line and the Work panel; painted once a window.
     const execLive = (teamModule('rendererTeamExecLive', './renderer-team-exec-live') || { createExecLive: () => NO_EXEC }).createExecLive();
     let execTimer = null;
     const execSoon = () => { if (execTimer === null && !s.disposed && !s.closed) execTimer = timers.set(() => { execTimer = null; if (!s.disposed) draw(); }, LIVE_EVERY_MS); };
     const ch = channel.createChannel({ s, history, approvals, rows, clock, me, nameOf: (id) => c().nameOf(id), role, mayWrite, canStop, gpuWait, running, streamId, asking, projectName, modelName, exec: execLive,
-      liveText: () => liveCache.text, notes: () => prefs.notes(history.messages()), under: (item, noted) => acts.under(item, noted), underKey: () => acts.underKey(), placed: (id) => acts.placed(id), plan, idPrefix,
+      liveText: () => liveCache.text, liveStreamKey: () => (fastLane ? fastLane.key() : ''), notes: () => prefs.notes(history.messages()), under: (item, noted) => acts.under(item, noted), underKey: () => acts.underKey(), placed: (id) => acts.placed(id), plan, idPrefix,
       stepNotes: (item) => acts.stepNotes(item) });
 
     // ------------------------------------------------------------ markup
@@ -210,7 +210,7 @@
     const landing = landings.createPage({ root, scroller, host: regions.box, timers, ready: () => Promise.resolve(firstOpen).then(() => !s.error && !s.disposed), messages: () => history.messages(),
       turns: () => ch.view().turns, more: () => history.more(), earlier, moved: () => onScroll(), changes: (opts) => pop.openChanges(opts) });
     const pop = sides.createSide({ s, ch, popper: () => popper, host: regions.pop, root, scroller, board, questions, asking, mayAnswer: mayWrite, draw, earlier, stop, focusBox, renders, tint: landing.tint,
-      memoryKey: draftKey, teamId, projectId, sessionId, listen: (fn) => (typeof store.subscribe === 'function' ? store.subscribe(fn) : () => {}), projectName, call: (method, payload) => store.call(method, payload), filesOk: () => paths.enabled(), field: () => boxEls.field, redraw: () => { ch.invalidate(); s.patchLog = true; draw(); s.patchLog = false; }, threads: {
+      memoryKey: draftKey, teamId, projectId, sessionId, listen: (fn) => (typeof store.subscribe === 'function' ? store.subscribe(fn) : () => {}), projectName, call: (method, payload) => store.call(method, payload), filesOk: () => paths.enabled(), field: () => boxEls.field, onFindRefresh: (now) => find.refresh(now), redraw: () => { ch.invalidate(); s.patchLog = true; draw(); s.patchLog = false; }, threads: {
         files: attachments, stage, call: (method, payload) => call(method, { project_id: projectId, ...payload }), me, mayWrite, online: () => !connection(), nameOf: (id) => c().nameOf(id), roleOf: (id) => acts.roleOf(id), timeText: msgRow.timeText,
         markdown: (text, mentions) => markdown(text, mentions), people: () => acts.mentionable(), errorText, messages: () => history.messages(), createReactions: (opts) => room.createReactions({ teamId, sessionId, ...opts }) } });
     // Row 223: the @ list holds Jenny, then the project's members who can read this conversation, then its files.
@@ -226,7 +226,7 @@
       onOpenConversation: board && typeof board.onOpenConversation === 'function' ? board.onOpenConversation : null, call: (method, payload) => store.call(method, payload), timers, me, role,
       running: () => running() || s.settling, online: () => !connection(), nameOf: (id) => c().nameOf(id), projectName, named, approvalFoot: (id) => pop.footHtml(id, 'approval', true), messages: () => history.messages(), view: () => ch.view(), snapshot: () => s.snapshot,
       openTurn: (id) => pop.open(id), thread: { may: () => pop.mayReply(), rootOf: (item) => pop.rootOfItem(item), open: (id, kind, from) => pop.openThread(id, kind, from) }, errorText, timeText: msgRow.timeText, receiptHtml: box.receiptHtml, promptMax: box.PROMPT_MAX, redraw: () => { ch.invalidate(); draw(); },
-      react: (id, row) => reactions.picker(id, (row && row.querySelector('[data-team-msg-action="react-pick"]')) || row) });
+      react: (id, row) => reactions.picker(id, (row && row.querySelector('[data-team-msg-action="react-pick"]')) || row), askJennyBlock, askJennyMessage });
     // Row 223: #team's reaction chips and picker on a teammate's message; a record's `rev` is the snapshot's count.
     const reactions = room.createReactions({ host: q('.team-conv__stage'), teamId, sessionId, seq: () => s.seq, messageOf, redraw: () => { ch.invalidate(); draw(); },
       ctx: () => ({ me: me(), canWrite: mayWrite(), online: !connection(), nameOf: (id) => c().nameOf(id) }), root,
@@ -287,7 +287,8 @@
       let wrote = false;
       for (const name of BOX_WRITES) {
         if (lastBox[name] === made[name]) continue;
-        boxEls[name].innerHTML = made[name];
+        if (name === 'left' || name === 'bar') prefs.writeSlot(boxEls[name], made[name]);
+        else boxEls[name].innerHTML = made[name];
         lastBox[name] = made[name];
         wrote = true;
         if (name === 'next') nextUp.written();
@@ -319,8 +320,9 @@
       if (tick === null) tick = timers.set(() => { tick = null; if (!s.disposed) { const v = ch.view(); writeLive(v); pop.paint(v); follow(); } }, TICK_MS);
     }
     function writeLive(v) {
-      if (s.stream && s.stream.text !== liveCache.text) { liveCache.text = s.stream.text; liveCache.at = clock(); }
+      if (s.stream && s.stream.text !== liveCache.text) { liveCache.text = s.stream.text; if (s.stream.text) liveCache.at = clock(); }
       write('live', ch.liveHtml(v), 'live');
+      if (fastLane) fastLane.syncAfterWrite(v);
       ticking = Boolean(v.live && v.live.status === 'running' && ch.chipOf(v.live, v).elapsed);
       armTick();
       announce(v);
@@ -345,8 +347,9 @@
       drawBox();
       follow();
     }
-    const painter = parts.createPainter({ s, live: liveCache, timers, frames, clock, draw, every: LIVE_EVERY_MS });
-    const { take, onEvent } = intakes.createIntake({ s, history, typing, nextUp, rulesWatch, approvals, pop, plan, titles, kept, staged, ch, painter, clock, remember, filesChanged, questionsIn, running, authorOf, draw, stopClock, exec: execLive, execSoon });
+    fastLane = parts.createLiveFastLane({ s, ch, live: liveCache, regions, pop, follow, clock, timers, frames, liveMarkdown, every: LIVE_EVERY_MS });
+    const painter = parts.createPainter({ s, live: liveCache, timers, frames, clock, draw, every: LIVE_EVERY_MS, fastLane });
+    const { take, onEvent } = intakes.createIntake({ s, history, typing, nextUp, rulesWatch, approvals, pop, plan, titles, kept, staged, ch, painter, fastLane, clock, remember, filesChanged, questionsIn, running, authorOf, draw, stopClock, exec: execLive, execSoon });
 
     // ------------------------------------------------------------ data
 
@@ -448,6 +451,16 @@
       pinned = true;
       draw();
     }
+    // Row 259 F13: send an existing teammate message to Jenny without posting a duplicate.
+    function askJennyBlock() { const st = sendState.decide({ ...boxState(), empty: false, staged: 0, stagedWhy: '' }).ask; return st.enabled ? '' : st.reason; }
+    async function askJennyMessage(id) {
+      if (!id || !mayWrite() || askJennyBlock()) return;
+      const answer = await run('box', 'conversationMessageAskJenny', { project_id: projectId, message_id: id });
+      if (!answer || !answer.ok) return;
+      if (answer.queued) nextUp.mine(answer.queue_id); else s.asked = true;
+      pinned = true;
+      draw();
+    }
     // Row 249 D3: the host no longer has a failed prompt's files for this device (expired after a day, or sent from another
     // PC). Nothing is sent without them: the prompt goes into an empty box (never over a draft) and the note names them.
     const filesOf = (m) => (Array.isArray(m.attachments) ? m.attachments : []).filter((f) => f && typeof f.id === 'string' && f.id).slice(0, 8);
@@ -471,8 +484,8 @@
     function stop() { const stream = streamId(); if (stream) { s.stoppedBy = me(); s.stoppedFor = s.liveTurn; void run('box', 'conversationCancel', { stream_id: stream }); } }
 
     function copyText(id) {
-      const turn = ch.view().turns.find((t) => t.messages.some((one) => one.id === id)); // Jenny's row: all the turn's words
-      return turn ? turn.text : (history.messages().find((one) => one.id === id) || {}).content || '';
+      const turn = ch.view().turns.find((t) => t.messages.some((one) => one.id === id));
+      return turn ? (turn.finalText || turn.text) : (history.messages().find((one) => one.id === id) || {}).content || '';
     }
 
     function onClick(event) {
@@ -517,7 +530,7 @@
       if (refsUi.onKeydown(event) || plan.key(event, boxEls.field) || prefs.key(event)) return;
       rows.key(event, scroller);
       if (event.target === boxEls.field) {
-        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); void submit(event.ctrlKey || event.metaKey); }
+        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); void submit(event.ctrlKey || event.metaKey); }
         return;
       }
       if (nextUp.key(event) || pop.key(event)) return; // Esc closes the work panel from the channel too
@@ -525,11 +538,9 @@
     }
 
     function stopClock() {
-      painter.stop();
-      if (execTimer !== null) timers.clear(execTimer);
-      execTimer = null;
-      if (tick !== null) timers.clear(tick);
-      tick = null;
+      painter.stop(); if (fastLane) fastLane.reset();
+      if (execTimer !== null) timers.clear(execTimer); execTimer = null;
+      if (tick !== null) timers.clear(tick); tick = null;
     }
 
     const listeners = [['click', onClick], ['input', onInput], ['change', onInput], ['keydown', onKeydown], ['focusout', (event) => { titles.handle(event); plan.blur(event); }], ['focusin', (event) => rows.note(event, scroller)],
@@ -569,7 +580,7 @@
         if (stopGpu) stopGpu();
         prefs.dispose();
         approvals.dispose();
-        pop.dispose(); popper.dispose(); landing.dispose(); execLive.dispose();
+        pop.dispose(); popper.dispose(); landing.dispose(); execLive.dispose(); if (fastLane) fastLane.dispose();
         paths.dispose(); catchUp.dispose(); refsUi.dispose();
         find.dispose();
         acts.dispose();

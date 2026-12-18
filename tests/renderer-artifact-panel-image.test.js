@@ -174,7 +174,7 @@ test('More lists Save as, Show in folder and Open externally for an image', asyn
 test('an image that failed to load gets no image actions, and a text artifact keeps the text copy', async (t) => {
   installViewer(t);
   const tool = { id: 'm2', role: 'tool', kind: 'tool_result', timestamp: '2026-10-14T09:00:00.000Z',
-    tool_result: { call_id: 'call-text', tool_name: 'run_command', output_text: 'hello' } };
+    tool_result: { call_id: 'call-text', tool_name: 'run_command', output_text: 'flowchart TD\n  A --> B' } };
   const h = setup(t, { messages: [imageMessage('m1', [imageEntry('img-a')]), tool], read: () => Promise.reject(new Error('gone')) });
   h.manager.renderArtifactReviewPanel();
   await settle();

@@ -42,6 +42,7 @@
       max_iterations_summary: jt('chat.subagentMonitor.reachedWorkLimit', 'Reached its work limit'),
       capacity_unavailable: jt('chat.subagentMonitor.capacityUnavailable', 'Did not start — no subagent slot was available'),
       cancelled: 'Cancelled',
+      owner_stopped: jt('chat.subagentMonitor.stopped', 'Stopped'),
       invalid_report: jt('chat.subagentMonitor.invalidReport', 'Finished, but the result could not be validated'),
       runtime_unavailable: jt('chat.subagentMonitor.runtimeUnavailable', 'Could not start the subagent runtime'),
       rejected: jt('chat.subagentMonitor.couldNotStart', 'Could not start'),
@@ -72,9 +73,7 @@
     return activity;
   }
 
-  // A live frame carries the transcript only when it changed, so the
-  // agent-status merge keeps the last one. The copy stays marked normalized:
-  // a second pass would read the camelCase entries as raw ones and blank them.
+  // Kept normalized so a second pass never reads camelCase entries as raw ones.
   function carryTranscript(next, previous) {
     if (!next || Array.isArray(next.transcript) || !Array.isArray(previous?.transcript)) return next;
     const carried = { ...next, transcript: previous.transcript, transcript_version: previous.transcript_version };
@@ -82,8 +81,7 @@
     return carried;
   }
 
-  // The child's reduced transcript (Electron already bounded and redacted
-  // it): the known kinds and fields, in order.
+  // Reduced transcript (already bounded and redacted by Electron), in order.
   const TRANSCRIPT_STATUSES = ['running', 'completed', 'failed', 'interrupted'];
   function normalizeTranscript(value) {
     if (!Array.isArray(value)) return [];
@@ -140,9 +138,7 @@
     }).filter(Boolean);
   }
 
-  // Consecutive successful calls of one tool on one target collapse into one
-  // group (the ranges they read, in order); a failed or running call always
-  // stands alone. A singleton is a group of one.
+  // Consecutive successful calls of one tool on one target collapse into one group.
   function groupSteps(steps) {
     const groups = [];
     (Array.isArray(steps) ? steps : []).forEach((step, start) => {
@@ -170,8 +166,7 @@
     return groups;
   }
 
-  // The plain state word for a status ("Completed", "Running", ...); the
-  // reason copy (terminalCopy) refines it when the report names a reason.
+  // Plain state word; terminalCopy refines it when a reason is present.
   function statusLabel(status) {
     const label = {
       completed: 'Completed',
@@ -180,6 +175,7 @@
       cancelled: 'Cancelled',
       rejected: jt('chat.subagentMonitor.couldNotStart', 'Could not start'),
       skipped_budget: jt('chat.subagentMonitor.reachedWorkLimit', 'Reached its work limit'),
+      stopping: jt('chat.subagentMonitor.stopping', 'Stopping…'),
       queued: 'Queued',
     };
     return label[status] || 'Running';
@@ -233,9 +229,6 @@
       prompt: normalizeText(source.prompt, 2000),
       transcript: normalizeTranscript(source.transcript),
       transcriptDropped: Number.isSafeInteger(source.transcript_dropped) && source.transcript_dropped > 0 ? source.transcript_dropped : 0,
-      // The child spent every model turn it had: its answer may be cut short.
-      // A reason that already says so (work limit) needs no second note, and
-      // a failed or cancelled child has no answer to doubt.
       stepLimit: maxTurns && turnsUsed >= maxTurns && (status === 'completed' || status === 'partial')
         && !['budget_exhausted', 'max_iterations_summary'].includes(reason)
         ? { used: turnsUsed, max: maxTurns } : null,
@@ -254,8 +247,11 @@
       error: source.error && typeof source.error === 'object' ? { ...source.error } : null,
       terminalReason: reason,
       terminalCopy: terminalCopy(reason, status),
-      statusLabel: statusLabel(status),
+      statusLabel: status === 'cancelled' && reason === 'owner_stopped' ? terminalCopy(reason, status) : statusLabel(status),
       tone: toneForStatus(status),
+      attemptId: normalizeText(source.attempt_id, 120), helperId: normalizeText(source.helper_id, 120),
+      mode: source.mode === 'write' ? 'write' : (source.mode === 'read' ? 'read' : ''),
+      messages: Array.isArray(source.messages) ? source.messages.slice(0, 16) : [],
       authoritative: true,
     };
   }
@@ -308,11 +304,15 @@
       provider: normalizeText(source.provider, 96),
       terminalReason: reason,
       terminalCopy: terminalCopy(reason, status),
-      statusLabel: statusLabel(status),
+      statusLabel: status === 'cancelled' && reason === 'owner_stopped' ? terminalCopy(reason, status) : statusLabel(status),
       tone: toneForStatus(status),
-      startedAt,
-      updatedAt,
-      authoritative: false,
+      attemptId: normalizeText(source.attemptId || source.attempt_id, 120),
+      helperId: normalizeText(source.helperId || source.helper_id, 120),
+      mode: source.childMode === 'write' ? 'write' : (source.childMode === 'read' ? 'read' : ''),
+      routeBound: source.routeBound === true, controlRef: normalizeText(source.controlRef, 120),
+      canStop: source.canStop === true, canMessage: source.canMessage === true,
+      uncertain: source.uncertain === true, stopping: status === 'stopping',
+      startedAt, updatedAt, authoritative: false,
     };
   }
 
@@ -375,8 +375,7 @@
       if (!current || child.updatedAt >= current.updatedAt) liveByKey.set(child.key, child);
     });
     let children = [...liveByKey.values()];
-    // The live steps are not kept on messages: a monitor already on screen
-    // hands its last children back so a settled-but-too-large delegation keeps them.
+    // Live steps stay out of messages; keep last children on oversize settlement.
     if (!children.length && input.detailsUnavailable === true && Array.isArray(input.carryChildren)) {
       children = input.carryChildren.slice();
     }
@@ -395,8 +394,6 @@
       usage = children[0].usage;
       authoritative = true;
     } else if (input.detailsUnavailable === true) {
-      // The report was too large to reach the renderer: the delegation is over
-      // and any child still shown as running settles with it.
       status = input.detailsFailed === true ? 'failed' : 'completed';
       children = children.map((child) => (child.terminal ? child : {
         ...child, status, terminal: true, success: status === 'completed',
@@ -404,7 +401,7 @@
         terminalCopy: terminalCopy(child.terminalReason, status),
       }));
     } else if (children.length) {
-      if (children.some((child) => ['running', 'queued'].includes(child.status))) status = 'running';
+      if (children.some((child) => ['running', 'queued', 'stopping'].includes(child.status))) status = 'running';
       else if (children.some((child) => child.status === 'failed')) status = 'failed';
       else if (children.every((child) => child.status === 'completed')) status = 'completed';
       else status = children.some((child) => child.terminal) ? 'partial' : 'queued';
@@ -426,8 +423,6 @@
       : (selected?.elapsedMs || 0);
     const completed = children.filter((child) => child.status === 'completed').length;
     const runningCount = children.filter((child) => !child.terminal).length;
-    // responding: the parent's answer still streams; done: it settled;
-    // waiting / synthesizing: children run / all finished, no answer yet.
     const parentStateKey = input.parentResponding === true
       ? 'responding'
       : (input.parentDone === true ? 'done' : (runningCount ? 'waiting' : 'synthesizing'));
@@ -472,9 +467,8 @@
     };
   }
 
-  // The delegate call's own input names each helper's task and mode. It is untrusted model output: only the task
-  // text (cut at 2000) and the mode are read. No call, or no readable input, gives no tasks (nothing is guessed).
-  const parsedDelegates = new WeakMap(); // a delegate call's tasks, parsed once per call object
+  // Read-only parse of the delegate call's prompt and mode (cut at 2000).
+  const parsedDelegates = new WeakMap();
   function delegateTasks(list, key) {
     const call = list.find((m) => m?.kind === 'tool_use' && m.tool_call?.tool_name === 'delegate' && m.tool_call.call_id === key)?.tool_call;
     if (!call || parsedDelegates.has(call)) return call ? parsedDelegates.get(call) : [];
@@ -515,15 +509,12 @@
         terminalMessageIndex = messageIndex;
       } else if (!report && result?.metadata?._externalized === true
         && (key ? callId === key : String(result?.tool_name || '') === 'delegate')) {
-        // The sidecar's inline limit moved the whole report to a file the
-        // renderer never reads: the delegation finished, its details did not arrive.
+        // Inline limit moved the report out; details did not arrive.
         tooLarge = { callId, isError: result.is_error === true };
         terminalMessageIndex = messageIndex;
       }
     }
     if (terminal) tooLarge = null;
-    // The parent's answer after the report: "Responding" only while it still
-    // streams; once it settled the delegation is simply done (HB-019).
     const parentAnswer = terminalMessageIndex >= 0 ? list.slice(terminalMessageIndex + 1).find((message) => (
       String(message?.role || '').toLowerCase() === 'assistant' && Boolean(normalizeText(message?.content, 1))
     )) : null;
@@ -543,9 +534,7 @@
     return monitor;
   }
 
-  // What a repaint depends on: every model field but the clock ones (the tick
-  // owns elapsed text). A transcript stands in by its length and live version:
-  // a settled one never changes, a live one bumps its version on every change.
+  // Skip clock fields: the 1s tick updates elapsed text in place.
   function signatureState(monitor) {
     return {
       selected: monitor.selectedKey,

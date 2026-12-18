@@ -426,14 +426,11 @@ function requestToolPreferences(toolPreferences, { catalog, session, application
   if (toolPreferences && typeof toolPreferences === 'object' && !Array.isArray(toolPreferences)) {
     return normalizeManagedToolPreferences(toolPreferences, { catalog });
   }
-  // A woken chat keeps its Browser switch so it can close a page it left open when another chat asks:
-  // browser-tool.js refuses every other step of a turn nobody typed. A check or digest still gets none.
-  // Row 196: a woken chat never gets the Computer switch; only a turn a person started uses the mouse.
-  let chatSwitches = isUnattendedApplicationTurn(applicationTurn) && applicationTurn !== APPLICATION_TURN_WAKE
+  // A woken chat keeps its Browser and Computer switches so the tool schema stays stable and
+  // preserves the parent's KV prompt cache across child report wakes; both browser-tool.js and
+  // computer-tool.js refuse unattended steps fail-closed in their tool bodies.
+  const chatSwitches = isUnattendedApplicationTurn(applicationTurn) && applicationTurn !== APPLICATION_TURN_WAKE
     ? null : session?.tool_category_overrides;
-  if (applicationTurn === APPLICATION_TURN_WAKE && chatSwitches?.computer_use === true) {
-    chatSwitches = { ...chatSwitches, computer_use: false };
-  }
   return resolveRequestToolPreferences({ families: defaultOffFamilySwitches(chatSwitches) }, catalog);
 }
 

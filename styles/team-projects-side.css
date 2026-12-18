@@ -132,11 +132,12 @@
 }
 
 .team-col-thread .team-msg {
-  padding-inline: 14px;
+  margin-inline: 6px;
+  padding-inline: 8px;
 }
 
 .team-col-thread .team-acts {
-  inset-inline-end: 14px;
+  inset-inline-end: 8px;
 }
 
 .team-col-thread__bring {
@@ -449,7 +450,7 @@
   }
 }
 
-/* The conversation rows in the Projects section: a menu button over the row's end, a rename field, a delete confirm. */
+/* The conversation rows in the Projects section: a menu button over the row's end. */
 .team-proj__kids .team-row--conv {
   position: relative;
   display: flex;
@@ -484,29 +485,10 @@
   opacity: 1;
 }
 
-.team-row--conv:is(:hover, :focus-within) .team-row__trail {
+.team-row--conv:is(:hover, :focus-within, :has(.team-row__menu[aria-expanded="true"])) .team-row__trail {
   visibility: hidden;
 }
 
-/* The rename field takes the row's place: the create field's own row (.team-inline-name), with no line under it. */
-.team-proj__kids .team-row--conv.team-inline-name {
-  padding-block: 2px;
-}
-
-.team-row__confirm {
-  padding-block: var(--space-2) var(--space-4);
-  padding-inline: var(--space-4);
-  font-size: var(--font-size-footnote);
-  color: var(--text-secondary);
-}
-
-.team-row__confirm p {
-  margin-block: 0 var(--space-3);
-  margin-inline: 0;
-  overflow-wrap: anywhere;
-}
-
-.team-row__confirm div {
-  display: flex;
-  gap: var(--space-3);
+.team-row--conv:is(:hover, :focus-within, :has(.team-row__menu[aria-expanded="true"])) > .team-row--link {
+  padding-inline-end: 30px;
 }

@@ -72,12 +72,24 @@ function parseSupportsDirectLoad(helpText) {
   return Boolean(option) && /^[ \t]+- dio:/m.test(option[1]);
 }
 
+function parseSupportsKvUnified(helpText) {
+  if (typeof helpText !== 'string' || !helpText) return false;
+  return /^[ \t]*(?:-kvu,[ \t]+)?--kv-unified\b/m.test(helpText);
+}
+
+function parseSupportsCacheRam(helpText) {
+  if (typeof helpText !== 'string' || !helpText) return false;
+  return /^[ \t]*(?:-cram,[ \t]+)?--cache-ram\b/m.test(helpText);
+}
+
 function failedResult(token) {
   return {
     ok: false,
     specTypes: [],
     supportsMtp: false,
     supportsDirectLoad: false,
+    supportsKvUnified: false,
+    supportsCacheRam: false,
     build: 0,
     commit: '',
     reason: `probe_failed:${token}`,
@@ -159,6 +171,8 @@ function probedResult(helpText, versionText) {
     specTypes,
     supportsMtp: specTypes.includes('draft-mtp'),
     supportsDirectLoad: parseSupportsDirectLoad(helpText),
+    supportsKvUnified: parseSupportsKvUnified(helpText),
+    supportsCacheRam: parseSupportsCacheRam(helpText),
     build,
     commit,
     reason: 'probed',
@@ -239,6 +253,8 @@ module.exports = {
   parseSpecTypeValues,
   parseServerBuild,
   parseSupportsDirectLoad,
+  parseSupportsKvUnified,
+  parseSupportsCacheRam,
   peekCapabilities,
   probeCapabilities,
   probeCapabilitiesAsync,

@@ -200,12 +200,7 @@
   --widget-tool-code-bg: #0d1723;
   --widget-tool-code-color: #c0c6ce;
   --widget-approve-bg: rgba(95, 211, 160, 0.86);
-  --widget-approve-border: rgba(134, 230, 189, 0.34);
   --widget-approve-color: #04170f;
-  --widget-approve-hover-border: rgba(156, 203, 236, 0.48);
-  --widget-deny-bg: rgba(22, 22, 26, 0.74);
-  --widget-deny-border: rgba(150, 182, 208, 0.22);
-  --widget-deny-color: rgba(233, 233, 236, 0.84);
 
   /* Composer — send uses the aurora-green accent */
   --widget-placeholder-color: #8197a8;

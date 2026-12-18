@@ -138,7 +138,7 @@ def _read_target(path: str, workspace: WorkspaceGuard) -> tuple[Path, str, Path 
         if outside and error.code in {CMP_TOOL_OUTSIDE_WORKSPACE, CMP_TOOL_INVALID_PATH}:
             raise outside_project_failure() from None
         raise
-    refuse_sensitive_read(resolved, workspace.root, path)
+    refuse_sensitive_read(resolved, workspace.root, path, external=is_external_folder(workspace))
     if is_external_folder(workspace):
         # Row 252 checkpoint 2: inside a folder a rule allows; named by its full path.
         return resolved, str(resolved), workspace.root

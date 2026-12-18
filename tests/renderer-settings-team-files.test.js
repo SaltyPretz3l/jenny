@@ -121,19 +121,20 @@ test('turning on asks first (running): no call until Turn on; Cancel clears the 
   const h = await ownerPage(t, { on: false, state: 'off', reason: null }, { answers: { hostFileTools: (p) => ({ ok: true, host: hostState({ file_tools: { on: p.on, state: 'starting', reason: null } }), restarted: true }) } });
   h.q(TOGGLE).click();
   await flush();
-  const ask = group(h).querySelector('.team-set-confirm');
-  assert.equal(text(ask.querySelector('p')), 'Turn on project files? The server restarts and members reconnect by themselves. From then on a member’s prompt, or text inside a file, can lead Jenny to change files in team project folders; each change still asks a person first.');
+  assert.equal(group(h).querySelector('.team-set-confirm'), null, 'no inline confirm');
+  assert.equal(checked(h), 'false', 'switch stays at saved off state while asking');
+  assert.equal(text(h.modal('.inv-step-modal-summary')), 'Turn on project files? The server restarts and members reconnect by themselves. From then on a member’s prompt, or text inside a file, can lead Jenny to change files in team project folders; each change still asks a person first.');
   assert.equal(h.sent('hostFileTools').length, 0, 'asked, not done');
-  h.q('[data-team-action="confirm-cancel"]').click();
+  h.modal('[data-step-modal-action="cancel"]').click();
   await flush();
-  assert.equal(group(h).querySelector('.team-set-confirm'), null);
+  assert.equal(h.modal(), null);
   assert.equal(h.sent('hostFileTools').length, 0);
   h.q(TOGGLE).click();
   await flush();
-  h.q('[data-team-action="files-confirm-on"]').click();
+  h.modal('[data-step-modal-action="files-confirm-on"]').click();
   await flush();
   assert.deepEqual(h.sent('hostFileTools').map((c) => c.payload), [{ on: true }]);
-  assert.equal(group(h).querySelector('.team-set-confirm'), null, 'a good answer clears the question');
+  assert.equal(h.modal(), null, 'a good answer clears the question');
   assert.equal(checked(h), 'true', 'the page redraws from the answer\'s host state');
 });
 
@@ -141,7 +142,7 @@ test('turning on asks first (stopped): the sentence says it takes effect when th
   const h = await ownerPage(t, { on: false, state: 'off', reason: null }, { host: { state: 'stopped', owner: true } });
   h.q(TOGGLE).click();
   await flush();
-  assert.equal(text(group(h).querySelector('.team-set-confirm p')), 'Turn on project files? From then on a member’s prompt, or text inside a file, can lead Jenny to change files in team project folders; each change still asks a person first. It takes effect when you start the server.');
+  assert.equal(text(h.modal('.inv-step-modal-summary')), 'Turn on project files? From then on a member’s prompt, or text inside a file, can lead Jenny to change files in team project folders; each change still asks a person first. It takes effect when you start the server.');
 });
 
 test('turning off asks nothing and calls at once', async (t) => {
@@ -169,10 +170,10 @@ test('a failed answer shows its reason sentence and clears the question', async 
   const h = await ownerPage(t, { on: false, state: 'off', reason: null }, { answers: { hostFileTools: () => ({ ok: false, error: { reason: 'team_host_turn_running' } }) } });
   h.q(TOGGLE).click();
   await flush();
-  h.q('[data-team-action="files-confirm-on"]').click();
+  h.modal('[data-step-modal-action="files-confirm-on"]').click();
   await flush();
   assert.equal(text(group(h).querySelector('.team-set-note')), 'A turn is running in a team project. Try again when it finishes.');
-  assert.equal(group(h).querySelector('.team-set-confirm'), null);
+  assert.equal(h.modal(), null);
   assert.equal(checked(h), 'false');
 });
 

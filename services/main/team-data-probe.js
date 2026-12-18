@@ -40,12 +40,25 @@ function fileThere(file) {
   }
 }
 
+function hasHostData(userDataPath) {
+  if (typeof userDataPath !== 'string' || !userDataPath) return true;
+  if (namedThere(userDataPath, OLD_HOST_NAME)) return true;
+  const hostDir = path.join(userDataPath, HOST_DIR);
+  try {
+    const stat = fs.lstatSync(hostDir);
+    if (stat.isSymbolicLink()) return true;
+    if (!stat.isDirectory()) return false;
+  } catch (error) {
+    return !absent(error);
+  }
+  return fileThere(path.join(hostDir, HOST_CONFIG))
+    || fileThere(path.join(hostDir, HOST_PROFILE, HOST_MEMBERS));
+}
+
 function hasTeamData(userDataPath) {
   if (typeof userDataPath !== 'string' || !userDataPath) return true;
   return namedThere(path.join(userDataPath, TEAM_DIR), TEAM_DIR_NAME)
-    || namedThere(userDataPath, OLD_HOST_NAME)
-    || fileThere(path.join(userDataPath, HOST_DIR, HOST_CONFIG))
-    || fileThere(path.join(userDataPath, HOST_DIR, HOST_PROFILE, HOST_MEMBERS));
+    || hasHostData(userDataPath);
 }
 
 // Read on every call while the answer is no; once yes in this process it stays yes with no read.
@@ -60,4 +73,4 @@ function createTeamDataProbe(getUserDataPath) {
   };
 }
 
-module.exports = { TEAM_DIR, TEAM_DIR_NAME, OLD_HOST_NAME, HOST_DIR, HOST_CONFIG, HOST_PROFILE, HOST_MEMBERS, hasTeamData, createTeamDataProbe };
+module.exports = { TEAM_DIR, TEAM_DIR_NAME, OLD_HOST_NAME, HOST_DIR, HOST_CONFIG, HOST_PROFILE, HOST_MEMBERS, hasHostData, hasTeamData, createTeamDataProbe };

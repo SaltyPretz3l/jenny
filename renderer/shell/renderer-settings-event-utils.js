@@ -11,6 +11,7 @@
     use24HourTime: jt('settings.timeFormat.updateFailed', 'Time Format Update Failed'),
     uiLanguage: jt('settings.uiLanguage.updateFailed', 'Language Update Failed'),
     safetyMode: jt('settings.safetyMode.updateFailed', 'Safety Mode Update Failed'),
+    computerUseMaxStepsPerTurn: jt('settings.tools.computer.stepLimit.updateFailed', 'Computer Step Limit Update Failed'),
     unattendedGuardMinutes: jt('settings.unattendedGuard.updateFailed', 'Unattended Guard Update Failed'),
     autoApproveStreakCap: jt('settings.autoApproveStreakCap.updateFailed', 'Auto-approval Streak Cap Update Failed'),
     transcriptViewDefault: jt('settings.transcriptView.updateFailed', 'Transcript View Update Failed'),
@@ -212,21 +213,25 @@
           const current = projectFeatures(state.features);
           const patch = {};
           const changed = [];
-          Object.keys(payload).forEach((group) => Object.keys(payload[group] || {}).forEach((name) => {
-            if (payload[group][name] === current[group]?.[name]) return;
-            if (group === 'toolConfig' && state.features?.availability?.tools?.[name]?.enabled === false) {
-              throw new Error(jt('settings.tools.blockedByRuntime', 'Currently blocked by runtime availability.'));
+          Object.keys(payload).forEach((group) => {
+            if (group === 'computerUseMaxStepsPerTurn') {
+              if (payload[group] !== current[group]) { patch[group] = payload[group]; changed.push([group, null]); }
+              return;
             }
-            const target = FEATURE_PATCH_GROUPS[group] || group;
-            patch[target] = { ...patch[target], [name]: payload[group][name] };
-            changed.push([group, name]);
-          }));
+            Object.keys(payload[group] || {}).forEach((name) => {
+              if (payload[group][name] === current[group]?.[name]) return;
+              if (group === 'toolConfig' && state.features?.availability?.tools?.[name]?.enabled === false) throw new Error(jt('settings.tools.blockedByRuntime', 'Currently blocked by runtime availability.'));
+              const target = FEATURE_PATCH_GROUPS[group] || group;
+              patch[target] = { ...patch[target], [name]: payload[group][name] };
+              changed.push([group, name]);
+            });
+          });
           return Promise.resolve(refreshFeatureState(patch)).then((result) => ({ result, changed }));
         },
         ack: ({ result, changed }, payload) => {
           if (result === undefined) throw confirmError();
           const next = projectFeatures(normalizeFeatureState(result));
-          changed.forEach(([group, name]) => { if (next[group]?.[name] !== payload[group][name]) throw confirmError(); });
+          changed.forEach(([g, n]) => { if ((n === null ? next[g] : next[g]?.[n]) !== (n === null ? payload[g] : payload[g][n])) throw confirmError(); });
           return next;
         },
         apply: () => { if (bound) renderSettings(); },
@@ -613,6 +618,11 @@
       // a described tool switch (queued descriptor amendment).
       registerListener(toolsConfigFieldList, 'inv-toggle-change', (event) => {
         const id = String(event.detail?.id || '');
+        if (id === 'computerUseStepLimitToggle' && toolsFields) {
+          const desc = fieldDescriptors?.getSettingDescriptor?.('computerUseMaxStepsPerTurnInput');
+          if (desc) void toolsFields.commit(desc, event.detail?.checked === true ? 60 : null);
+          return;
+        }
         const tool = resolveToolConfigToggleEvent(event, getToolConfigFieldsForRender(state.features));
         if (!tool || !toolsFields || fieldDescriptors.getSettingDescriptorByControlId(id)) return;
         void toolsFields.commit({ ...fieldDescriptors.getSettingDescriptor('settings-tool-config-web'), id: toolConfigRowId(id), controlId: id, key: `toolConfig.${tool.key}`, copy: { label: tool.label, description: '' } }, tool.checked);
@@ -646,17 +656,9 @@
       // strings only (see buildWebSearchSecretStatus), so a JSON round-trip
       // comparison is sufficient and avoids pulling in a generic deep-equal.
       function webSearchSecretStatusEqual(a, b) {
-        if (a === b) {
-          return true;
-        }
-        if (!a || !b || typeof a !== 'object' || typeof b !== 'object') {
-          return false;
-        }
-        try {
-          return JSON.stringify(a) === JSON.stringify(b);
-        } catch (_error) {
-          return false;
-        }
+        if (a === b) return true;
+        if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+        try { return JSON.stringify(a) === JSON.stringify(b); } catch (_error) { return false; }
       }
       // True when a masked web-search key input currently has focus or
       // in-flight (non-empty, unsaved) text — re-rendering here would wipe it.

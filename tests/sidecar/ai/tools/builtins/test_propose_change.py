@@ -415,3 +415,19 @@ def test_a_suggestion_for_a_credential_file_is_refused_without_reading_it(tmp_pa
     assert result.error_code == CMP_TOOL_POLICY_DENIED
     assert "suggested_change" not in result.metadata
     assert "sk-" not in result.output
+
+    # Row 214 S7: kind="create" on sensitive names is refused too; .env.example is allowed.
+    for blocked in (".env.local", "deploy/kubeconfig", "infra/terraform.tfstate"):
+        created = propose_module.propose_change_tool(
+            {"path": blocked, "kind": "create", "new_string": "TOKEN=sk-secret-new\n"}, guard
+        )
+        assert created.success is False, blocked
+        assert created.error_code == CMP_TOOL_POLICY_DENIED
+        assert "suggested_change" not in created.metadata
+        assert "sk-secret-new" not in created.output
+
+    template = propose_module.propose_change_tool(
+        {"path": ".env.example", "kind": "create", "new_string": "API_KEY=replace-me\n"}, guard
+    )
+    assert template.success is True, template.output
+    assert template.metadata["suggested_change"]["path"] == ".env.example"

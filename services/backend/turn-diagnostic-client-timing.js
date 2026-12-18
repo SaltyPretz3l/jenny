@@ -53,6 +53,10 @@ function _takePendingClientTiming(_emitLog, userDataPath, streamId) {
   return entry?.timing || null;
 }
 
+function _hasPendingClientTiming(userDataPath, streamId) {
+  return _pendingClientTiming.has(_pendingTimingKey(userDataPath, streamId));
+}
+
 const _CLIENT_TIMING_NUMERIC_FIELDS = Object.freeze([
   // Send-phase markers captured at chat.startStream.
   'send_started_at_ms',
@@ -225,5 +229,6 @@ module.exports = {
   CLIENT_TIMING_PENDING_TTL_MS,
   storePendingClientTiming: _storePendingClientTiming,
   takePendingClientTiming: _takePendingClientTiming,
+  hasPendingClientTiming: _hasPendingClientTiming,
   normalizeClientTiming: _normalizeClientTiming,
 };

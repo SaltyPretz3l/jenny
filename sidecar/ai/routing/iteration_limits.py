@@ -68,10 +68,12 @@ RUN_VIEW_RESTART_TIMEOUT_SECONDS = 720.0
 # The Electron-owned browsing tool. MCP tools merely named *browser* are not it.
 BROWSER_USE_TOOL_ID = "browser"
 BROWSER_USE_TURN_STEPS = 30  # maxStepsPerTurn in services/browser-use/browser-use-service.js
-# Row 196: the real mouse and keyboard. Its own step budget, as the browser's.
+# Row 196 / Row 258: fixed 60-step compatibility headroom for `computer` (separate from
+# Electron's optional `computerUseMaxStepsPerTurn`, unlimited by default; never add N here).
 COMPUTER_USE_TOOL_ID = "computer"
-COMPUTER_USE_TURN_STEPS = 60  # stepBudget in services/computer-use/computer-use-service.js
-# 1000 tools-per-turn max + BROWSER_USE_TURN_STEPS + COMPUTER_USE_TURN_STEPS;
+COMPUTER_USE_TURN_HEADROOM_STEPS = 60
+COMPUTER_USE_TURN_STEPS = COMPUTER_USE_TURN_HEADROOM_STEPS  # compatibility alias
+# 1000 tools-per-turn max + BROWSER_USE_TURN_STEPS + COMPUTER_USE_TURN_HEADROOM_STEPS;
 # continuation_checkpoint refuses a larger limit.
 _MAX_CHECKPOINTED_TOOL_CALLS = 1090
 
@@ -213,19 +215,17 @@ def effective_max_tools_per_turn(config: Any) -> int:
 
 
 def turn_tool_call_limit(config: Any, tool_contract: Any) -> int:
-    """The cumulative tool budget for one turn, read by the loop and by an approval resume.
+    """Cumulative tool budget for one turn (browser +30, computer +60 compatibility headroom).
 
-    A chat that can browse gets the browser's own step budget on top, so pages do not use up
-    the budget for its other tools; a chat with the computer tool gets its 60 steps the same
-    way. Every call still counts: checkpoints and approval plans require the counter to equal
-    the calls made.
+    Separate from Electron's optional per-turn computer step limit (never added here). Every
+    call still counts: checkpoints and approval plans require the counter to match calls made.
     """
     limit = effective_max_tools_per_turn(config)
     lookup = getattr(tool_contract, "executable_descriptor", None)
     if not callable(lookup):
         return limit
     extra = (BROWSER_USE_TURN_STEPS if lookup(BROWSER_USE_TOOL_ID) is not None else 0) + (
-        COMPUTER_USE_TURN_STEPS if lookup(COMPUTER_USE_TOOL_ID) is not None else 0
+        COMPUTER_USE_TURN_HEADROOM_STEPS if lookup(COMPUTER_USE_TOOL_ID) is not None else 0
     )
     if not extra:
         return limit

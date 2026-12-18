@@ -208,7 +208,7 @@ test('hiding the page takes the outline, the find box, the switch and the key ma
 
 // A rule left open swallows every rule after it without any error (slices B7 to B9 shipped that way).
 test('the board stylesheets close every rule they open', () => {
-  for (const name of ['styles/board.css', 'styles/board-outline.css', 'styles/board-proposals.css', 'renderer/inventory/inventory-board.css']) {
+  for (const name of ['styles/board.css', 'styles/board-list.css', 'styles/board-outline.css', 'styles/board-proposals.css', 'renderer/inventory/inventory-board.css']) {
     const css = fs.readFileSync(path.join(__dirname, '..', name), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     let depth = 0;
     for (const ch of css) {

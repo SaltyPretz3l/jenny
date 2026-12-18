@@ -364,4 +364,40 @@ test('application preamble and reasoning projections retain exact IDs through ch
     conversationStore: f.store.conversationStore, assertCurrent: () => true });
   assert.equal(hydration.buildMessages().filter(row => row.content === 'Inspecting the file.').length, 1);
   assert.equal(hydration.buildMessages().some(row => row.content === 'Internal reasoning'), false);
+  // JB-105: restored turn hydration always carries an exact integer priorComputerSteps count (0 here).
+  assert.equal(hydration.priorComputerSteps, 0);
+});
+
+test('JB-105: checkpoint hydration counts executed computer steps so restored turns enforce remaining step budget', async t => {
+  const { consumeStep, initialStepsState } = require('../../services/computer-use/step-budget');
+  const f = fixture(t);
+  const reply = await f.publish();
+  f.boundary.settlePause(reply, f.releaseArgs);
+  const source = { ...f.work, status: 'paused', checkpoint_ref: reply.checkpoint_ref };
+  const baseResolve = f.store.conversationStore.resolvePendingContinuation.bind(f.store.conversationStore);
+  const hydration = hydrateRuntimeContinuation({
+    work: source,
+    checkpointStore: f.checkpointStore,
+    conversationStore: {
+      resolvePendingContinuation(continuation, currentWork, opts) {
+        const payload = baseResolve(continuation, currentWork, opts);
+        return {
+          ...payload,
+          turnEvents: [
+            ...payload.turnEvents,
+            { event_id: `${f.streamId}:c1`, kind: 'tool_result', payload: { tool_name: 'computer', metadata: { status: 'done' } } },
+            { event_id: `${f.streamId}:c2`, kind: 'tool_result', payload: { tool_name: 'computer', metadata: { status: 'refused' } } },
+            { event_id: `${f.streamId}:c3`, kind: 'tool_result', payload: { tool_name: 'computer', metadata: { status: 'invalid' } } },
+            { event_id: `${f.streamId}:r1`, kind: 'tool_result', payload: { tool_name: 'read_file', metadata: { status: 'done' } } },
+          ],
+        };
+      },
+    },
+    assertCurrent: () => f.state.current,
+  });
+  assert.equal(hydration.priorComputerSteps, 2);
+  const chat = { steps: initialStepsState() };
+  const cfg = { getMaxStepsPerTurn: () => 3 };
+  assert.equal(consumeStep(chat, { turnId: f.turnId, restoredTurn: true, priorComputerSteps: hydration.priorComputerSteps }, cfg).ok, true);
+  assert.equal(consumeStep(chat, { turnId: f.turnId, restoredTurn: true, priorComputerSteps: hydration.priorComputerSteps }, cfg).ok, false);
 });

@@ -222,18 +222,18 @@ test('post: an unsent reply is kept per thread while the panel lives', async () 
 
 // ------------------------------------------------------------ edit and delete
 
-test('edit own reply through More: Enter saves, a refusal keeps the box and its text; delete through the confirm; others have no More', async (t) => {
+test('edit own reply through More: Enter saves, a refusal keeps the box and its text; delete through the confirm; others get Copy/Bring without Edit/Delete', async (t) => {
   const shown = fakeMenu(t);
   const m = await opened([reply('r1', MAYA, 'Theirs'), reply('r2', DOT, 'Mine')]);
   const rowOf = (id) => m.host.querySelector('.team-msg[data-message-id="' + id + '"]');
-  assert.equal(rowOf('r1').querySelector('[data-team-msg-action="more"]'), null, 'another member’s reply has no More');
+  assert.ok(rowOf('r1').querySelector('[data-team-msg-action="more"]'), 'C9: another member’s reply also gets More');
   const more = rowOf('r2').querySelector('[data-team-msg-action="more"]');
   assert.equal(more.getAttribute('aria-label'), 'More actions');
   more.click();
-  assert.deepEqual(shown[0].items.map((i) => i.label), ['Edit', 'Delete']);
+  assert.deepEqual(shown[0].items.filter((i) => !i.separator).map((i) => i.label), ['Copy', 'Copy as Markdown', 'Copy with source', 'Bring into chat', 'Edit', 'Delete']);
   choose(shown, 'edit');
   const edit = () => rowOf('r2').querySelector('.team-edit__input');
-  assert.equal(edit().value, 'Mine');
+  assert.deepEqual([edit().value, m.doc.querySelector('[data-step-modal]')], ['Mine', null], 'reply edit remains inline');
   assert.equal(m.doc.activeElement, edit());
   typeIn(m, edit(), 'Mine, fixed');
   m.answers.conversationThreadEdit = { ok: false, error: { reason: 'team_message_not_found' } };
@@ -259,28 +259,32 @@ test('edit own reply through More: Enter saves, a refusal keeps the box and its 
   rowOf('r2').dispatchEvent(new m.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 3, clientY: 4 }));
   assert.equal(shown[shown.length - 1].anchorX, 3, 'a right-click on your own reply opens the same menu');
   choose(shown, 'delete');
-  const confirm = rowOf('r2').querySelector('.team-confirm');
-  assert.equal(confirm.getAttribute('aria-label'), 'Delete this reply? This cannot be undone.');
+  const dialog = m.doc.querySelector('[data-step-modal] [role="dialog"][aria-modal="true"]');
+  assert.ok(dialog && !rowOf('r2').querySelector('.team-confirm'), 'delete confirm opens in a modal on document.body');
+  assert.match(dialog.textContent, /Delete this reply\? This cannot be undone\./);
+  assert.equal(m.doc.activeElement, dialog.querySelector('[data-step-modal-action="cancel"]'));
   m.answers.conversationThreadDelete = { ok: true, root_id: ROOT, reply_id: 'r2', reply_count: 2, rev: 7 };
-  confirm.querySelector('[data-team-msg-action="delete-confirm"]').click();
-  await flush();
+  dialog.querySelector('[data-step-modal-action="confirm"]').click(); await flush();
+  assert.equal(m.doc.querySelector('[data-step-modal]'), null, 'confirm modal closes after delete');
   assert.deepEqual(m.calls.find(([method]) => method === 'conversationThreadDelete'), ['conversationThreadDelete', { root_id: ROOT, reply_id: 'r2' }]);
   const before = shown.length;
   rowOf('r1').dispatchEvent(new m.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-  assert.equal(shown.length, before, 'a right-click on another member’s reply opens nothing');
+  assert.equal(shown.length, before + 1, 'C9: a right-click on another member’s reply opens Copy/Bring menu');
+  assert.deepEqual(shown[shown.length - 1].items.map((i) => i.value), ['copy', 'copy-markdown', 'copy-source', 'bring']);
   m.panel.dispose();
 });
 
-test('edited: the button toggles the earlier versions it holds, newest first, escaped', async () => {
+test('edited: the button toggles D3 B inline Markdown history, newest first, escaped', async () => {
   const m = await opened([reply('r1', MAYA, 'Now', { edited_at: '2026-12-07T10:05:00.000Z',
     edits: [{ text: 'First <b>draft</b>', edited_at: '2026-12-07T10:02:00.000Z' }, { text: 'Second', edited_at: '2026-12-07T10:04:00.000Z' }] })]);
   m.host.querySelector('[data-team-msg-action="versions"]').click();
-  const list = m.host.querySelector('ol.team-col-thread__versions');
-  assert.deepEqual([...list.querySelectorAll('li span')].map((s) => s.textContent), ['Second', 'First <b>draft</b>']);
-  assert.equal(list.querySelector('b'), null);
+  const hist = m.host.querySelector('.team-inline-hist');
+  assert.equal(hist.querySelector('.team-inline-hist__head').textContent, 'Earlier versions (2)');
+  assert.deepEqual([...hist.querySelectorAll('.team-ver__text')].map((s) => s.textContent), ['Second', 'First <b>draft</b>']);
+  assert.equal(hist.querySelector('b'), null);
   assert.equal(m.calls.length, 0, 'nothing fetched');
   m.host.querySelector('[data-team-msg-action="versions"]').click();
-  assert.equal(m.host.querySelector('ol.team-col-thread__versions'), null);
+  assert.equal(m.host.querySelector('.team-inline-hist'), null);
   m.panel.dispose();
 });
 
@@ -316,7 +320,7 @@ test('react (the real createReactions): chips and smiley from it; a chip press c
 
 // ------------------------------------------------------------ reader
 
-test('reader: no box, no bring-in, no toolbar; the locked line and the reader note; a writer who becomes a reader loses the box', async (t) => {
+test('reader: no box, no bring-in, no reaction smiley; More stays for Copy; the locked line and the reader note; a writer who becomes a reader loses the box', async (t) => {
   fakeMenu(t);
   const m = mount();
   m.state.write = false;
@@ -325,7 +329,8 @@ test('reader: no box, no bring-in, no toolbar; the locked line and the reader no
   await flush();
   assert.equal(m.host.querySelector('.team-composer__input'), null);
   assert.equal(m.host.querySelector('[data-thread-action="bring"]'), null);
-  assert.equal(m.host.querySelector('.team-acts'), null);
+  assert.equal(m.host.querySelector('[data-team-msg-action="react-pick"]'), null);
+  assert.ok(m.host.querySelector('.team-acts [data-team-msg-action="more"]'), 'C9: readers get More for Copy actions');
   assert.equal(m.host.querySelector('.team-col-thread__note').textContent, 'Jenny does not read threads.');
   const locked = m.host.querySelector('p.team-conv__locked.team-col-thread__locked');
   assert.deepEqual([locked.getAttribute('role'), locked.textContent], ['status', 'You can read this thread. Only the project’s writers and admins can reply.']);
@@ -573,4 +578,23 @@ test('S3: a redraw of the open thread keeps the reply log where it was, or at it
   m.panel.open(ROOT, 'message');
   await flush();
   assert.equal(log().scrollTop, 0, 'closing to the list and back does not carry an offset over');
+});
+
+test('delete reply modal: blocks Escape while busy, shows refusal, and auto-closes on stale/list/dispose', async (t) => {
+  const shown = fakeMenu(t);
+  const m = await opened([reply('r1', MAYA, 'Hi'), reply('r2', DOT, 'Mine')]);
+  const openDel = () => { m.host.querySelector('.team-msg[data-message-id="r2"] [data-team-msg-action="more"]').click(); choose(shown, 'delete'); };
+  const dlg = (s) => m.doc.querySelector(s ? '[data-step-modal] ' + s : '[data-step-modal]');
+  let release; m.answers.conversationThreadDelete = () => new Promise((resolve) => { release = resolve; });
+  openDel(); dlg('[data-step-modal-action="confirm"]').click(); key(m, dlg('[role="dialog"]'), 'Escape');
+  assert.ok(dlg(), 'Escape does not close while deleting');
+  release({ ok: false, error: { reason: 'team_not_connected' } }); await flush();
+  assert.equal(dlg('[role="alert"]').textContent, 'Refused: team_not_connected');
+  m.answers.conversationThreadRead = threadAnswer([reply('r1', MAYA, 'Hi'), reply('r2', DOT, '', { deleted: { by: DOT, at: '2026-12-07T10:10:00.000Z' } })], 6);
+  m.panel.changed({ root_id: ROOT, rev: 6 }); await flush();
+  assert.equal(dlg(), null, 'auto-closes when deleted');
+  m.answers.conversationThreadRead = threadAnswer([reply('r2', DOT, 'Again')], 7);
+  m.panel.changed({ root_id: ROOT, rev: 7 }); await flush();
+  openDel(); m.panel.list(); assert.equal(dlg(), null, 'list() closes');
+  m.panel.open(ROOT, 'message'); await flush(); openDel(); m.panel.dispose(); assert.equal(dlg(), null, 'dispose() closes');
 });

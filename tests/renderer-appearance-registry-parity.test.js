@@ -389,6 +389,32 @@ test('Slate remains a gradient-free flat reading surface', () => {
   assert.match(css, /--widget-atomic-burst-color-b:\s*rgba\(163, 150, 201, 0\.74\);/);
 });
 
+test('every palette keeps app background surfaces solid with no vignette, overlay, or stage glow', () => {
+  const solidTokens = [
+    '--surface-body-background',
+    '--surface-shell-background',
+    '--surface-titlebar-background',
+    '--surface-sidebar-background',
+    '--surface-main-stage-background',
+    '--mat-chrome-bg',
+    '--mat-work-bg',
+  ];
+  for (const preset of getPalettePresets()) {
+    const filename = preset.id === 'midnight' ? 'foundation.css' : `palette-${preset.id}.css`;
+    const css = fs.readFileSync(path.join(STYLES_DIR, filename), 'utf8');
+    for (const noneToken of ['--surface-main-stage-overlay', '--surface-main-stage-glow']) {
+      const match = css.match(new RegExp(`(?<![\\w-])${noneToken}:\\s*([^;]+);`));
+      assert.ok(match, `${filename} must declare ${noneToken}`);
+      assert.equal(match[1].trim(), 'none', `${filename} ${noneToken} must be none`);
+    }
+    for (const token of solidTokens) {
+      const match = css.match(new RegExp(`(?<![\\w-])${token}:\\s*([^;]+);`));
+      assert.ok(match, `${filename} must declare ${token}`);
+      assert.doesNotMatch(match[1], /gradient\(/i, `${filename} ${token} must be solid (no gradient)`);
+    }
+  }
+});
+
 test('factories object in renderer/app.js has exactly one key per non-none preset id (bijection)', () => {
   const appSource = fs.readFileSync(APP_JS_PATH, 'utf8');
   const factoryKeys = extractSurfaceEffectFactoryKeys(appSource);

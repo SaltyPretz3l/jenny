@@ -438,6 +438,25 @@ class _ToolCallRoundMixin(_ToolCallStateMixin):
         new_outcomes = self.outcomes[outcomes_len_before_tool_phase:]
         plan_mode_exited = self._apply_plan_mode_transition(new_outcomes)
 
+        # Row 258: update Computer Use pacing state and reset consecutive repetition streak only
+        # after verified progress (never resetting the hard total).
+        if new_outcomes:
+            if getattr(self, "computer_pacing", None) is None and any(
+                getattr(o, "tool_name", None) == "computer" for o in new_outcomes
+            ):
+                self.computer_pacing = _tl_hub.create_computer_pacing_state()
+            pacing = getattr(self, "computer_pacing", None)
+            if pacing is not None:
+                verified = pacing.observe_round(
+                    outcomes=new_outcomes,
+                    calls=getattr(result, "tool_calls", ()),
+                    working_messages=self.working_messages,
+                )
+            else:
+                verified = any(getattr(o, "success", False) is True for o in new_outcomes)
+            if verified:
+                self.consecutive_repetition_recoveries = 0
+
         self._append_failed_tool_context_if_needed()
         _tl_hub.write_progress.append_write_progress_nudge(self, new_outcomes)  # TR-015 read streak
         _tl_hub.pending_todos.append_stale_checklist_reminder(self)  # open list left stale

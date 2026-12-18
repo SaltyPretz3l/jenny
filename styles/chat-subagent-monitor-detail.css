@@ -441,3 +441,104 @@
   resize: none;
   cursor: not-allowed;
 }
+
+.subagent-monitor-message .inv-text-field-control:not(:disabled) {
+  opacity: 1;
+  cursor: text;
+}
+
+.subagent-detail-notice {
+  margin-block: var(--space-3) 0;
+  margin-inline: 0;
+  color: var(--state-warning, var(--text-secondary));
+  font-size: var(--font-size-caption);
+  line-height: 1.4;
+}
+
+/* Row 257: compact keyboard-accessible live helper summary beside the composer. */
+.subagent-composer-pill {
+  display: flex;
+  justify-content: flex-start;
+  margin-block-end: var(--space-3);
+}
+
+.subagent-composer-pill[hidden] {
+  display: none;
+}
+
+.subagent-composer-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-block: var(--space-2);
+  padding-inline: var(--space-4);
+  border: 1px solid var(--border-subtle, var(--border-default));
+  border-radius: var(--radius-pill, 999px);
+  background: var(--surface-tray, var(--surface-elevated));
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.subagent-composer-pill-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-default);
+}
+
+.subagent-message-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.subagent-message-row .subagent-message-field {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.subagent-message-send {
+  flex: 0 0 auto;
+}
+
+.subagent-message-send[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.subagent-message-receipt {
+  padding-block: var(--space-3);
+  padding-inline: var(--space-4);
+  margin-block: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-tray, var(--surface-elevated));
+}
+
+.subagent-message-receipt-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+.subagent-message-receipt-sender {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.subagent-message-receipt-body {
+  margin-block: var(--space-2) 0;
+  margin-inline: 0;
+  font-size: var(--font-size-footnote);
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.subagent-jump-wrap {
+  display: flex;
+  justify-content: center;
+  padding-block: var(--space-3);
+}

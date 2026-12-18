@@ -36,19 +36,8 @@
   white-space: pre-wrap;
 }
 
-/* Continue in Project Chat: one field and two buttons under the reply, no box of its own. */
-.team-promote {
-  display: grid;
-  gap: var(--space-3);
-  max-width: 440px;
-  margin-block-start: var(--space-4);
-}
-
-.team-promote .team-newchan__bar {
-  display: flex;
-  gap: var(--space-3);
-}
-
+/* Continue in Project Chat and Save as decision error note inside the shared Team modal (.team-modal-form supplies layout). */
+.team-modal .team-promote__error,
 .team-promote__error {
   margin: 0;
   font-size: var(--font-size-footnote);
@@ -224,7 +213,7 @@
   max-inline-size: 100%;
   padding: 2px 4px 2px 8px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-pill, 999px);
+  border-radius: var(--radius-xs);
   font-size: var(--font-size-footnote);
 }
 
@@ -359,4 +348,74 @@
 .team-brief__group .inv-checkbox:has(input:disabled) .inv-checkbox__label,
 .team-thread-link:disabled {
   color: var(--text-muted);
+}
+
+/* Team chat live streaming and tool steps (D1 A, D2 A, D3 B): chronological work block above answer,
+ * dimmed pre-tool lead-in before/tucked, single compact live heading, and quiet writing line under text. */
+.team-jenny-live__text.chat-bubble-markdown {
+  white-space: normal;
+}
+
+.team-work-block--above {
+  margin-block: 2px 10px;
+}
+
+.team-work-block--above + .team-msg__text {
+  margin-block-start: 2px;
+}
+
+.team-msg__lead-in.team-msg__lead-in--before {
+  margin-block: 0 6px;
+  font-size: var(--font-size-body);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.team-msg__lead-in.team-msg__lead-in--before p,
+.team-steps__lead-note p {
+  margin: 0;
+}
+
+.team-msg__lead-in.team-msg__lead-in--before p + p,
+.team-steps__lead-note p + p {
+  margin-block-start: 6px;
+}
+
+.team-steps__lead-note {
+  margin: 0 0 6px;
+  padding-inline-start: 14px;
+  font-size: var(--font-size-footnote);
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.team-turn-line.team-turn-line--live {
+  gap: 8px;
+}
+
+.team-turn-line.team-turn-line--live .status-dot {
+  flex: none;
+}
+
+.team-turn-line.team-turn-line--live .team-steps__head {
+  margin-block: 0;
+}
+
+.team-turn-line.team-turn-line--live .team-live-line__time {
+  margin-inline-start: 2px;
+}
+
+.team-turn-line.team-turn-line--live .team-icon-btn {
+  flex: none;
+  height: 24px;
+  margin-inline-start: var(--space-2);
+}
+
+.team-turn-line.team-turn-line--live .team-icon-btn rect {
+  fill: currentColor;
+  stroke: none;
+}
+
+.team-live-line.team-live-line--writing {
+  margin-block: 8px 0;
 }

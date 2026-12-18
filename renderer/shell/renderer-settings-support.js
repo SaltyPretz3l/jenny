@@ -23,6 +23,8 @@
   const normalizeToolConfig = (...args) => toolConfigModule()?.normalizeToolConfig?.(...args) || {};
   const normalizeToolConfigFields = (...args) => toolConfigModule()?.normalizeToolConfigFields?.(...args) || [];
   const getToolConfigFieldsForRender = (...args) => toolConfigModule()?.getToolConfigFieldsForRender?.(...args) || [];
+  const buildComputerStepLimitMarkup = (...args) => toolConfigModule()?.buildComputerStepLimitMarkup?.(...args) || '';
+  const syncComputerStepLimitBlock = (...args) => toolConfigModule()?.syncComputerStepLimitBlock?.(...args) || false;
   const {
     UI_LANGUAGE_TAGS,
     normalizeRunMode,
@@ -305,6 +307,10 @@
       // Main's E50 answer for Settings > Team and the top rail: a boolean, or absent when main said nothing.
       ...(typeof source.teamData === 'boolean' ? { teamData: source.teamData } : {}),
       tools: isPlainObject(source.tools) ? { ...source.tools } : {},
+      computerUseMaxStepsPerTurn: Number.isInteger(source.computerUseMaxStepsPerTurn)
+        && source.computerUseMaxStepsPerTurn >= 1 && source.computerUseMaxStepsPerTurn <= 1000
+        ? source.computerUseMaxStepsPerTurn : null,
+      computerUseMaxStepsRepaired: source.computerUseMaxStepsRepaired === true,
       subagentRouting: Object.fromEntries(['chatgpt', 'codex-cli', 'api-provider'].map((provider) => {
         const row = source.subagentRouting?.[provider] || {};
         return [provider, { defaultModel: String(row.defaultModel || ''), defaultEffort: String(row.defaultEffort || ''),
@@ -462,5 +468,7 @@
     normalizeWebSearchState,
     buildWebSearchSectionMarkup,
     resolveWebSearchKeySaveClickEvent,
+    buildComputerStepLimitMarkup,
+    syncComputerStepLimitBlock,
   };
 });

@@ -23,9 +23,9 @@
 
   function valueTextOf(d, value, input, words) {
     if (d.kind === 'boolean') return value === true ? words.on : words.off;
-    if (value == null) return '';
-    const described = call(input.describeValue, [Object.assign({}, d, { default: value, defaultSource: 'static' }), undefined]);
-    return described || String(value);
+    const described = call(input.describeValue, [Object.assign({}, d, { default: value, defaultSource: 'static', noMeta: false }), undefined]);
+    if (described) return described;
+    return value == null ? '' : String(value);
   }
 
   function buildEntry(d, index, pageIndex, input, words) {
@@ -98,5 +98,85 @@
     return lines.join('\n');
   }
 
-  return { buildChangedModel, formatChangedText };
+  function localDayKey(date) {
+    return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
+  }
+
+  function formatDayLabel(date, nowDate, localeTag, dayLabels) {
+    const labels = dayLabels || { today: 'Today', yesterday: 'Yesterday' };
+    const key = localDayKey(date);
+    if (key === localDayKey(nowDate)) return labels.today;
+    const prev = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() - 1);
+    if (key === localDayKey(prev)) return labels.yesterday;
+    const sameYear = date.getFullYear() === nowDate.getFullYear();
+    const opts = sameYear ? { day: 'numeric', month: 'long' } : { day: 'numeric', month: 'long', year: 'numeric' };
+    try {
+      return new Intl.DateTimeFormat(localeTag || undefined, opts).format(date);
+    } catch (_error) {
+      return key;
+    }
+  }
+
+  function formatTimeLabel(date, localeTag, use24HourTime) {
+    try {
+      return new Intl.DateTimeFormat(localeTag || undefined, {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: !use24HourTime,
+      }).format(date);
+    } catch (_error) {
+      return String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0');
+    }
+  }
+
+  function buildRecentChangesModel(input) {
+    const empty = { entries: [], days: [], count: 0 };
+    if (!input || !Array.isArray(input.rawEntries) || !Array.isArray(input.pageOrder)) return empty;
+    const words = Object.assign({ on: 'On', off: 'Off' }, input.words);
+    const allowedPages = new Set(input.pageOrder);
+    const nowDate = input.now instanceof Date ? input.now : new Date(input.now == null ? Date.now() : input.now);
+    const entries = [];
+    for (const raw of input.rawEntries) {
+      if (!raw || typeof raw !== 'object') continue;
+      const d = call(input.getDescriptor, [raw.settingId]);
+      if (!d) continue;
+      const page = call(input.pageOf, [d]);
+      if (!allowedPages.has(page)) continue;
+      const date = new Date(raw.at);
+      if (!Number.isFinite(date.getTime())) continue;
+      let read;
+      try { read = call(input.readValue, [d]); } catch (_error) { read = null; }
+      const reason = String(call(input.reasonFor, [d]) || '').trim();
+      const nonRestorable = raw.truncated === true || (d.id === 'appearanceThemeBundleSelect' && raw.before === 'custom');
+      const canPutBack = raw.who !== 'put_back' && !nonRestorable && !reason && Boolean(read && read.known === true && read.value === raw.after);
+      const dayKey = localDayKey(date);
+      entries.push({
+        id: String(raw.id || ''),
+        at: raw.at,
+        dayKey,
+        dayLabel: formatDayLabel(date, nowDate, input.localeTag, input.dayLabels),
+        timeLabel: formatTimeLabel(date, input.localeTag, Boolean(input.use24HourTime)),
+        settingId: d.id,
+        descriptor: d,
+        page,
+        pageLabel: call(input.pageLabel, [page]),
+        label: call(input.labelOf, [d]),
+        before: raw.before,
+        after: raw.after,
+        beforeText: valueTextOf(d, raw.before, input, words),
+        afterText: valueTextOf(d, raw.after, input, words),
+        who: raw.who,
+        canPutBack,
+      });
+    }
+    const days = [];
+    for (const entry of entries) {
+      const last = days[days.length - 1];
+      if (last && last.dayKey === entry.dayKey) last.entries.push(entry);
+      else days.push({ dayKey: entry.dayKey, dayLabel: entry.dayLabel, entries: [entry] });
+    }
+    return { entries, days, count: entries.length };
+  }
+
+  return { buildChangedModel, buildRecentChangesModel, formatChangedText };
 });

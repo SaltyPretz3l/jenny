@@ -86,6 +86,14 @@ function noteDiagnosticToolEvent(ctx, { callId, toolName, phase } = {}) {
   if (!normalizedCallId || !normalizedPhase) {
     return;
   }
+  const dedupeKey = `${normalizedCallId}\0${normalizedPhase}`;
+  if (!(ctx.diagnosticToolEventKeys instanceof Set)) {
+    ctx.diagnosticToolEventKeys = new Set();
+  }
+  if (ctx.diagnosticToolEventKeys.has(dedupeKey)) {
+    return;
+  }
+  ctx.diagnosticToolEventKeys.add(dedupeKey);
   const normalizedToolName = String(toolName || '').trim()
     || ctx.diagnosticToolNamesByCallId.get(normalizedCallId)
     || 'tool';

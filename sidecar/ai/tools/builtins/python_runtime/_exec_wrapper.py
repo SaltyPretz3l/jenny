@@ -17,10 +17,6 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # type: ignore[import-not-found]
 
 PYTHON_RESULT_SCHEMA_VERSION = 1
-# Written in the work folder just before user code runs (JB-035). sandbox.CODE_STARTED_MARKER
-# names the same file; this wrapper does not import the sidecar package.
-_CODE_STARTED_MARKER = "_code_started"
-
 _FIGURE_COUNTER = 0
 _SAVED_IMAGES: list[str] = []
 _OUTPUT_DIR: Path | None = None
@@ -236,6 +232,7 @@ def _safe_json_dumps(payload: object) -> str:
 
 def main(argv: list[str]) -> int:
     global _OUTPUT_DIR
+    ticket = Path(argv.pop(1))
     script_path = Path(argv[1])
     result_path = Path(argv[2])
     output_dir = Path(argv[3])
@@ -256,8 +253,8 @@ def main(argv: list[str]) -> int:
     exit_code = 0
 
     try:
-        # Once this exists the code may have done work, so a missing result is never retried.
-        (output_dir / _CODE_STARTED_MARKER).write_bytes(b"")
+        # Consume the parent ticket before user code can clear the scratch folder.
+        ticket.unlink()
         source = script_path.read_text(encoding="utf-8")
         exec_code, expr_code = _compile_user_code(source)
         exec(exec_code, namespace, namespace)

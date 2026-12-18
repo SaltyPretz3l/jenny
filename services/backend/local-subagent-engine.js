@@ -100,7 +100,15 @@ function resolveLaunch(service, picked) {
   return {
     kind: 'llama-server',
     manager,
-    spec: { modelTag: picked.model, modelPath: perModel.modelPath, profileId: managed.profileId, mtp: perModel.mtp },
+    spec: {
+      modelTag: picked.model,
+      modelPath: perModel.modelPath,
+      profileId: managed.profileId,
+      mtp: perModel.mtp,
+      ...(perModel.slots ? { slots: perModel.slots } : {}),
+      ...(perModel.kvCacheType ? { kvCacheType: perModel.kvCacheType } : {}),
+      ...(typeof perModel.skipFitCap === 'boolean' ? { skipFitCap: perModel.skipFitCap } : {}),
+    },
     model: picked.model,
   };
 }
@@ -186,7 +194,9 @@ function readyHelper(service) {
 }
 
 function launchedContext(kind, status) {
-  const candidates = kind === 'ninfer' ? [status.contextSize] : [status.servedContextSize, status.contextSize];
+  const candidates = kind === 'ninfer'
+    ? [status.contextSize]
+    : [status.servedPerSlotContextSize, status.servedContextSize, status.contextSize];
   const value = candidates.find((entry) => Number.isSafeInteger(entry) && entry > 0 && entry <= MAX_CONTEXT_LENGTH);
   return value ?? null;
 }

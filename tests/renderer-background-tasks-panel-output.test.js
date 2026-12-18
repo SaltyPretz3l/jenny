@@ -325,7 +325,7 @@ test('openRun(id) opens the pane with that command row open in place and its but
   assert.equal(h.doc.activeElement, h.$('[data-bgt-open="job:bbbbbbbbbbbb"]'));
   assert.equal(h.$('[data-bgt-output]').textContent, 'line 1');
   await h.panel.open({ sessionId: 's1', focusTaskId: 'job:eeeeeeeeeeee' });
-  h.$('[data-value="helpers"]').click();
+  h.$('[data-value="servers"]').click();
   await h.panel.openRun('job:dddddddddddd', { sessionId: 's1' });
   assert.equal(h.$('[aria-checked="true"]').textContent, 'All', 'a filter that hides the row is dropped');
   assert.equal(h.$('[data-bgt-open-area]').getAttribute('data-bgt-open-area'), 'job:dddddddddddd');

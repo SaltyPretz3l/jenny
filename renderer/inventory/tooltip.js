@@ -30,17 +30,24 @@
   'use strict';
 
   var SHOW_DELAY_MS = 400;
+  var WARMUP_WINDOW_MS = 350;
   var TOOLTIP_GAP = 6;
   var TOOLTIP_ID = 'inv-tooltip-singleton';
 
   var _tooltipEl = null;
   var _showTimer = 0;
+  var _pendingAnchor = null;
   var _currentAnchor = null;
   var _pinnedAnchor = null;
+  var _lastVisibleAt = 0;
   /* An anchor just activated by click: its tooltip stays away until the pointer
    * leaves it or keyboard focus returns to it (audit M2: a + tooltip lingered
    * over the view it had just opened). */
   var _dismissedAnchor = null;
+
+  function _isVisible() {
+    return Boolean(_tooltipEl && _tooltipEl.classList.contains('inv-tooltip--visible'));
+  }
 
   function _ensureTooltipEl(doc) {
     if (_tooltipEl && _tooltipEl.ownerDocument === doc) return _tooltipEl;
@@ -136,6 +143,10 @@
   function hide(opts) {
     if (_pinnedAnchor && !(opts && opts.force)) return;
     if (_showTimer) { clearTimeout(_showTimer); _showTimer = 0; }
+    _pendingAnchor = null;
+    var wasVisible = _isVisible();
+    if (opts && opts.force) _lastVisibleAt = 0;
+    else if (wasVisible) _lastVisibleAt = Date.now();
     if (_tooltipEl) {
       _tooltipEl.classList.remove('inv-tooltip--visible');
       _tooltipEl.setAttribute('aria-hidden', 'true');
@@ -203,16 +214,30 @@
 
   function _findTooltipTarget(el) {
     var eventTarget = el;
-    /* Walk up to 3 levels to find the annotated element. */
-    for (var i = 0; i < 4 && el; i++) {
-      if (el.nodeType === 1 && (el.hasAttribute('data-tooltip') || el.hasAttribute('title'))) return el;
-      el = el.parentElement;
+    var node = el && el.nodeType === 1 ? el : (el && el.parentElement ? el.parentElement : null);
+    if (node && typeof node.closest === 'function') {
+      var matched = node.closest('[data-tooltip], [title]');
+      if (matched) return matched;
     }
     if (_currentAnchor && (eventTarget === _currentAnchor
       || (_currentAnchor.contains && _currentAnchor.contains(eventTarget)))) return _currentAnchor;
     if (_pinnedAnchor && (eventTarget === _pinnedAnchor
       || (_pinnedAnchor.contains && _pinnedAnchor.contains(eventTarget)))) return _pinnedAnchor;
     return null;
+  }
+
+  function _syncPinnedPosition() {
+    if (!_pinnedAnchor || !_tooltipEl || !_isVisible()) return;
+    if (_pinnedAnchor.isConnected === false) { unpin(); return; }
+    var rect = _pinnedAnchor.getBoundingClientRect();
+    var win = _pinnedAnchor.ownerDocument && _pinnedAnchor.ownerDocument.defaultView || globalThis;
+    var vw = win.innerWidth || 0;
+    var vh = win.innerHeight || 0;
+    if (vw > 0 && vh > 0 && (rect.bottom <= 0 || rect.top >= vh || rect.right <= 0 || rect.left >= vw)) {
+      unpin();
+      return;
+    }
+    _position(_pinnedAnchor, _tooltipEl);
   }
 
   /* An anchor removed from the DOM never gets mouseleave/focusout, so its
@@ -231,10 +256,23 @@
     try { return el.ownerDocument.activeElement === el && !el.matches(':focus-visible'); } catch (_e) { return false; }
   }
 
-  function _scheduleShow(target) {
+  function _scheduleShow(target, opts) {
+    if (target === _currentAnchor && _isVisible()) return;
+    if (target === _pendingAnchor && _showTimer) return;
+    var allowWarmup = Boolean(opts && opts.warmup);
+    var warm = allowWarmup && (_isVisible()
+      || (_lastVisibleAt > 0 && (Date.now() - _lastVisibleAt) <= WARMUP_WINDOW_MS));
     hide();
+    if (warm) {
+      _migrateTitle(target);
+      var text = target.getAttribute('data-tooltip');
+      if (text && !_suppressed(target) && target !== _dismissedAnchor) show(target, text);
+      return;
+    }
+    _pendingAnchor = target;
     _showTimer = setTimeout(function () {
       _showTimer = 0;
+      _pendingAnchor = null;
       /* A keyboard pick re-renders its anchor (new title) while the timer
        * runs, so the label is read when the tip shows, not when it was armed. */
       _migrateTitle(target);
@@ -273,13 +311,13 @@
       }
       if (_pinnedAnchor) return;
       if (_suppressed(target) || target === _dismissedAnchor) { hide(); return; }
-      _scheduleShow(target);
+      _scheduleShow(target, { warmup: true });
     }, true);
 
     rootEl.addEventListener('mouseleave', function (e) {
       var target = _findTooltipTarget(e.target);
-      if (!target) return;
-      if (target === _dismissedAnchor && e.target === target) _dismissedAnchor = null;
+      if (!target || e.target !== target) return;
+      if (target === _dismissedAnchor) _dismissedAnchor = null;
       hide();
     }, true);
 
@@ -328,18 +366,40 @@
       if (target) { _dismissedAnchor = target; hide(); }
     }, true);
 
-    /* Scrolling moves the anchor out from under its tooltip: drop an unpinned one. */
+    /* Scrolling moves the anchor out from under its tooltip: reposition a pinned
+     * one (unpinning if scrolled off-screen) and drop an unpinned one. */
     rootEl.addEventListener('scroll', function (e) {
-      if (_pinnedAnchor || !(_currentAnchor || _showTimer)) return;
       var scroller = e.target && e.target.nodeType === 9 ? e.target.documentElement : e.target;
+      if (_pinnedAnchor) {
+        if (!scroller || typeof scroller.contains !== 'function' || scroller.contains(_pinnedAnchor)) {
+          _syncPinnedPosition();
+        }
+        return;
+      }
+      if (!(_currentAnchor || _showTimer)) return;
       if (_currentAnchor && scroller && typeof scroller.contains === 'function' && !scroller.contains(_currentAnchor)) return;
       hide();
     }, { capture: true, passive: true });
 
+    var win = rootEl.defaultView || (rootEl.ownerDocument && rootEl.ownerDocument.defaultView) || null;
+    if (win && typeof win.addEventListener === 'function') {
+      win.addEventListener('resize', function () {
+        if (_pinnedAnchor) _syncPinnedPosition();
+        else if (_currentAnchor || _showTimer) hide();
+      });
+      win.addEventListener('blur', function () {
+        if (!_pinnedAnchor && (_currentAnchor || _showTimer)) hide();
+      });
+    }
+
     rootEl.addEventListener('keydown', function (e) {
       if (e.key !== 'Escape') return;
-      if (_pinnedAnchor) unpin();
-      else if (_currentAnchor) hide();
+      if (_pinnedAnchor) {
+        unpin();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      } else if (_currentAnchor) {
+        hide();
+      }
     }, true);
   }
 

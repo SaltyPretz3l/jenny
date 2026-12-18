@@ -33,6 +33,44 @@
     var selectedArchive = null;
     var disposed = false;
     var modalEpoch = 0;
+    var overviewInflight = null;
+    var overviewSeq = 0;
+
+    function isDataSectionVisible() {
+      var settingsView = root.document.getElementById('settingsView');
+      if (!settingsView) return true;
+      if (settingsView.hidden) return false;
+      var activeView = root.document.documentElement?.dataset?.activeView;
+      if (activeView && activeView !== 'settings') return false;
+      var section = mount.closest ? mount.closest('[data-settings-section]') : null;
+      return !section || !section.hidden;
+    }
+
+    function refreshOverview() {
+      if (disposed || typeof api.getOverview !== 'function') return Promise.resolve(overview);
+      if (overviewInflight) return overviewInflight;
+      var seq = ++overviewSeq;
+      var request = Promise.resolve(api.getOverview()).then(function (result) {
+        if (disposed || seq !== overviewSeq) return overview;
+        if (!result || !result.ok) {
+          renderSettings();
+          setStatus(jt('dataLifecycle.settings.summaryUnavailable', 'Data summary is temporarily unavailable.'), 'danger');
+          return overview;
+        }
+        overview = utils.normalizeOverview(result);
+        renderSettings();
+        return overview;
+      }).catch(function () {
+        if (disposed || seq !== overviewSeq) return overview;
+        renderSettings();
+        setStatus(jt('dataLifecycle.settings.summaryUnavailable', 'Data summary is temporarily unavailable.'), 'danger');
+        return overview;
+      }).finally(function () {
+        if (overviewInflight === request) overviewInflight = null;
+      });
+      overviewInflight = request;
+      return request;
+    }
 
     function captureModal() {
       return { element: modal, epoch: modalEpoch };
@@ -503,9 +541,14 @@
       disposed = true;
       modalEpoch += 1;
       modalBusy = false;
+      overviewSeq += 1;
+      overviewInflight = null;
       root.clearTimeout(syncTimer);
       observer.disconnect();
       if (typeof stopProgress === 'function') stopProgress();
+      if (root.rendererDataLifecycle && root.rendererDataLifecycle.refreshOverview === refreshOverview) {
+        delete root.rendererDataLifecycle;
+      }
     }
     if (typeof root.addEventListener === 'function') root.addEventListener('pagehide', dispose, { once: true });
     root.document.addEventListener('change', function (event) {
@@ -519,27 +562,26 @@
       }
     });
 
-    api.getOverview().then(async function (result) {
-      if (disposed) return;
-      if (!result || !result.ok) {
-        renderSettings();
-        setStatus(jt('dataLifecycle.settings.summaryUnavailable', 'Data summary is temporarily unavailable.'), 'danger');
-        return;
-      }
-      overview = utils.normalizeOverview(result);
-      renderSettings();
-      var candidates = await api.findRestoreCandidates();
-      if (disposed) return;
-      var candidate = candidates && candidates.ok && candidates.freshProfile
-        && candidates.candidates && candidates.candidates[0];
-      var suppressed = '';
-      try { suppressed = root.localStorage.getItem(RESTORE_SUPPRESSION_KEY) || ''; } catch (_error) { /* optional */ }
-      if (!modal && candidate && candidate.fingerprint !== suppressed) openRestoreModal(candidate, true, false);
-    }).catch(function () {
-      if (disposed) return;
-      renderSettings();
-      setStatus(jt('dataLifecycle.settings.summaryUnavailable', 'Data summary is temporarily unavailable.'), 'danger');
-    });
+    root.rendererDataLifecycle = { refreshOverview: refreshOverview };
+    // Normal Chat/Home/IDE boot skips the expensive full attachment + storage walk
+    // in getOverview() until Settings > Data opens; fresh-profile restore discovery
+    // still runs early so eligible fresh profiles see the restore offer once.
+    renderSettings();
+    if (isDataSectionVisible()) {
+      void refreshOverview();
+    }
+    if (typeof api.findRestoreCandidates === 'function') {
+      Promise.resolve(api.findRestoreCandidates()).then(function (candidates) {
+        if (disposed) return;
+        var candidate = candidates && candidates.ok && candidates.freshProfile
+          && candidates.candidates && candidates.candidates[0];
+        var suppressed = '';
+        try { suppressed = root.localStorage.getItem(RESTORE_SUPPRESSION_KEY) || ''; } catch (_error) { /* optional */ }
+        if (!modal && candidate && candidate.fingerprint !== suppressed) openRestoreModal(candidate, true, false);
+      }).catch(function () {
+        /* Fresh-profile restore discovery is best-effort on boot. */
+      });
+    }
   }
 
   if (root.document.readyState === 'loading') root.document.addEventListener('DOMContentLoaded', start, { once: true });

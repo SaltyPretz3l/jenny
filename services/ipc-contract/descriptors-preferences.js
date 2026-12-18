@@ -33,5 +33,9 @@ module.exports = Object.freeze({
   'engineTuning.reset': invokeMethod('engine-tuning:reset'),
   'compaction.getTuning': invokeMethod('compaction:get-tuning'),
   'compaction.setTuning': invokeMethod('compaction:set-tuning'),
+  // Row 202 S2: bounded log of recent Settings changes (stored beside shell-config.json).
+  'settingsChangeLog.list': invokeMethod('settings-change-log:list'),
+  'settingsChangeLog.record': invokeMethod('settings-change-log:record'),
+  'settingsChangeLog.clear': invokeMethod('settings-change-log:clear'),
   'chat.getNextTurnContextSummary': invokeMethod('chat:next-turn-context-summary'),
 });

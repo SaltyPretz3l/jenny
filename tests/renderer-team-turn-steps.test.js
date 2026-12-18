@@ -187,13 +187,17 @@ const panel = (m) => m.q('.team-turn-pop');
 const key = (m, el, name) => el.dispatchEvent(new m.window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
 const active = (m) => m.root.ownerDocument.activeElement;
 
-test('a turn that spoke, worked and spoke again shows both answers in its row, in order, above its steps', async (t) => {
+test('a turn that spoke, worked and spoke again places work above the answer and tucks pre-tool lead-in inside steps (D1 A, D3 B)', async (t) => {
   const m = mount(t, { open: settled({ messages: [ask('u1', 'turn_1'), said('a0', 'turn_1', 'Let me look first.'), tool('t1', 'turn_1', 'read_file', 'src/app.js'), said('a1', 'turn_1', 'It says hello.')], receipts: [] }) });
   await flush();
   const row = rowOf(m, 'turn_1');
-  assert.match(row.querySelector('.team-msg__text').textContent, /Let me look first\.\s+It says hello\./);
+  assert.match(row.querySelector('.team-msg__text').textContent, /It says hello\./);
+  assert.doesNotMatch(row.querySelector('.team-msg__text').textContent, /Let me look first\./, 'lead-in tucked out of final answer');
   assert.equal(row.querySelectorAll('.team-msg__text').length, 1);
-  assert.ok(row.querySelector('.team-msg__text').compareDocumentPosition(head(m)) & m.window.Node.DOCUMENT_POSITION_FOLLOWING, 'her work stays under her words');
+  assert.ok(head(m).compareDocumentPosition(row.querySelector('.team-msg__text')) & m.window.Node.DOCUMENT_POSITION_FOLLOWING, 'work sits chronologically above her final answer');
+  assert.match(head(m).textContent, /· 1 note/, 'heading notes the tucked lead-in');
+  head(m).click();
+  assert.match(row.querySelector('.team-steps__body > .team-steps__lead-note').textContent, /Let me look first\./, 'tucked lead-in revealed at top of expanded steps');
   assert.equal(row.querySelector('[data-project-action="copy"]').dataset.messageId, 'a1', 'copy is asked by her last saved words');
 });
 
@@ -204,7 +208,7 @@ test('row 221 C4: the heading toggles the steps and carries aria-expanded; folde
   assert.deepEqual([head(m).getAttribute('aria-expanded'), lines(m).length], ['false', 0], 'a settled turn is folded');
   assert.match(head(m).textContent, /· 1 approved$/);
   assert.equal(rowOf(m, 'turn_1').querySelector('.team-steps__body').id, head(m).getAttribute('aria-controls'));
-  assert.deepEqual([...rowOf(m, 'turn_1').querySelector('.team-msg__body').children].map((el) => el.className.split(' ')[0]).slice(1, 4), ['team-msg__text', 'team-turn-line', 'team-steps__body'], 'her words, then her work');
+  assert.deepEqual([...rowOf(m, 'turn_1').querySelector('.team-msg__body').children].map((el) => el.className.split(' ')[0]).slice(1, 3), ['team-work-block', 'team-msg__text'], 'her work above, then her answer (D1 A)');
   const other = rowOf(m, 'turn_2');
   head(m).click();
   assert.deepEqual([head(m).getAttribute('aria-expanded'), lines(m).length], ['true', 2]);
@@ -268,7 +272,9 @@ test('row 221 C4/C5: a running turn opens its steps, says where it is on one liv
   const m = mount(t, { open: waiting });
   await flush();
   const live = m.q('[data-conv-region="live"] .team-msg');
-  assert.deepEqual([live.querySelector('.team-steps__head').getAttribute('aria-expanded'), live.querySelectorAll('.team-step').length], ['true', 1], 'the newest running turn is open');
+  assert.deepEqual([live.querySelector('.team-steps__head').getAttribute('aria-expanded'), live.querySelectorAll('.team-step').length], ['false', 0], 'running turn starts compact/folded (D2 A)');
+  live.querySelector('.team-steps__head').click();
+  assert.deepEqual([live.querySelector('.team-steps__head').getAttribute('aria-expanded'), live.querySelectorAll('.team-step').length], ['true', 1], 'clicking expands inline steps');
   const line = live.querySelector('.team-live-line');
   assert.deepEqual([line.dataset.state, line.getAttribute('role'), line.querySelector('.team-live-line__label').textContent], ['asks', null, 'Waiting for approval · Write README.md']);
   assert.ok(line.querySelector('.status-dot--pending'));
@@ -353,6 +359,7 @@ test('row 249 D2 (review N2): the step line that opened the panel on a live turn
   m.event('chat_stream', { stream_id: 'stream_1', event: { type: 'started' } });
   m.event('chat_stream', { stream_id: 'stream_1', event: { type: 'tool_use', call_id: 'call_live', tool_name: 'read_file' } });
   m.frame();
+  m.q('[data-conv-region="live"] .team-steps__head').click();
   const stepButton = () => m.q('[data-conv-region="live"] .team-steps__body [data-project-action="turn-step"][data-step-id="call_live"]');
   const before = stepButton().dataset.turnId;
   stepButton().click();

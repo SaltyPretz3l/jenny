@@ -152,9 +152,9 @@
   overflow: hidden;
   container-type: inline-size;
   container-name: chatdock;
-  /* 24px total side margin (12px each) — the dock is already an inset panel, so the
-   * main chat's roomier 48px gutter wastes space at compact dock widths. */
-  --content-column-width: calc(100% - 24px);
+  /* 32px total side margin (16px each) shared by timeline and composer so rows
+   * align flush with the composer edges at every dock width. */
+  --content-column-width: calc(100cqi - 32px);
   --composer-width: calc(100% - 32px);
   --chat-user-bubble-max-width: max(0px, calc(100% - var(--thread-dot-hit-size) - var(--space-5)));
   --context-panel-width: 0px;
@@ -184,7 +184,7 @@
   grid-column: 1;
   grid-row: 3;
   min-width: 0;
-  padding: 0 var(--space-4) var(--space-4);
+  padding: 0 0 var(--space-4);
 }
 
 /* ── Simplified-dock suppression (plan §7 + §17.1) ─────────────────────────
@@ -194,9 +194,12 @@
   display: none;
 }
 
+.ide-chat-dock-body .chat-thread-scroll {
+  scrollbar-gutter: stable both-edges;
+}
+
 .ide-chat-dock-body .chat-thread-column {
   --chat-sprite-rail-offset: 0px;
-  margin-inline-start: 0;
 }
 
 /* ── State-class re-authors (plan §9, mirror from surface-state.js) ─────────
@@ -222,8 +225,8 @@
   .ide-chat-dock-body .chat-thread-column {
     --_thread-col-content: var(--content-column-width);
     width: var(--_thread-col-content);
-    margin-inline-start: max(0px, calc((100% - var(--_thread-col-content)) / 2));
-    padding-inline-start: var(--space-3);
+    margin-inline-start: calc((100% - var(--_thread-col-content)) / 2);
+    padding-inline-start: 0;
     /* Compress the thread-rail gutter: at compact dock widths the full-width
      * rail indent (24-28px hit column + gap per nesting level) pushed assistant
      * content ~90px off the left edge. Dots/toggles derive their positions from

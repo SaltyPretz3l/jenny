@@ -53,7 +53,7 @@
 
   function editRow(id, n, edit, btn) {
     return '<li class="team-next__row" data-queue-id="' + escapeHtml(id) + '"><span class="team-next__n">' + n + '</span><div class="team-edit team-next__edit">'
-      + '<textarea class="team-edit__input" rows="2" dir="auto" maxlength="' + QUESTION_MAX + '" data-queue-edit="' + escapeHtml(id) + '" aria-label="' + escapeHtml(jt('team.next.editLabel', 'Edit your question')) + '"'
+      + '<textarea class="team-edit__input" rows="2" dir="auto" spellcheck="true" maxlength="' + QUESTION_MAX + '" data-queue-edit="' + escapeHtml(id) + '" aria-label="' + escapeHtml(jt('team.next.editLabel', 'Edit your question')) + '"'
       + (edit.busy ? ' disabled' : '') + '></textarea><div class="team-edit__bar"><span class="team-edit__hint">' + escapeHtml(jt('team.actions.editHint', 'Enter to send · Esc to cancel')) + '</span>'
       + btn('queue-edit-cancel', jt('team.projects.cancel', 'Cancel'), jt('team.next.editCancel', 'Stop editing this question'), jt('team.next.editCancel', 'Stop editing this question'), edit.busy)
       + actionButton({ label: jt('team.next.save', 'Save'), variant: 'primary', size: 'sm', title: jt('team.next.save', 'Save'), disabled: edit.busy, dataset: { 'project-action': 'queue-edit-save', 'queue-id': id } })
@@ -171,7 +171,7 @@
       input(event) { if (!isField(event)) return false; editing.value = event.target.value; return true; },
       key(event) {
         if (!isField(event)) return false;
-        if (event.key === 'Escape' || event.key === 'Esc') { event.preventDefault(); event.stopPropagation(); if (!editing.busy) close(); } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); void save(); }
+        if (event.key === 'Escape' || event.key === 'Esc') { event.preventDefault(); event.stopPropagation(); if (!editing.busy) close(); } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); void save(); }
         return true;
       },
     };

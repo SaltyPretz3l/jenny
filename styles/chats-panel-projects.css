@@ -154,8 +154,8 @@
 
 .project-header__menu circle { fill: currentColor; }
 
-.project-header:is(:hover, :focus-within) :is(.project-header__new, .project-header__menu) { opacity: 1; }
-.project-header:is(:hover, :focus-within) :is(.project-header__count, .project-header__dot) { opacity: 0; }
+.project-header:is(:hover, :focus-within, :has(.project-header__menu[aria-expanded="true"])) :is(.project-header__new, .project-header__menu) { opacity: 1; }
+.project-header:is(:hover, :focus-within, :has(.project-header__menu[aria-expanded="true"])) :is(.project-header__count, .project-header__dot) { opacity: 0; visibility: hidden; }
 
 /* "Show N more" / "Show less": quiet text aligned with the chat titles. */
 .project-group__more {

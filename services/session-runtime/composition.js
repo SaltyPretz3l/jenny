@@ -42,8 +42,12 @@ function initializeSessionRuntimeComposition(service) {
   const limits = service.configService?.getState?.()?.sessionRuntime;
   const storeLoadStartedAt = Date.now();
   const store = new RuntimeStore(path.join(userDataPath, 'session-runtime'), { logger: log });
-  // The store reads every work record it keeps before boot goes on (cold-launch plan C1).
-  log('INFO', 'session_runtime.store_loaded', { records: store.recordFiles.size, ms: Date.now() - storeLoadStartedAt });
+  // The store reads every work record it keeps before boot goes on (cold-launch plan C1/C2).
+  log('INFO', 'session_runtime.store_loaded', {
+    ...(store.loadMetrics || {}),
+    records: store.recordFiles.size,
+    ms: Date.now() - storeLoadStartedAt,
+  });
   let scheduler;
   let eligibilityCoordinator;
   let waitNotices;

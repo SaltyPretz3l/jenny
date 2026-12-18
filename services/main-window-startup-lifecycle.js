@@ -12,6 +12,7 @@ function createMainWindowStartupLifecycle({
   revealMaximized = false,
   setTimeoutImpl = setTimeout,
   clearTimeoutImpl = clearTimeout,
+  nowImpl = Date.now,
   logReady = () => {},
   logLoadFailure = () => {},
   emitStartupAuditMark = () => {},
@@ -40,6 +41,7 @@ function createMainWindowStartupLifecycle({
   let domReady = false;
   let cleanedUp = false;
   let revealTimeoutHandle = null;
+  let revealTimeoutArmedAt = 0;
   let rendererReadyListener = null;
 
   function clearRevealTimeout() {
@@ -67,7 +69,7 @@ function createMainWindowStartupLifecycle({
     detachRendererReadyListener();
   }
 
-  function revealWindow(source) {
+  function revealWindow(source, meta = null) {
     if (typeof windowRef.isDestroyed === 'function' && windowRef.isDestroyed()) {
       return;
     }
@@ -99,8 +101,12 @@ function createMainWindowStartupLifecycle({
     revealLogged = true;
     clearRevealTimeout();
     detachRendererReadyListener();
-    logReady(source, windowRef);
-    emitStartupAuditMark('window-visible', { source: 'main', trigger: source });
+    logReady(source, windowRef, meta || undefined);
+    emitStartupAuditMark('window-visible', {
+      source: 'main',
+      trigger: source,
+      ...(meta && Number.isFinite(meta.revealTimeoutDelayMs) ? { revealTimeoutDelayMs: meta.revealTimeoutDelayMs } : {}),
+    });
   }
 
   // The window shows at its first paint: the static startup curtain in
@@ -142,9 +148,11 @@ function createMainWindowStartupLifecycle({
     }
   });
   ipcMainRef.on(readyChannel, rendererReadyListener);
+  revealTimeoutArmedAt = nowImpl();
   revealTimeoutHandle = setTimeoutImpl(() => {
     revealTimeoutHandle = null;
-    revealWindow('startup-timeout');
+    const firedDelay = Math.max(Math.round(nowImpl() - revealTimeoutArmedAt - revealTimeoutMs), 0);
+    revealWindow('startup-timeout', { revealTimeoutDelayMs: firedDelay });
   }, revealTimeoutMs);
   windowRef.on('closed', () => {
     cleanup();

@@ -147,9 +147,9 @@ function createTeamProjects({
   }
 
   // Row 175: a turn this member starts here; the list binds it to the turn's stream when it starts.
-  async function sendTurn(entry, value) {
+  async function sendTurn(entry, method, value) {
     entry.list.sending(value.session_id);
-    const answer = await entry.conversations.call('conversationSend', value);
+    const answer = await entry.conversations.call(method, value);
     // Row 223 C3: an ask that joined Next up is no turn yet; its turn starts later, as its author's, on the host. The list keeps
     // it by its queue id (L10) so that turn is known as this member's when it starts.
     if (answer?.ok === true && answer.queued === true) entry.list.queued(value.session_id, answer.queue_id, answer.position);
@@ -185,7 +185,7 @@ function createTeamProjects({
       return { ok: true, conversations: entry.list.conversationsOf(value.project_id) };
     }
     if (ATTACHMENT_READS.has(method)) return entry.attachments.handle(method, value);
-    if (method === 'conversationSend') return sendTurn(entry, value);
+    if (method === 'conversationSend' || method === 'conversationMessageAskJenny') return sendTurn(entry, method, value);
     if (method === 'conversationQueueRemove') { // row 223 L10: a queued ask this member took out is forgotten
       const answer = await entry.conversations.call(method, value);
       if (answer?.ok === true) entry.list.queueGone(value.session_id, value.queue_id);

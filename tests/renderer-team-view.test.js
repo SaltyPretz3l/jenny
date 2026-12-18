@@ -168,15 +168,23 @@ test('under 720 px: three screens on .team-shell, Back goes to the list, a chann
   assert.equal(h.view.q('.team-scroll'), timeline, 'the channel region is not rebuilt by a screen change');
 });
 
-test('Alt+Down and Alt+Up move between channel rows (one today)', async (t) => {
+test('Alt+Down and Alt+Up move across Overview, channel rows, and People rows', async (t) => {
   const h = await open({ teams: [memberTeam()] });
   t.after(h.restore);
-  const row = h.view.q('[data-team-channel]');
-  row.focus();
-  const event = new h.window.KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true, cancelable: true });
-  row.dispatchEvent(event);
-  assert.equal(event.defaultPrevented, true);
-  assert.equal(h.window.document.activeElement, h.view.q('[data-team-channel]'));
+  const chan = h.view.q('[data-team-channel]');
+  const overview = h.view.q('[data-team-tab-action="overview"]');
+  const person = h.view.q('[data-team-tab-action="person-message"]');
+  chan.focus();
+  const up = new h.window.KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true, cancelable: true });
+  chan.dispatchEvent(up);
+  assert.equal(up.defaultPrevented, true);
+  assert.equal(h.window.document.activeElement, overview);
+  const down1 = new h.window.KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true, cancelable: true });
+  overview.dispatchEvent(down1);
+  assert.equal(h.window.document.activeElement, chan);
+  const down2 = new h.window.KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true, cancelable: true });
+  chan.dispatchEvent(down2);
+  assert.equal(h.window.document.activeElement, person);
 });
 
 // The first two-PC run: the search box asked the barrel for `textField`, which only this harness's own

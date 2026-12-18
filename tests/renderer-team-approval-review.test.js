@@ -33,6 +33,8 @@ const durable = (list, over = {}) => opened({ active_turn: null, pending_approva
 const card = (m) => [...m.root.querySelectorAll('.approval-dock .approval-gap-row')].find((el) => !el.hidden);
 const q = (m, selector) => card(m).querySelector(selector);
 const text = (m, selector) => q(m, selector).textContent.replace(/\s+/g, ' ').trim();
+const modal = (m, s) => { const el = m.window.document.querySelector('[data-step-modal]'); return s ? (el ? el.querySelector(s) : null) : el; };
+const mtext = (m, s) => modal(m, s).textContent.replace(/\s+/g, ' ').trim();
 const decisions = (m) => m.sent('conversationDecide');
 const press = async (m, selector) => { m.settle(); q(m, selector).click(); await flush(); };
 function type(m, el, value) { el.value = value; el.dispatchEvent(new m.window.Event('input', { bubbles: true })); }
@@ -155,21 +157,25 @@ test('picking a teammate opens the ask form: a note, the tag, Ask {name}; only w
   shown[0].items[0].action();
   await flush();
   assert.equal(m.sent('projectAskTeammate').length, 0, 'nothing is sent by the pick');
-  assert.equal(text(m, '.team-approval-ask .team-approval-ask__lead'), 'Ask Maya to review this change. They are told in the Team tab, with your note.');
-  assert.equal(text(m, '.team-approval-ask .inv-text-field-label'), 'Note for Maya');
-  assert.equal(text(m, '.team-approval-ask .inv-text-field-hint'), 'Optional. 0 of 200 characters.');
-  assert.equal(text(m, '.team-approval-ask .inv-checkbox'), 'Show “Review requested from Maya” on this card');
-  assert.equal(q(m, '.team-approval-ask input[type="checkbox"]').checked, true);
-  assert.equal(q(m, '.team-conv-ask'), null, 'the form takes the ask line’s place');
-  assert.equal(m.window.document.activeElement, q(m, '.team-approval-ask input[type="text"]'));
-  type(m, q(m, '.team-approval-ask input[type="text"]'), NOTE);
-  assert.equal(text(m, '.team-approval-ask .inv-text-field-hint'), 'Optional. ' + [...NOTE].length + ' of 200 characters.');
-  assert.equal(text(m, '[data-conv-act="ask-send"]'), 'Ask Maya');
-  q(m, '[data-conv-act="ask-send"]').click();
+  assert.equal(review.askFormHtml({ approvalId: 'appr_1', name: 'Maya', note: '', tag: true, busy: false }), '', 'askFormHtml renders nothing inline');
+  assert.ok(modal(m, '[role="dialog"][aria-modal="true"]') && m.window.document.body.contains(modal(m)));
+  assert.equal(q(m, '.team-approval-ask'), null);
+  assert.ok(q(m, '.team-conv-ask'), 'the Ask button stays mounted behind the modal');
+  assert.equal(mtext(m, '.inv-step-modal-title'), 'Ask Maya to review');
+  assert.equal(mtext(m, '.inv-step-modal-summary'), 'Ask Maya to review this change. They are told in the Team tab, with your note.');
+  assert.equal(mtext(m, '.team-approval-ask .inv-text-field-label'), 'Note for Maya');
+  assert.equal(mtext(m, '.team-approval-ask .inv-text-field-hint'), 'Optional. 0 of 200 characters.');
+  assert.equal(mtext(m, '.team-approval-ask .inv-checkbox'), 'Show “Review requested from Maya” on this card');
+  assert.equal(modal(m, '.team-approval-ask input[type="checkbox"]').checked, true);
+  assert.equal(m.window.document.activeElement, modal(m, '.team-approval-ask input[type="text"]'));
+  type(m, modal(m, '.team-approval-ask input[type="text"]'), NOTE);
+  assert.equal(mtext(m, '.team-approval-ask .inv-text-field-hint'), 'Optional. ' + [...NOTE].length + ' of 200 characters.');
+  assert.equal(mtext(m, '[data-step-modal-action="send"]'), 'Ask Maya');
+  modal(m, '[data-step-modal-action="send"]').click();
   await flush();
   assert.deepEqual(m.sent('projectAskTeammate'), [{ team_id: OTHER, project_id: P1, session_id: S1, member_id: MAYA, approval_id: 'appr_1', note: NOTE, tag_approval: true }]);
   assert.match(m.text('.team-copied'), /Asked Maya/);
-  assert.equal(q(m, '.team-approval-ask'), null, 'sent: the form closes');
+  assert.equal(modal(m), null, 'sent: the modal closes');
   assert.ok(q(m, '.team-conv-ask'));
 });
 
@@ -179,21 +185,25 @@ test('the ask form sends no note when it is empty, carries an unticked tag, and 
   await flush();
   const openForm = async () => { q(m, '[data-conv-act="ask"]').click(); await flush(); shown[shown.length - 1].items[0].action(); await flush(); };
   await openForm();
-  const tick = q(m, '.team-approval-ask input[type="checkbox"]');
+  const tick = modal(m, '.team-approval-ask input[type="checkbox"]');
   tick.click();
   assert.equal(tick.checked, false);
-  q(m, '[data-conv-act="ask-send"]').click();
+  keydown(m, modal(m, '.team-approval-ask input[type="text"]'), 'Enter');
   await flush();
   assert.deepEqual(m.sent('projectAskTeammate'), [{ team_id: OTHER, project_id: P1, session_id: S1, member_id: MAYA, approval_id: 'appr_1', tag_approval: false }]);
   assert.match(m.text('.team-copied'), /cannot answer approvals/, 'a refusal is said and the form stays');
-  assert.ok(q(m, '.team-approval-ask'));
-  q(m, '[data-conv-act="ask-cancel"]').click();
+  assert.match(mtext(m, '[role="status"]'), /cannot answer approvals/, 'refusal also renders inside the modal');
+  modal(m, '[data-step-modal-action="cancel"]').click();
   await flush();
-  assert.equal(q(m, '.team-approval-ask'), null);
+  assert.equal(modal(m), null);
+  assert.equal(m.window.document.activeElement, q(m, '[data-conv-act="ask"]'));
   assert.equal(m.sent('projectAskTeammate').length, 1);
   await openForm();
-  keydown(m, q(m, '.team-approval-ask input[type="text"]'), 'Escape');
-  assert.equal(q(m, '.team-approval-ask'), null, 'Escape cancels');
+  keydown(m, modal(m, '.team-approval-ask input[type="text"]'), 'Escape');
+  assert.equal(modal(m), null, 'Escape cancels');
+  await openForm();
+  m.event('decision_changed', { stream_id: 'stream_1', approval_id: 'appr_1', approver_member_id: MAYA, approved: true });
+  assert.equal(modal(m), null, 'resolved approval auto-closes the ask modal');
 });
 
 test('the card says who was asked, and tells the person asked', async (t) => {
@@ -421,12 +431,12 @@ test('Resume now and the ask form grey themselves while their call is out', asyn
   await flush();
   shown[shown.length - 1].items[0].action();
   await flush();
-  q(asking, '[data-conv-act="ask-send"]').click();
+  modal(asking, '[data-step-modal-action="send"]').click();
   await flush();
-  for (const b of card(asking).querySelectorAll('.team-approval-ask button')) assert.equal(b.disabled, true, b.textContent);
+  for (const b of modal(asking).querySelectorAll('button')) assert.equal(b.disabled, true, b.textContent);
   free({ ok: true });
   await flush();
-  assert.equal(q(asking, '.team-approval-ask'), null);
+  assert.equal(modal(asking), null);
 });
 
 test('an Allow kept for a GPU can still be withdrawn: Deny sends a plain deny of the waiting card and the card goes', async (t) => {
@@ -467,7 +477,7 @@ const command = (exec, over = {}) => live({ tool_name: 'run_command', summary: '
 const exec = (over = {}) => ({ cwd: '', mode: 'copy', limit_seconds: 120, protected_paths: [], ...over });
 const factList = (m) => [...card(m).querySelectorAll('.tool-approval-fact')].map((el) => el.textContent.trim());
 const openCommand = async (t, entry, over = {}) => { const m = mount(t, { open: opened({ pending_approvals: [entry], ...over }) }); await flush(); return m; };
-const EDIT_CARD_SNAPSHOT = '<div class="tool-approval-block" data-tool-call-id="call_1" data-call-id="call_1" data-approval-id="appr_1"><div class="tool-approval-head"><span class="status-dot status-dot--pending tool-approval-dot" aria-hidden="true"></span><div class="tool-approval-prompt">Allow edit_file?</div></div><pre class="tool-approval-command"><code>Edit src/styles/tokens.css</code></pre><ul class="tool-approval-facts"><li class="tool-approval-fact" data-approval-fact="scope">Workspace files</li><li class="tool-approval-fact" data-approval-fact="consequence">May change data in this scope.</li></ul><div class="tool-approval-actions"><span class="tool-approve-split"><button type="button" class="tool-approve-btn" data-action="approve" aria-label="Allow edit_file once" title="Allow this tool call" data-approval-scope="once" data-tool-call-id="call_1" data-call-id="call_1" data-approval-id="appr_1">Allow</button><button type="button" class="tool-approve-btn tool-approve-caret" data-action="more" aria-label="More ways to allow" aria-expanded="false" aria-haspopup="menu" title="More ways to allow" data-approval-id="appr_1" data-team-more="rule" data-team-more-label="Always allow edits in this project" data-team-more-note="Always allow saves a rule for edit_file in this project, for everyone’s turns. You can change it under Always allowed on the project’s page."><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"></path></svg></button></span><button type="button" class="tool-deny-btn" data-action="deny-guidance" aria-label="Deny edit_file" title="Deny this change. You can tell Jenny what to do instead." data-tool-call-id="call_1" data-call-id="call_1" data-approval-id="appr_1">Deny…</button></div><p class="tool-approval-who" dir="auto">Maya’s turn asked. Anyone who can write in this project and is viewing this conversation can answer.</p></div>';
+const EDIT_CARD_SNAPSHOT = '<div class="tool-approval-block" data-tool-call-id="call_1" data-call-id="call_1" data-approval-id="appr_1"><div class="tool-approval-head"><span class="status-dot status-dot--pending tool-approval-dot" aria-hidden="true"></span><div class="tool-approval-prompt">Allow edit_file?</div></div><pre class="tool-approval-command"><code>Edit src/styles/tokens.css</code></pre><ul class="tool-approval-facts"><li class="tool-approval-fact" data-approval-fact="scope">Workspace files</li><li class="tool-approval-fact" data-approval-fact="consequence">May change data in this scope.</li></ul><div class="tool-approval-actions"><span class="tool-approve-split"><button type="button" class="btn btn--primary btn--sm tool-approve-btn" data-action="approve" aria-label="Allow edit_file once" title="Allow this tool call" data-approval-scope="once" data-tool-call-id="call_1" data-call-id="call_1" data-approval-id="appr_1">Allow</button><button type="button" class="btn btn--primary btn--sm tool-approve-btn tool-approve-caret" data-action="more" aria-label="More ways to allow" aria-expanded="false" aria-haspopup="menu" title="More ways to allow" data-approval-id="appr_1" data-team-more="rule" data-team-more-label="Always allow edits in this project" data-team-more-note="Always allow saves a rule for edit_file in this project, for everyone’s turns. You can change it under Always allowed on the project’s page."><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"></path></svg></button></span><button type="button" class="btn btn--sm tool-deny-btn" data-action="deny-guidance" aria-label="Deny edit_file" title="Deny this change. You can tell Jenny what to do instead." data-tool-call-id="call_1" data-call-id="call_1" data-approval-id="appr_1">Deny…</button></div><p class="tool-approval-who" dir="auto">Maya’s turn asked. Anyone who can write in this project and is viewing this conversation can answer.</p></div>';
 
 test('a command card asks Run this command? and keeps the command in its code line', async (t) => {
   const m = await openCommand(t, command(exec()));

@@ -33,6 +33,7 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
     || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
+  const teamModal = () => globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('./renderer-team-modal') : null);
 
   const { BRIEF_MAX, TITLE_MAX, BODY_MAX, DECISIONS_MAX } = dataModule.BOUNDS; // the host's text bounds, counted in code points: one table
   const { points } = dataModule;
@@ -41,15 +42,13 @@
   const SLOT = '⁣';
   const MARKDOWN_OPTIONS = Object.freeze({ mermaid: 'plain', images: 'omit', inlinePaths: false }); // renderer-team-message-row.js
   const ID = Object.freeze({ edit: 'teamBrainEdit', field: 'teamBrainField', md: 'teamBrainJennyMd', add: 'teamBrainNew', heading: 'teamBrainTitle',
-    body: 'teamBrainBody', save: 'teamBrainFormSave', sure: 'teamBrainDeleteCancel', row: 'teamBrainEdit-', briefSave: 'teamBrainSave' });
+    body: 'teamBrainBody', row: 'teamBrainEdit-', show: 'teamBrainShow' });
+  let brainSeq = 0;
 
   function inv() { return globalThis.inventory || {}; }
+  const panelMenus = () => globalThis.rendererTeamPanelMenus || (typeof require === 'function' ? (() => { try { return require('./renderer-team-panel-menus'); } catch (_e) { return null; } })() : null);
   const settingsRow = (options) => (inv().settingsField || (typeof require === 'function' ? require('../inventory/settings-field') : null))({ variant: 'row', ...options });
-  // The inventory text field (a Node test that builds its own inventory reaches the primitive directly).
-  function textField(options) {
-    const draw = globalThis.inventoryTextField || (typeof require === 'function' ? require('../inventory/text-field') : null);
-    return draw(options);
-  }
+  const textField = (options) => (globalThis.inventoryTextField || (typeof require === 'function' ? require('../inventory/text-field') : null))(options);
   const tag = () => globalThis.jennyI18n?.tag?.() || undefined;
   const number = (n) => Number(n || 0).toLocaleString(tag());
   const isoMs = (iso) => { const ms = Date.parse(iso); return Number.isFinite(ms) ? ms : 0; };
@@ -62,9 +61,9 @@
     const render = md && typeof md.renderMarkdown === 'function' ? md.renderMarkdown : null;
     const held = rendered.get(source);
     if (held && held.render === render) return held.html;
-    const html = String((render ? render.call(md, source, MARKDOWN_OPTIONS) : '<p>' + escapeHtml(source) + '</p>') || '');
+    const html = String((render ? render.call(md, source, MARKDOWN_OPTIONS) : '<p>' + escapeHtml(source) + '</p>') || '').trim();
     rendered.set(source, { render, html });
-    if (rendered.size > 8) rendered.delete(rendered.keys().next().value);
+    if (rendered.size > 40) rendered.delete(rendered.keys().next().value);
     return html;
   }
   function channelNameOf(channelId) {
@@ -119,6 +118,11 @@
     let jumped = ''; // the decision that keeps the jump tint
     let jumpTimer = null;
     let unchanged = false; // the last read brought what is already held
+    let modalSig = '';
+    let lastModal = null;
+    let inNotify = false;
+    const brainId = String(++brainSeq);
+    let boundDoc = null;
     const notes = { brief: '', decisions: '' };
 
     const said = (answer) => errorText(answer && answer.error ? answer.error : { reason: 'team_unavailable' });
@@ -218,7 +222,7 @@
       const sent = editor;
       const answer = await send('brief', 'projectBriefSet', { expected_rev: sent.conflict ? sent.conflict.rev : sent.rev, text: sent.text, include_jenny_md: data.brief.include_jenny_md });
       if (!answer || disposed) return;
-      if (answer.ok) { editor = null; redraw(ID.edit); return; }
+      if (answer.ok) { editor = null; redraw(); return; }
       if (reasonOf(answer) !== 'team_brain_conflict') { await refused('brief', answer, ID.field); return; }
       // Someone saved first: their text is read, this person's stays.
       const ok = await read();
@@ -252,43 +256,18 @@
       if (!title || formOver()) return;
       const { id, body } = form;
       const done = () => { form = null; };
-      if (!id) { void decide('projectDecisionAdd', { title, body }, done, ID.add); return; }
+      if (!id) { void decide('projectDecisionAdd', { title, body }, done, ''); return; }
       const held = data.decisions.find((d) => d.id === id);
       const changes = { ...(held && held.title !== title ? { title } : {}), ...(held && held.body !== body ? { body } : {}) };
-      if (!Object.keys(changes).length) { done(); redraw(ID.row + id); return; }
-      void decide('projectDecisionUpdate', { decision_id: id, ...changes }, done, ID.row + id);
+      if (!Object.keys(changes).length) { done(); redraw(); return; }
+      void decide('projectDecisionUpdate', { decision_id: id, ...changes }, done, '');
     }
 
     // ------------------------------------------------------------ drawing
 
-    // Redraws the page's part; `focusId` names the control that takes the focus after it.
-    function redraw(focusId = '') {
-      if (disposed) return;
-      onChange();
-      const next = focusId && globalThis.document ? globalThis.document.getElementById(focusId) : null;
-      if (next && !next.disabled && typeof next.focus === 'function') next.focus({ preventScroll: true });
-    }
-
-    // Every draw of the part (this part's own, or the page's for another reason) may replace the node a person is typing in: when
-    // this part's control held the focus, it is back on its new node, with its caret, once the draw has finished.
-    function keepFocus() {
-      const doc = globalThis.document;
-      const held = doc && doc.activeElement;
-      if (!held || typeof held.id !== 'string' || !held.id.startsWith('teamBrain')) return;
-      const was = { id: held.id, from: held.selectionStart, to: held.selectionEnd };
-      queueMicrotask(() => {
-        if (disposed) return;
-        const now = doc.activeElement;
-        const target = now && now.id === was.id ? now : (!now || now === doc.body ? doc.getElementById(was.id) : null);
-        if (!target || target === held || target.disabled) return;
-        if (target !== now) target.focus({ preventScroll: true });
-        if (Number.isInteger(was.from) && typeof target.setSelectionRange === 'function') target.setSelectionRange(was.from, was.to);
-      });
-    }
-
     const note = (...lines) => lines.filter(Boolean).map((line) => '<p class="team-set-note" role="status">' + escapeHtml(line) + '</p>').join('');
     const fact = (line) => '<p class="team-page__fact">' + escapeHtml(line) + '</p>';
-    const section = (name, heading, body, count = '') => '<section data-team-project-section="' + name + '"><h4>' + escapeHtml(heading)
+    const section = (name, heading, body, count = '') => '<section data-team-project-section="' + name + '" data-brain-id="' + brainId + '"><h4>' + escapeHtml(heading)
       + (count ? ' <span class="team-set-count">' + escapeHtml(count) + '</span>' : '') + '</h4>' + body + '</section>';
     function btn(action, label, { variant = 'secondary', title = label, disabled = false, id = '', dataset = {}, pressed } = {}) {
       return inv().actionButton({ label, variant, size: 'sm', title, disabled, domId: id, ariaPressed: pressed, dataset: { 'project-action': action, ...dataset } });
@@ -298,33 +277,110 @@
     const hintText = (value) => (points(value) > BRIEF_MAX ? jt('team.brain.hintOver', '{count} of {max} characters. That is too long to save.', { count: number(points(value)), max: number(BRIEF_MAX) })
       : jt('team.brain.hint', '{count} of {max} characters. Jenny reads the saved brief, from the next turn.', { count: number(points(value)), max: number(BRIEF_MAX) }));
     const overText = () => (formOver() ? jt('team.brain.tooLong', 'That is too long to save.') : '');
-
-    function editorHtml() {
-      const c = editor.conflict;
-      const theirs = c && c.show ? '<div class="team-brief__theirs chat-bubble-markdown" role="region" dir="auto" aria-label="' + escapeHtml(jt('team.brain.theirs', '{name}’s version', { name: c.by })) + '">' + markdown(c.text) + '</div>' : '';
-      const conflict = c ? '<p class="team-brief__conflict" role="alert">' + escapeHtml(jt('team.brain.conflict', '{name} saved the brief while you were editing. Your text is still here.', { name: c.by })) + '</p>' : '';
-      const long = points(editor.text) > BRIEF_MAX;
-      const acts = c ? btn('brain-show', jt('team.brain.show', 'Show {name}’s version', { name: c.by }), { pressed: c.show })
-        + btn('brain-over', jt('team.brain.over', 'Save over it'), { variant: 'primary', disabled: busy || long, id: ID.briefSave })
-        : btn('brain-save', jt('team.brain.save', 'Save'), { variant: 'primary', disabled: busy || long, id: ID.briefSave });
-      // No `maxlength`: the field counts UTF-16 units, the host code points; the hint and Save follow the code points.
-      return '<div class="team-brief__editor">' + textField({ id: ID.field, label: jt('team.brain.briefLabel', 'Brief for Jenny'), value: editor.text, multiline: true, rows: 7,
-        readonly: busy, hint: hintText(editor.text), dataset: { 'brain-field': 'brief' } }) + theirs + conflict
-        + '<div class="team-page__acts">' + acts + btn('brain-cancel', jt('team.brain.cancel', 'Cancel'), { disabled: busy }) + '</div></div>';
+    const archivedOf = (id) => (data ? data.decisions.find((d) => d.id === id && d.archived) || null : null);
+    const hasModal = () => Boolean(editor || form || confirm);
+    function prune() {
+      if (disposed || off || !data) { editor = null; form = null; confirm = ''; return; }
+      if (busy) return;
+      if (editor && !canWrite()) editor = null;
+      if (form && (!canWrite() || (!form.id && data.decisions.length >= DECISIONS_MAX))) form = null;
+      if (confirm && (!isAdmin() || !archivedOf(confirm))) confirm = '';
+    }
+    function modalEntry() {
+      const pair = (id, label, disabled) => [{ id: 'cancel', label: jt('team.brain.cancel', 'Cancel'), disabled: busy }, { id, label, variant: 'primary', disabled }];
+      if (editor) {
+        const c = editor.conflict;
+        const theirs = c && c.show ? '<div class="team-brief__theirs chat-bubble-markdown" role="region" dir="auto" aria-label="' + escapeHtml(jt('team.brain.theirs', '{name}’s version', { name: c.by })) + '">' + markdown(c.text) + '</div>' : '';
+        const conflict = c ? '<p class="team-brief__conflict" role="alert">' + escapeHtml(jt('team.brain.conflict', '{name} saved the brief while you were editing. Your text is still here.', { name: c.by })) + '</p>' : '';
+        const long = points(editor.text) > BRIEF_MAX;
+        const footerLeadHtml = c ? btn('brain-show', jt('team.brain.show', 'Show {name}’s version', { name: c.by }), { id: ID.show, pressed: c.show }) : '';
+        const bodyHtml = '<div class="team-modal-form team-brief__editor">' + textField({ id: ID.field, label: jt('team.brain.briefLabel', 'Brief for Jenny'), value: editor.text, multiline: true, rows: 7,
+          readonly: busy, hint: hintText(editor.text), dataset: { 'brain-field': 'brief' } }) + theirs + conflict + note(notes.brief) + '</div>';
+        return { sig: ['brief', busy, notes.brief, c ? [c.rev, c.by, c.show, c.text].join(':') : ''].join('\0'), meta: { kind: 'brief' },
+          spec: { key: 'brief', wide: true, title: jt('team.brain.edit', 'Edit brief'), bodyHtml, footerLeadHtml, initialFocus: '#' + ID.field, submitAction: c ? 'over' : 'save',
+            actions: pair(c ? 'over' : 'save', c ? jt('team.brain.over', 'Save over it') : jt('team.brain.save', 'Save'), busy || long) } };
+      }
+      if (form) {
+        const gone = form.gone === true;
+        const bodyHtml = '<div class="team-modal-form team-brain__form">'
+          + (gone ? '<p class="team-set-note" role="alert">' + escapeHtml(jt('team.brain.deletedEditing', 'This decision was deleted while you were editing it.')) + '</p>' : '')
+          + textField({ id: ID.heading, label: jt('team.brain.titleLabel', 'Decision title'), value: form.title, readonly: busy || gone, dataset: { 'brain-field': 'title' } })
+          + textField({ id: ID.body, label: jt('team.brain.bodyLabel', 'What was agreed'), value: form.body, multiline: true, rows: 3, readonly: busy || gone, dataset: { 'brain-field': 'body' } })
+          + '<p class="team-set-note team-brain__over" role="status" data-brain-over>' + escapeHtml(overText()) + '</p>' + note(notes.decisions) + '</div>';
+        return { sig: ['form', form.id, gone, busy, notes.decisions].join('\0'), meta: { kind: 'form', id: gone ? '' : form.id },
+          spec: { key: 'form:' + (form.id || 'new'), title: form.id ? jt('team.brain.editDecisionTitle', 'Edit decision') : jt('team.brain.new', 'New decision'), bodyHtml,
+            initialFocus: '#' + ID.heading, submitAction: gone ? '' : 'save', actions: pair('save', jt('team.brain.save', 'Save'), busy || gone || !form.title.trim() || formOver()) } };
+      }
+      if (!confirm) return null;
+      const held = archivedOf(confirm);
+      const title = held ? column.clean(held.title, TITLE_MAX) : '';
+      return { sig: ['delete', confirm, title, busy, notes.decisions].join('\0'), meta: { kind: 'delete', id: confirm },
+        spec: { key: 'delete:' + confirm, tone: 'danger', title: jt('team.brain.deleteDecisionTitle', 'Delete decision'), bodyHtml: note(notes.decisions),
+          summary: jt('team.brain.deleteConfirm', 'Delete “{title}”? This can’t be undone.', { title }), actions: pair('delete', jt('team.brain.deleteGo', 'Delete'), busy) } };
+    }
+    function restoreFocus() {
+      const prev = lastModal;
+      lastModal = null;
+      const doc = globalThis.document;
+      if (!prev || !doc || disposed) return null;
+      const ok = (el) => (el && !el.disabled ? el : null);
+      const head = (sec) => { const h = doc.querySelector('[data-team-project-section="' + sec + '"] > h4'); if (h) h.setAttribute('tabindex', '-1'); return h; };
+      if (prev.kind === 'brief') return ok(doc.getElementById(ID.edit)) || head('brief');
+      if (prev.kind === 'delete') {
+        const btns = [...doc.querySelectorAll('[data-project-action="decision-delete"]')].filter((b) => !b.disabled);
+        const hit = btns.find((b) => b.dataset.decisionId === prev.id) || btns[0] || doc.querySelector('details.team-brain__archived summary');
+        if (hit) return hit;
+      }
+      return (prev.kind === 'form' && prev.id && ok(doc.getElementById(ID.row + prev.id))) || ok(doc.getElementById(ID.add)) || head('decisions');
+    }
+    const modal = teamModal().createModalHost({
+      id: 'team-project-brain-modal', doc: () => globalThis.document, canClose: () => !busy, restoreFocus,
+      onInput: (event) => onInput(event.target),
+      onAction(actionId) {
+        if (editor && (actionId === 'save' || actionId === 'over')) void saveBrief(false);
+        else if (form && actionId === 'save') saveForm();
+        else if (confirm && actionId === 'delete' && isAdmin() && !busy && archivedOf(confirm)) void decide('projectDecisionDelete', { decision_id: confirm }, () => { confirm = ''; }, '');
+        else if (['save', 'over', 'delete'].includes(actionId)) syncModal();
+      },
+      onClick(event) {
+        if (!event.target || !event.target.closest || !event.target.closest('[data-project-action="brain-show"]') || !editor || !editor.conflict) return;
+        editor.conflict.show = !editor.conflict.show;
+        syncModal();
+      },
+      onClose() {
+        if (editor) { editor = null; notes.brief = ''; }
+        if (form || confirm) { form = null; confirm = ''; notes.decisions = ''; }
+        modalSig = '';
+        redraw();
+      },
+    });
+    function syncModal() {
+      if (disposed) return;
+      prune();
+      const entry = modalEntry();
+      if (!entry) { modalSig = ''; if (modal.isOpen()) modal.sync(null); return; }
+      if (modal.isOpen() && entry.sig === modalSig) return;
+      lastModal = entry.meta;
+      modalSig = entry.sig;
+      modal.open(entry.spec);
+    }
+    function redraw(focusId = '') {
+      if (disposed) return;
+      prune();
+      inNotify = true;
+      try { onChange(); } finally { inNotify = false; }
+      syncModal();
+      const next = focusId && globalThis.document ? globalThis.document.getElementById(focusId) : null;
+      if (next && !next.disabled && typeof next.focus === 'function') next.focus({ preventScroll: true });
     }
 
     function briefSection() {
       const brief = data.brief;
       const may = canWrite();
       const who = brief.text && brief.updated_by ? jt('team.brain.savedBy', '{name} · {date}', { name: nameOf(brief.updated_by), date: timeText(isoMs(brief.updated_at)) }) : '';
-      let body;
-      if (editor) body = editorHtml();
-      else {
-        const edit = btn('brain-edit', jt('team.brain.edit', 'Edit brief'), { disabled: !may || busy, id: ID.edit, title: may ? jt('team.brain.edit', 'Edit brief') : readerWhy('brief') });
-        body = (brief.text ? '<div class="team-brief__text chat-bubble-markdown" dir="auto">' + markdown(brief.text) + '</div>'
-          : fact(jt('team.brain.briefEmpty', 'No brief yet. Tell Jenny what this project is, its conventions and what to avoid.')))
-          + '<div class="team-page__acts">' + edit + '</div>';
-      }
+      const edit = btn('brain-edit', jt('team.brain.edit', 'Edit brief'), { disabled: !may || busy, id: ID.edit, title: may ? jt('team.brain.edit', 'Edit brief') : readerWhy('brief') });
+      const body = (brief.text ? '<div class="team-brief__text chat-bubble-markdown" dir="auto">' + markdown(brief.text) + '</div>'
+        : fact(jt('team.brain.briefEmpty', 'No brief yet. Tell Jenny what this project is, its conventions and what to avoid.'))) + '<div class="team-page__acts">' + edit + '</div>';
       // A reader's reason is the page's group line (the Edit button and the switch keep it as their title); no project files is this row's own.
       const noFiles = data.mdAvailable ? '' : jt('team.brain.noFiles', 'This team’s host offers no project files, so there is no JENNY.md to read.');
       const mdWhy = !may ? readerWhy('brief') : noFiles;
@@ -333,7 +389,7 @@
         help: jt('team.brain.mdDescription', 'JENNY.md at the top of {project}’s files, up to 8 KB.', { project: project() }),
         controlHtml: inv().toggleSwitch({ id: ID.md, domId: ID.md, bare: true, labelledBy: 'teamBrainMdTitle', checked: brief.include_jenny_md, disabled: Boolean(mdWhy) || busy, tooltip: mdWhy || label }) });
       const intro = fact(jt('team.brain.briefFact', 'Jenny reads this in every Project Chat here and when someone asks @Jenny in this project’s channels.'));
-      return section('brief', jt('team.brain.briefHeading', 'Brief for Jenny'), intro + body + switchHtml + note(readError, notes.brief), who);
+      return section('brief', jt('team.brain.briefHeading', 'Brief for Jenny'), intro + body + switchHtml + note(readError, editor ? '' : notes.brief), who);
     }
 
     // `{name} · {date} · {source}`: the source is a link that opens the channel or the conversation, or plain words.
@@ -351,23 +407,10 @@
       return parts.length === 2 ? parts[0] + source + parts[1] : parts[0] + ' · ' + source;
     }
 
-    // The form's fields carry no `maxlength` (it counts UTF-16 units): the note and Save follow the host's code points. A decision that
-    // was deleted meanwhile keeps its text, read-only, and says so, until Cancel dismisses it.
-    function formHtml(label) {
-      const gone = form.gone === true;
-      return '<div class="team-brain__form" role="group" aria-label="' + escapeHtml(label) + '">'
-        + (gone ? '<p class="team-set-note" role="alert">' + escapeHtml(jt('team.brain.deletedEditing', 'This decision was deleted while you were editing it.')) + '</p>' : '')
-        + textField({ id: ID.heading, label: jt('team.brain.titleLabel', 'Decision title'), value: form.title, readonly: busy || gone, dataset: { 'brain-field': 'title' } })
-        + textField({ id: ID.body, label: jt('team.brain.bodyLabel', 'What was agreed'), value: form.body, multiline: true, rows: 3, readonly: busy || gone, dataset: { 'brain-field': 'body' } })
-        + '<p class="team-set-note team-brain__over" role="status" data-brain-over>' + escapeHtml(overText()) + '</p>'
-        + '<div class="team-set-inline">' + btn('decision-save', jt('team.brain.save', 'Save'), { variant: 'primary', disabled: busy || gone || !form.title.trim() || formOver(), id: ID.save })
-        + btn('decision-cancel', jt('team.brain.cancel', 'Cancel'), { disabled: busy }) + '</div></div>';
-    }
-    // One decision: its text and where it came from, then its buttons; `inside` replaces both (the edit form), `after` follows (a confirm).
-    function row(d, acts, { inside = '', after = '' } = {}) {
-      return '<li class="team-set-person team-brain__decision" tabindex="-1" data-decision-id="' + escapeHtml(d.id) + '"' + (jumped === d.id ? ' data-jumped="true"' : '') + '>' + (inside || '<div class="team-set-person__who"><span class="team-set-person__name" dir="auto">'
-        + escapeHtml(column.clean(d.title, TITLE_MAX)) + '</span>' + (d.body ? '<span class="team-brain__body" dir="auto">' + escapeHtml(column.clean(d.body, BODY_MAX)) + '</span>' : '')
-        + '<span class="team-set-person__fact">' + factHtml(d) + '</span></div><div class="team-set-person__acts">' + acts + '</div>') + after + '</li>';
+    function row(d, acts) {
+      return '<li class="team-set-person team-brain__decision" tabindex="-1" data-decision-id="' + escapeHtml(d.id) + '"' + (jumped === d.id ? ' data-jumped="true"' : '') + '><div class="team-set-person__who"><span class="team-set-person__name" dir="auto">'
+        + escapeHtml(column.clean(d.title, TITLE_MAX)) + '</span>' + (d.body ? '<div class="team-brain__body chat-bubble-markdown" dir="auto">' + markdown(d.body) + '</div>' : '')
+        + '<span class="team-set-person__fact">' + factHtml(d) + '</span></div><div class="team-set-person__acts">' + acts + '</div></li>';
     }
 
     function decisionsSection() {
@@ -376,18 +419,12 @@
       const may = canWrite();
       const why = readerWhy('decisions');
       const act = (action, label, d, extra = {}) => btn(action, label, { disabled: !may || busy, title: may ? label : why, dataset: { 'decision-id': d.id }, ...extra });
-      const rows = active.map((d) => (form && form.id === d.id ? row(d, '', { inside: formHtml(d.title) })
-        : row(d, act('decision-edit', jt('team.brain.editDecision', 'Edit'), d, { id: ID.row + d.id }) + act('decision-archive', jt('team.brain.archive', 'Archive'), d)))).join('');
-      // The host holds 30 decisions in all, archived ones too.
+      const rows = active.map((d) => row(d, act('decision-edit', jt('team.brain.editDecision', 'Edit'), d, { id: ID.row + d.id }) + act('decision-archive', jt('team.brain.archive', 'Archive'), d))).join('');
       const full = data.decisions.length >= DECISIONS_MAX ? errorText({ reason: 'team_brain_full' }) : '';
-      // A form whose decision was deleted has no row to sit in: it stands under the list.
-      const orphan = form && form.gone ? formHtml(column.clean(form.title, TITLE_MAX)) : '';
-      const add = orphan + (form && !form.id ? formHtml(jt('team.brain.new', 'New decision')) : '<div class="team-page__acts">'
-        + btn('decision-new', jt('team.brain.new', 'New decision'), { disabled: !may || busy || Boolean(full), title: !may ? why : full || jt('team.brain.new', 'New decision'), id: ID.add })
-        + '</div>' + (may && full ? fact(full) : ''));
+      const add = '<div class="team-page__acts">' + btn('decision-new', jt('team.brain.new', 'New decision'), { disabled: !may || busy || Boolean(full), title: !may ? why : full || jt('team.brain.new', 'New decision'), id: ID.add }) + '</div>' + (may && full ? fact(full) : '');
       return section('decisions', jt('team.brain.decisionsHeading', 'Decisions'), fact(jt('team.brain.decisionsFact', 'What the team agreed. Jenny reads them, newest first.'))
         + (rows ? '<ul class="team-set-list">' + rows + '</ul>' : fact(jt('team.brain.decisionsEmpty', 'No decisions yet. Save one from a message’s menu, or add one here.')))
-        + add + archivedFold(archived) + note(notes.decisions), jt('team.brain.decisionsCount', '{n} of {max}', { n: number(data.decisions.length), max: number(DECISIONS_MAX) }));
+        + add + archivedFold(archived) + note(form || confirm ? '' : notes.decisions), jt('team.brain.decisionsCount', '{n} of {max}', { n: number(data.decisions.length), max: number(DECISIONS_MAX) }));
     }
 
     function archivedFold(archived) {
@@ -395,12 +432,8 @@
       const admin = isAdmin();
       const why = jt('team.brain.adminOnly', 'Only {project}’s admins can restore or delete decisions.', { project: project() });
       const rows = archived.map((d) => {
-        const asking = confirm === d.id;
         const act = (action, label) => btn(action, label, { disabled: !admin || busy, title: admin ? label : why, dataset: { 'decision-id': d.id } });
-        const sentence = jt('team.brain.deleteConfirm', 'Delete “{title}”? This can’t be undone.', { title: column.clean(d.title, TITLE_MAX) });
-        const sure = asking ? column.confirmBlock(jt('team.brain.deleteGo', 'Delete'), sentence, btn('decision-delete-go', jt('team.brain.deleteGo', 'Delete'),
-          { variant: 'danger', disabled: busy, dataset: { 'decision-id': d.id } }) + btn('decision-delete-cancel', jt('team.brain.cancel', 'Cancel'), { disabled: busy, id: ID.sure })) : '';
-        return row(d, act('decision-restore', jt('team.brain.restore', 'Restore')) + (asking ? '' : act('decision-delete', jt('team.brain.deleteGo', 'Delete'))), { after: sure });
+        return row(d, act('decision-restore', jt('team.brain.restore', 'Restore')) + act('decision-delete', jt('team.brain.deleteGo', 'Delete')));
       }).join('');
       return '<details class="settings-fold team-brain__archived inv-disclosure" data-brain-fold="archived"' + (archivedOpen ? ' open' : '') + '><summary>' + escapeHtml(jt('team.brain.archived', 'Archived'))
         + '<span class="settings-fold-count">' + escapeHtml(number(archived.length)) + '</span></summary><ul class="team-set-list">' + rows + '</ul>'
@@ -409,7 +442,9 @@
 
     function html() {
       if (disposed) return '';
-      keepFocus();
+      bindDoc();
+      prune();
+      if (!inNotify && modal.isOpen() && !hasModal()) Promise.resolve().then(() => { if (!disposed) syncModal(); });
       const heading = jt('team.brain.briefHeading', 'Brief for Jenny');
       if (off) return section('brief', heading, fact(jt('team.brain.off', 'The brief and decisions are turned off on this team.')));
       if (!data) return readError ? section('brief', heading, note(readError)) : '';
@@ -419,21 +454,19 @@
     // ------------------------------------------------------------ events
 
     function openEditor() {
-      if (!mayWrite() || !data || editor) return;
+      if (!mayWrite() || !data || hasModal()) return;
       editor = { text: data.brief.text, rev: data.rev, conflict: null, base: data.brief.text, baseAt: data.brief.updated_at };
       notes.brief = '';
-      redraw(ID.field);
+      redraw();
     }
-    function closeEditor() { editor = null; notes.brief = ''; redraw(ID.edit); }
     function openForm(id) {
-      if (!mayWrite() || !data) return;
+      if (!mayWrite() || !data || hasModal()) return;
       const held = id ? data.decisions.find((d) => d.id === id && !d.archived) : null;
       if (id && !held) return;
       form = { id: held ? held.id : '', title: held ? held.title : '', body: held ? held.body : '' };
       notes.decisions = '';
-      redraw(ID.heading);
+      redraw();
     }
-    function closeForm() { const id = form && !form.gone ? form.id : ''; form = null; notes.decisions = ''; redraw(id ? ID.row + id : ID.add); }
 
     function onClick(event) {
       const target = event.target && event.target.closest ? event.target.closest('[data-inv-toggle="' + ID.md + '"], [data-project-action^="brain-"], [data-project-action^="decision-"]') : null;
@@ -443,66 +476,36 @@
       const d = target.dataset.decisionId;
       switch (target.dataset.projectAction) {
         case 'brain-edit': openEditor(); break;
-        case 'brain-save': case 'brain-over': void saveBrief(false); break;
-        case 'brain-cancel': if (!busy) closeEditor(); break;
-        case 'brain-show': if (editor && editor.conflict) { editor.conflict.show = !editor.conflict.show; redraw(); } break;
-        case 'brain-source': { // the message the decision came from rides along: the chat or channel opens at it
-          const messageId = target.dataset.messageId ? { messageId: target.dataset.messageId } : {};
-          if (target.dataset.channelId) open({ kind: 'open', teamId, channelId: target.dataset.channelId, ...messageId });
-          else if (target.dataset.sessionId) open({ kind: 'conversation', teamId, sessionId: target.dataset.sessionId, ...messageId });
-          break;
-        }
+        case 'brain-source': openSource({ kind: target.dataset.channelId ? 'message' : 'turn', channel_id: target.dataset.channelId, session_id: target.dataset.sessionId, message_id: target.dataset.messageId }); break;
         case 'decision-new': openForm(''); break;
         case 'decision-edit': openForm(d); break;
-        case 'decision-save': saveForm(); break;
-        case 'decision-cancel': if (!busy) closeForm(); break;
         case 'decision-archive': if (mayWrite()) void decide('projectDecisionArchive', { decision_id: d }, () => { if (form && form.id === d) form = null; }, ID.add); break;
         case 'decision-restore': if (isAdmin() && !busy) void decide('projectDecisionRestore', { decision_id: d }, null, ID.add); break;
-        case 'decision-delete': if (isAdmin() && !busy) { confirm = d; redraw(ID.sure); } break;
-        case 'decision-delete-go': if (isAdmin() && !busy && confirm === d) void decide('projectDecisionDelete', { decision_id: d }, () => { confirm = ''; }, ID.add); break;
-        case 'decision-delete-cancel': if (!busy) { confirm = ''; redraw(); } break;
+        case 'decision-delete': if (isAdmin() && !busy && !hasModal() && archivedOf(d)) { confirm = d; notes.decisions = ''; redraw(); } break;
         default:
       }
       return true;
     }
 
-    // Typing keeps the person's text here without a redraw; the count and the form's Save follow it in place.
+    // Typing keeps the person's text here without a redraw; the count and the modal's Save follow it in place.
     function onInput(target) {
       const kind = target && target.dataset ? target.dataset.brainField : '';
       if (!kind) return false;
-      const doc = globalThis.document;
+      const mount = modal.mount();
       if (kind === 'brief' && editor) {
         editor.text = target.value;
         const label = target.closest('label');
         const hint = label && label.querySelector('.inv-text-field-hint');
         if (hint) hint.textContent = hintText(editor.text);
-        const long = points(editor.text) > BRIEF_MAX;
-        if (doc) for (const save of doc.querySelectorAll('#' + ID.briefSave)) save.disabled = busy || long;
+        const save = mount && mount.querySelector('[data-step-modal-action="save"], [data-step-modal-action="over"]');
+        if (save) save.disabled = busy || points(editor.text) > BRIEF_MAX;
       } else if (form && !form.gone && (kind === 'title' || kind === 'body')) {
         form[kind] = target.value;
-        const save = doc ? doc.getElementById(ID.save) : null;
+        const save = mount && mount.querySelector('[data-step-modal-action="save"]');
         if (save) save.disabled = busy || !form.title.trim() || formOver();
-        const over = doc ? doc.querySelector('[data-brain-over]') : null;
+        const over = mount && mount.querySelector('[data-brain-over]');
         if (over) over.textContent = overText();
       }
-      return true;
-    }
-
-    // Escape cancels what is open; Ctrl+Enter (or Cmd+Enter) saves it; Enter in the title field saves the form.
-    function onKeydown(event) {
-      const target = event.target;
-      if (!target || !target.closest) return false;
-      const field = target.dataset ? target.dataset.brainField : '';
-      const escape = event.key === 'Escape' || event.key === 'Esc';
-      const save = event.key === 'Enter' && (event.ctrlKey || event.metaKey || (field === 'title' && !event.shiftKey));
-      if (escape && confirm && target.closest('.team-set-confirm') && target.closest('[data-team-project-section="decisions"]')) {
-        event.preventDefault();
-        if (!busy) { confirm = ''; redraw(); }
-        return true;
-      }
-      if (!field || !(escape || save)) return false;
-      event.preventDefault();
-      if (field === 'brief') { if (!escape) void saveBrief(false); else if (!busy) closeEditor(); } else if (!escape) saveForm(); else if (!busy) closeForm();
       return true;
     }
 
@@ -541,8 +544,55 @@
     }
     function reveal(id) { want = typeof id === 'string' ? id : ''; apply(); }
 
+    function openSource(ref) {
+      if (!ref) return;
+      const messageId = ref.message_id ? { messageId: ref.message_id } : {};
+      if (ref.kind === 'message' && ref.channel_id) open({ kind: 'open', teamId, channelId: ref.channel_id, ...messageId });
+      else if (ref.kind === 'turn' && ref.session_id) open({ kind: 'conversation', teamId, sessionId: ref.session_id, ...messageId });
+    }
+    function onContextMenu(event) {
+      if (disposed || !data || !event || event.defaultPrevented) return false;
+      const pm = panelMenus();
+      const target = event.target;
+      if (!pm || !target || typeof target.closest !== 'function' || pm.isEditable(target)) return false;
+      if (!target.closest('[data-brain-id="' + brainId + '"]')) return false;
+      const doc = target.ownerDocument || globalThis.document;
+      const briefEl = target.closest('.team-brief__text');
+      if (briefEl && data.brief.text) {
+        const items = [{ value: 'copy-brief', label: jt('team.brain.menu.copyBrief', 'Copy brief'), action: () => { void pm.copyText(data.brief.text, doc); } }];
+        if (canWrite()) items.push({ value: 'edit-brief', label: jt('team.brain.edit', 'Edit brief'), disabled: busy, action: () => openEditor() });
+        return pm.openMenu(event, items, { ariaLabel: jt('team.brain.menu.briefLabel', 'Brief actions'), restoreFocusTo: briefEl, stopPropagation: true });
+      }
+      const card = target.closest('li.team-brain__decision[data-decision-id]');
+      if (!card) return false;
+      const d = data.decisions.find((x) => x.id === card.dataset.decisionId);
+      if (!d) return false;
+      const text = d.body ? d.title + '\n\n' + d.body : d.title;
+      const items = [{ value: 'copy-decision', label: jt('team.brain.menu.copyDecision', 'Copy decision'), action: () => { void pm.copyText(text, doc); } }];
+      if (canWrite() && !d.archived) {
+        items.push({ value: 'edit-decision', label: jt('team.brain.editDecision', 'Edit'), disabled: busy, action: () => openForm(d.id) });
+        items.push({ value: 'archive-decision', label: jt('team.brain.archive', 'Archive'), disabled: busy, action: () => { if (mayWrite()) void decide('projectDecisionArchive', { decision_id: d.id }, () => { if (form && form.id === d.id) form = null; }, ID.add); } });
+      }
+      if (d.source && !d.gone) items.push({ value: 'jump-source', label: jt('team.brain.menu.jumpSource', 'Jump to source'), action: () => openSource(d.source) });
+      return pm.openMenu(event, items, { ariaLabel: jt('team.brain.menu.decisionLabel', 'Decision actions'), restoreFocusTo: card, stopPropagation: true });
+    }
+    function bindDoc() {
+      const doc = globalThis.document;
+      if (boundDoc === doc || disposed) return;
+      if (boundDoc && typeof boundDoc.removeEventListener === 'function') boundDoc.removeEventListener('contextmenu', onContextMenu);
+      boundDoc = doc && typeof doc.addEventListener === 'function' ? doc : null;
+      if (boundDoc) boundDoc.addEventListener('contextmenu', onContextMenu);
+    }
+
+    bindDoc();
     void read();
-    return { html, onClick, onInput, onKeydown, onToggle, refresh, reveal, dispose() { disposed = true; data = null; editor = null; form = null; confirm = ''; want = ''; clearTimeout(jumpTimer); } };
+    return { html, onClick, onContextMenu, onInput, onKeydown: () => false, onToggle, refresh, reveal, sync: syncModal, dispose() {
+      disposed = true;
+      modalSig = '';
+      modal.dispose();
+      if (boundDoc && typeof boundDoc.removeEventListener === 'function') boundDoc.removeEventListener('contextmenu', onContextMenu);
+      boundDoc = null; data = null; editor = null; form = null; confirm = ''; want = ''; clearTimeout(jumpTimer);
+    } };
   }
 
   return { createBrain, shapeDecisions, markdown, BRIEF_MAX, DECISIONS_MAX };

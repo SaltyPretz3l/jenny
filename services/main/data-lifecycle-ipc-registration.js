@@ -223,8 +223,14 @@ function registerDataLifecycleIpcHandlers(ipcMainLike, {
       return (await archiveGate.admit(senderSlot(event), options)) || service.createArchive(options);
     }),
     'dataLifecycle.previewWorkspaceArchive': () => noThrow(() => service.previewWorkspaceArchive()),
-    'dataLifecycle.findRestoreCandidates': (_event, payload) => noThrow(async () => {
-      if (payload?.chooseAnother !== true) return service.findRestoreCandidates();
+    'dataLifecycle.findRestoreCandidates': (event, payload) => noThrow(async () => {
+      if (payload?.chooseAnother !== true) {
+        const listed = await service.findRestoreCandidates();
+        if (listed?.ok === true && Array.isArray(listed.candidates)) {
+          archiveGate.recordRestoreCandidates(senderSlot(event), listed.candidates);
+        }
+        return listed;
+      }
       const result = await dialog.showOpenDialog(getMainWindow(), {
         title: t('main.dialog.dataLifecycle.chooseArchive', 'Choose a Jenny archive'),
         properties: ['openDirectory'],
@@ -234,22 +240,28 @@ function registerDataLifecycleIpcHandlers(ipcMainLike, {
       }
       try {
         const { describeRestoreCandidate } = require('../data-lifecycle/restore-service');
-        return dataLifecycleResult('selected', { candidates: [describeRestoreCandidate(result.filePaths[0])] });
+        const candidate = describeRestoreCandidate(result.filePaths[0]);
+        archiveGate.recordRestoreCandidates(senderSlot(event), [candidate]);
+        return dataLifecycleResult('selected', { candidates: [candidate] });
       } catch (error) {
         return dataLifecycleFailure(error);
       }
     }),
-    'dataLifecycle.stageRestore': (_event, payload) => noThrow(() => {
+    'dataLifecycle.stageRestore': (event, payload) => noThrow(() => {
       const options = normalizeRestoreOptions(payload);
-      return options ? service.stageRestore(options) : invalid();
+      if (!options) return invalid();
+      return archiveGate.admitRestore(senderSlot(event), options.archivePath) || service.stageRestore(options);
     }),
-    'dataLifecycle.previewWorkspaceRestore': (_event, payload) => noThrow(() => {
+    'dataLifecycle.previewWorkspaceRestore': (event, payload) => noThrow(() => {
       const options = normalizeWorkspaceRestoreOptions(payload);
-      return options ? service.previewWorkspaceRestore(options) : invalid();
+      if (!options) return invalid();
+      return archiveGate.admitRestore(senderSlot(event), options.archivePath, { refresh: true })
+        || service.previewWorkspaceRestore(options);
     }),
-    'dataLifecycle.restoreWorkspace': (_event, payload) => noThrow(() => {
+    'dataLifecycle.restoreWorkspace': (event, payload) => noThrow(() => {
       const options = normalizeWorkspaceRestoreOptions(payload, { requireReview: true });
-      return options ? service.restoreWorkspace(options) : invalid();
+      if (!options) return invalid();
+      return archiveGate.admitRestore(senderSlot(event), options.archivePath) || service.restoreWorkspace(options);
     }),
     'dataLifecycle.launchUninstallAssistant': () => noThrow(() => launchUninstallAssistant()),
     'dataLifecycle.syncPortablePreferences': (_event, payload) => noThrow(() => {

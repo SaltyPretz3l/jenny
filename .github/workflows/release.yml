@@ -20,10 +20,12 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   prepare:
+    permissions:
+      contents: write
     name: Prepare draft release
     # The private source repository carries this same file (the public tree is an
     # export of it) and the release tag is mirrored back onto it, so a tag push
@@ -35,7 +37,9 @@ jobs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
 
       # This job runs only for tagged public-repository pushes.
       - name: Resolve the release tag
@@ -78,22 +82,24 @@ jobs:
     continue-on-error: ${{ matrix.experimental }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: npm
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.11"
           cache: pip
 
       - name: Install Node dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Assert Apple Silicon build host
         if: runner.os == 'macOS'
@@ -177,29 +183,6 @@ jobs:
       - name: Emit sidecar SBOM
         run: python scripts/packaging/emit_sbom.py
 
-      - name: Export configured signing secrets
-        shell: bash
-        env:
-          # --- Windows Authenticode (optional; unsigned build when unset) ---
-          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-          # --- Apple Developer ID signing + notarization (optional) ---
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          for name in WIN_CSC_LINK WIN_CSC_KEY_PASSWORD CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
-            value="${!name}"
-            if [ -n "$value" ]; then
-              { echo "${name}<<__JENNY_EOF__"; echo "$value"; echo "__JENNY_EOF__"; } >> "$GITHUB_ENV"
-              echo "exported ${name}"
-            else
-              echo "skipped ${name} (not configured)"
-            fi
-          done
-
       # Azure Artifact Signing is opt-in: on only when every JENNY_AZURE_SIGNING_*
       # repository variable and AZURE_* secret is set, unsigned when none is, and
       # a failed build when only some are (scripts/packaging/windows_signing.py).
@@ -219,11 +202,24 @@ jobs:
       - name: Build installer without publishing
         shell: bash
         env:
+          WIN_CSC_LINK: ${{ runner.os == 'Windows' && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ runner.os == 'Windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
+          # JB-069: keep macOS Developer ID signing/notarization explicitly gated off until
+          # the PyInstaller sidecar is qualified under hardened runtime without
+          # disable-library-validation (debt-register.md).
+          CSC_LINK: ${{ runner.os == 'macOS' && vars.JENNY_ENABLE_MACOS_SIGNING == 'true' && secrets.CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && vars.JENNY_ENABLE_MACOS_SIGNING == 'true' && secrets.CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ runner.os == 'macOS' && vars.JENNY_ENABLE_MACOS_SIGNING == 'true' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ runner.os == 'macOS' && vars.JENNY_ENABLE_MACOS_SIGNING == 'true' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ runner.os == 'macOS' && vars.JENNY_ENABLE_MACOS_SIGNING == 'true' && secrets.APPLE_TEAM_ID || '' }}
           # Read by the TrustedSigning PowerShell module that electron-builder runs.
           AZURE_TENANT_ID: ${{ runner.os == 'Windows' && secrets.AZURE_TENANT_ID || '' }}
           AZURE_CLIENT_ID: ${{ runner.os == 'Windows' && secrets.AZURE_CLIENT_ID || '' }}
           AZURE_CLIENT_SECRET: ${{ runner.os == 'Windows' && secrets.AZURE_CLIENT_SECRET || '' }}
         run: |
+          for name in WIN_CSC_LINK WIN_CSC_KEY_PASSWORD CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!name}" ]; then unset "$name"; fi
+          done
           config=electron-builder.yml
           if [ -f "$RUNNER_TEMP/signed-build-config.json" ]; then
             config="$RUNNER_TEMP/signed-build-config.json"
@@ -235,6 +231,11 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: python scripts/packaging/windows_signing.py verify --config "$RUNNER_TEMP/signed-build-config.json" --dist dist
+
+      - name: Verify Windows ASAR integrity resource and Electron fuses
+        if: runner.os == 'Windows'
+        shell: bash
+        run: node scripts/packaging/verify-windows-package.js --dist dist
 
       - name: Verify packaged sidecar media site
         shell: bash
@@ -258,13 +259,20 @@ jobs:
           tag="${TAG:-v$(node -p "require('./package.json').version")}"
           python scripts/packaging/release_assets.py verify --tag "$tag" --platform ${{ matrix.release_platform }}
 
-      - name: Upload verified artifacts to draft only
+      - name: Hand off verified packages
         if: github.event_name == 'push' && github.repository == 'SaltyPretz3l/jenny'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-        run: python scripts/packaging/release_assets.py upload --tag "$TAG" --platform ${{ matrix.release_platform }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: verified-${{ matrix.release_platform }}
+          if-no-files-found: error
+          path: |
+            dist/Jenny-*.exe
+            dist/Jenny-*.exe.blockmap
+            dist/Jenny-*.zip
+            dist/Jenny-*.dmg
+            dist/Jenny-*.AppImage
+            dist/Jenny-*.deb
+            dist/latest*.yml
 
       - name: Report experimental macOS failure
         if: failure() && runner.os == 'macOS'
@@ -275,7 +283,7 @@ jobs:
 
       - name: Upload installer artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: jenny-installer-${{ matrix.os }}
           path: dist/**
@@ -312,7 +320,9 @@ jobs:
             libxkbcommon0 libatk-bridge2.0-0 libcups2 libsqlite3-0 xvfb dbus dbus-x11
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
 
       # Trust the host-owned checkout for both root build steps and the unprivileged smoke user.
       - name: Configure checkout as a safe Git directory
@@ -320,7 +330,7 @@ jobs:
         run: git config --system --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -345,7 +355,7 @@ jobs:
           .venv/bin/python -m pip --version
 
       - name: Install Node dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       # Build the gitignored preload explicitly before either electron-builder invocation.
       - name: Build sandboxed preload bundle
@@ -362,7 +372,7 @@ jobs:
         shell: bash
         run: |
           python -m pip install --require-hashes --only-binary=:all: -r requirements-build-lock.txt
-          python -m pip install --require-hashes -r requirements-lock.txt
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-lock.txt
           python -m pip install --no-build-isolation --no-deps -e .
           python -m pip check
 
@@ -393,7 +403,10 @@ jobs:
       - name: Install pinned Rust toolchain (Linux)
         shell: bash
         run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.99.1
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSLo "$RUNNER_TEMP/rustup-init" https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-unknown-linux-gnu/rustup-init
+          echo "20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c  $RUNNER_TEMP/rustup-init" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/rustup-init"
+          "$RUNNER_TEMP/rustup-init" -y --profile minimal --default-toolchain 1.99.1
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           "$HOME/.cargo/bin/rustc" --version
           "$HOME/.cargo/bin/cargo" --version
@@ -498,17 +511,24 @@ jobs:
           tag="${TAG:-v$(node -p "require('./package.json').version")}"
           python scripts/packaging/release_assets.py verify --tag "$tag" --platform linux
 
-      - name: Upload verified Linux artifacts to draft only
+      - name: Hand off verified packages
         if: github.event_name == 'push' && github.repository == 'SaltyPretz3l/jenny'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-        run: python scripts/packaging/release_assets.py upload --tag "$TAG" --platform linux
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: verified-linux
+          if-no-files-found: error
+          path: |
+            dist/Jenny-*.exe
+            dist/Jenny-*.exe.blockmap
+            dist/Jenny-*.zip
+            dist/Jenny-*.dmg
+            dist/Jenny-*.AppImage
+            dist/Jenny-*.deb
+            dist/latest*.yml
 
       - name: Upload Linux installer artifacts and smoke log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: jenny-installer-linux
           path: |
@@ -519,3 +539,31 @@ jobs:
             dist/SHA256SUMS-linux.txt
             artifacts/logs/packaging-smoke-phase4.log
           if-no-files-found: ignore
+
+  publish:
+    needs: [prepare, build, build-linux]
+    if: github.event_name == 'push' && github.repository == 'SaltyPretz3l/jenny'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - release_platform: windows
+          - release_platform: linux
+          - release_platform: mac
+    continue-on-error: ${{ matrix.release_platform != 'windows' }}
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: verified-${{ matrix.release_platform }}
+          path: dist
+      - name: Recheck hashes and upload only to the unpublished draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: /usr/bin/python3 scripts/packaging/release_assets.py upload --tag "$TAG" --platform ${{ matrix.release_platform }}

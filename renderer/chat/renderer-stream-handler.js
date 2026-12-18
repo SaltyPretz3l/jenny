@@ -267,6 +267,7 @@
       toolLiveTail,
       imageRenderProgress,
       toolTestProgress,
+      foregroundCommandStop,
       handleToolTestProgress,
       handleToolProgress,
       clearTerminalStreamState,
@@ -692,6 +693,7 @@
         toolLiveTail.dispose();
         imageRenderProgress.dispose();
         toolTestProgress.dispose?.(); // 2026-12-14 F3: its background-jobs subscription
+        foregroundCommandStop?.dispose?.(); // row 259: foreground command Stop button subscription
         disposeLifecycle();
       },
     };

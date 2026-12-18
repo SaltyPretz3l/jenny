@@ -45,6 +45,56 @@ def task_percent(ordinal: int, total: int, *, settled: bool) -> int:
     return max(10, min(90, 10 + int(80 * completed / max(1, total))))
 
 
+def _attach_route_and_usage(
+    payload: dict[str, Any], route: dict[str, str] | None, usage: dict[str, Any] | None
+) -> None:
+    for key in ("model", "provider"):
+        value = str((route or {}).get(key) or "").strip()
+        if value:
+            payload[key] = value
+    if usage:
+        payload["usage"] = usage
+        for key in ("model", "provider"):
+            value = str(usage.get(key) or "").strip()
+            if value:
+                payload[key] = value
+
+
+def _attach_child_metadata(  # noqa: PLR0913 - child progress fields.
+    payload: dict[str, Any],
+    child_identity: SubAgentIdentity,
+    *,
+    child_ordinal: int | None,
+    child_count: int | None,
+    child_label: str,
+    child_terminal: bool,
+    child_success: bool,
+    child_attempt_id: str | None,
+    child_mode: str | None,
+    route_bound: bool | None,
+    child_helper_id: str | None,
+) -> None:
+    payload.update(
+        {
+            "child_task_id": child_identity.task_id,
+            "child_agent_id": child_identity.agent_id,
+            "child_ordinal": max(1, int(child_ordinal or 1)),
+            "child_count": max(1, int(child_count or 1)),
+            "child_label": safe_batch_text(child_label, max_chars=80),
+            "child_terminal": bool(child_terminal),
+            "child_success": bool(child_success),
+        }
+    )
+    if child_attempt_id:
+        payload["child_attempt_id"] = str(child_attempt_id)[:120]
+    if child_mode in {"read", "write"}:
+        payload["child_mode"] = child_mode
+    if isinstance(route_bound, bool):
+        payload["route_bound"] = route_bound
+    if child_helper_id:
+        payload["child_helper_id"] = str(child_helper_id)[:120]
+
+
 def emit_progress(  # noqa: PLR0913 - agent.progress payload is fixed.
     runtime: Any,
     identity: SubAgentIdentity,
@@ -68,6 +118,10 @@ def emit_progress(  # noqa: PLR0913 - agent.progress payload is fixed.
     source: str = SUBAGENT_BATCH_TOOL_NAME,
     activity: dict[str, Any] | None = None,
     reasoning_effort: str | None = None,
+    child_attempt_id: str | None = None,
+    child_mode: str | None = None,
+    route_bound: bool | None = None,
+    child_helper_id: str | None = None,
 ) -> None:
     """Write a bounded progress notification without affecting tool truth."""
 
@@ -95,27 +149,20 @@ def emit_progress(  # noqa: PLR0913 - agent.progress payload is fixed.
             "tool_call_id": str(tool_call_id or "").strip() or None,
         }
         if child_identity is not None:
-            payload.update(
-                {
-                    "child_task_id": child_identity.task_id,
-                    "child_agent_id": child_identity.agent_id,
-                    "child_ordinal": max(1, int(child_ordinal or 1)),
-                    "child_count": max(1, int(child_count or 1)),
-                    "child_label": safe_batch_text(child_label, max_chars=80),
-                    "child_terminal": bool(child_terminal),
-                    "child_success": bool(child_success),
-                }
+            _attach_child_metadata(
+                payload,
+                child_identity,
+                child_ordinal=child_ordinal,
+                child_count=child_count,
+                child_label=child_label,
+                child_terminal=child_terminal,
+                child_success=child_success,
+                child_attempt_id=child_attempt_id,
+                child_mode=child_mode,
+                route_bound=route_bound,
+                child_helper_id=child_helper_id,
             )
-        for key in ("model", "provider"):
-            value = str((route or {}).get(key) or "").strip()
-            if value:
-                payload[key] = value
-        if usage:
-            payload["usage"] = usage
-            for key in ("model", "provider"):
-                value = str(usage.get(key) or "").strip()
-                if value:
-                    payload[key] = value
+        _attach_route_and_usage(payload, route, usage)
         if terminal_reason:
             payload["terminal_reason"] = terminal_reason
         if activity is not None:

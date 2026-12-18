@@ -101,12 +101,12 @@ test('Always allow starting chats goes through grantLaunch with the project, or 
   h.$('[data-primary-rule-submit]').click();
   await flush();
   await flush();
-  assert.deepEqual(h.calledWith('grantLaunch')[0].request, { schema_version: 1, project_id: 'p2', run_modes: null });
+  assert.deepEqual(h.calledWith('grantLaunch')[0].request, { schema_version: 1, project_id: 'p2', run_modes: null, max_children_per_turn: 4 });
   h.choose('data-primary-rule-target', 'any');
   h.$('[data-primary-rule-submit]').click();
   await flush();
   await flush();
-  assert.deepEqual(h.calledWith('grantLaunch')[1].request, { schema_version: 1, project_id: '*', run_modes: null });
+  assert.deepEqual(h.calledWith('grantLaunch')[1].request, { schema_version: 1, project_id: '*', run_modes: null, max_children_per_turn: 4 });
   assert.equal(h.calledWith('addRule').length, 0);
 });
 
@@ -175,7 +175,7 @@ test('submission maps the form to addRule, or to grantLaunch for a launch allow'
     { method: 'addRule', request: { schema_version: 1, action: 'message', target: { kind: 'linked_children' }, effect: 'allow', run_modes: ['auto'] } });
   assert.deepEqual(primaryRules.submission({ effect: 'deny', action: 'schedule', target: '', auto: false }).request.target, { kind: 'any' });
   assert.deepEqual(primaryRules.submission({ effect: 'allow', action: 'launch', target: 'any', auto: false }),
-    { method: 'grantLaunch', request: { schema_version: 1, project_id: '*', run_modes: null } });
+    { method: 'grantLaunch', request: { schema_version: 1, project_id: '*', run_modes: null, max_children_per_turn: 4 } });
 });
 
 test('settleForm falls back to offered choices and returns null when nothing is offered', () => {

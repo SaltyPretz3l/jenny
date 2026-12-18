@@ -24,6 +24,7 @@ from sidecar.ai.routing.thinking_checkpoint import (
     checkpoint_stalled,
     dropped_tool_call_error,
     is_context_window_exhausted,
+    is_repetition_checkpoint,
     is_thinking_budget_checkpoint,
     resolve_checkpoint_context_window,
     resolve_checkpoint_limit,
@@ -415,6 +416,16 @@ class _FinalResponseMixin(_ToolLoopHost):
         # so it winds down with a cause instead of the canned empty-generation
         # sentence or a bare retryable terminal error.
         exhausted_reason: str | None = None
+        if (
+            checkpoint_shape
+            and is_repetition_checkpoint(result)
+            and getattr(getattr(self, "computer_pacing", None), "has_computer_result", False)
+        ):
+            import sidecar.ai.routing.tool_loop as _tl_hub
+
+            return _tl_hub.handle_repetition_checkpoint(
+                self, result, limit=limit, iteration=iteration
+            )
         # No iteration-headroom prerequisite: a continuation widens the budget
         # itself (below), so a checkpoint on the last step continues too (TR-005).
         if self.thinking_budget_checkpoints < limit:

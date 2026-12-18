@@ -162,6 +162,9 @@ class _ToolLoopRun(
         self.empty_sanitized_generations = 0
         self.checkpoint_created = False
         self.thinking_budget_checkpoints = 0
+        self.consecutive_repetition_recoveries = 0
+        self.total_repetition_recoveries = 0
+        self.computer_pacing: Any | None = None
         self.reflexive_retries_used: dict[str, int] = {}
         self.pending_retry_response_format: Any | None = None
         self.post_tool_continuations = 0

@@ -33,7 +33,7 @@ async function narrowChat(t, options = {}) {
 test('N1: under 720 px Escape clears a typed query first, then an empty one returns to the channel and the search button', async (t) => {
   const { h } = await narrowChat(t);
   searchButton(h).focus();
-  searchButton(h).click();
+  key(h, searchButton(h), 'f', { ctrlKey: true, shiftKey: true });
   assert.equal(shellOf(h).dataset.screen, 'list');
   await search(t, h, 'message');
   key(h, field(h), 'Escape');
@@ -48,7 +48,7 @@ test('N1: under 720 px Escape clears a typed query first, then an empty one retu
 test('N1: the list screen leads with Back to the channel; it clears the search, shows the channel and focuses the search button', async (t) => {
   const { h } = await narrowChat(t);
   searchButton(h).focus();
-  searchButton(h).click();
+  key(h, searchButton(h), 'f', { ctrlKey: true, shiftKey: true });
   await search(t, h, 'message');
   assert.equal(backButton(h).textContent.trim(), 'Back to #team');
   assert.equal(backButton(h).hidden, false);
@@ -67,7 +67,7 @@ test('N1: Back restores the log\'s scroll position when hiding the channel reset
   Object.defineProperty(log, 'scrollTop', { configurable: true, get: () => top, set: (value) => { top = value; } });
   box.scroll(log, 120);
   searchButton(h).focus();
-  searchButton(h).click();
+  key(h, searchButton(h), 'f', { ctrlKey: true, shiftKey: true });
   top = 0; // what the engine does to a log that was display: none
   backButton(h).click();
   await micro();
@@ -79,7 +79,7 @@ test('N1: in a wide window Escape on an empty field also returns the focus to th
   t.after(h.restore);
   const composer = h.view.q('.team-composer__input');
   composer.focus();
-  key(h, composer, 'f', { ctrlKey: true });
+  key(h, composer, 'f', { ctrlKey: true, shiftKey: true });
   assert.equal(active(h), field(h));
   key(h, field(h), 'Escape');
   assert.equal(active(h), searchButton(h));

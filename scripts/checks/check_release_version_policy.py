@@ -85,6 +85,22 @@ if str(ROOT) not in sys.path:
 
 from scripts.checks.release_contract_versions import validate_contract_versions  # noqa: E402
 
+
+def _package_command(target: str, *, force: bool = True) -> str:
+    suffix = ":force" if force else ""
+    scripts = [f"build:preload{suffix}", f"build:sketch{suffix}", "check:python-runtime-bundle",
+               "check:media-site", "build:sidecar"]
+    if target != "--linux":
+        scripts.append("build:launcher")
+    scripts.extend(["build:team-bridge", "build:computer-helper", "build:toolchain"])
+    if target != "--linux":
+        scripts.append("build:file-access")
+    scripts.extend(["sbom:sidecar", "build:remote-pwa"])
+    build = " && ".join(f"npm run {script}" for script in scripts)
+    builder = f"npm exec -- electron-builder {target}".rstrip()
+    return f"{build} && {builder} --config electron-builder.yml --publish never"
+
+
 REQUIRED_SCRIPTS = {
     "build:sidecar": "python scripts/packaging/build_sidecar_artifact.py",
     "build:launcher": "python scripts/packaging/build_native_launcher.py",
@@ -94,41 +110,10 @@ REQUIRED_SCRIPTS = {
     "build:file-access": "python scripts/packaging/build_file_access.py",
     "build:sketch": "node scripts/build/build-sketch.js",
     "build:sketch:force": "node scripts/build/build-sketch.js --force",
-    "pack:dir": (
-        "npm run build:preload && npm run build:sketch && "
-        "npm run check:python-runtime-bundle && "
-        "npm run check:media-site && "
-        "npm run build:sidecar && npm run build:launcher && npm run build:team-bridge && npm run build:computer-helper && npm run build:toolchain && "
-        "npm run build:file-access && npm run sbom:sidecar && "
-        "npm run build:remote-pwa && npm exec -- electron-builder --dir "
-        "--config electron-builder.yml --publish never"
-    ),
-    "pack:release": (
-        "npm run build:preload:force && npm run build:sketch:force && "
-        "npm run check:python-runtime-bundle && "
-        "npm run check:media-site && "
-        "npm run build:sidecar && npm run build:launcher && npm run build:team-bridge && npm run build:computer-helper && npm run build:toolchain && "
-        "npm run build:file-access && npm run sbom:sidecar && "
-        "npm run build:remote-pwa && npm exec -- electron-builder "
-        "--config electron-builder.yml --publish never"
-    ),
-    "pack:linux": (
-        "npm run build:preload:force && npm run build:sketch:force && "
-        "npm run check:python-runtime-bundle && "
-        "npm run check:media-site && "
-        "npm run build:sidecar && npm run build:team-bridge && npm run build:computer-helper && npm run build:toolchain && npm run sbom:sidecar && "
-        "npm run build:remote-pwa && npm exec -- electron-builder --linux "
-        "--config electron-builder.yml --publish never"
-    ),
-    "release:windows": (
-        "npm run build:preload:force && npm run build:sketch:force && "
-        "npm run check:python-runtime-bundle && "
-        "npm run check:media-site && "
-        "npm run build:sidecar && npm run build:launcher && npm run build:team-bridge && npm run build:computer-helper && npm run build:toolchain && "
-        "npm run build:file-access && npm run sbom:sidecar && "
-        "npm run build:remote-pwa && npm exec -- electron-builder --win "
-        "--config electron-builder.yml --publish never"
-    ),
+    "pack:dir": _package_command("--dir", force=False),
+    "pack:release": _package_command(""),
+    "pack:linux": _package_command("--linux"),
+    "release:windows": _package_command("--win"),
     "release:smoke": "python scripts/packaging/smoke_packaged_flow.py",
 }
 
@@ -285,28 +270,6 @@ def _is_distribution_package(root: Path) -> bool:
     return isinstance(package, dict) and package.get("distribution") is True
 
 
-def _validate_draft_upload_step(
-    run: str, guard: str, platforms: set[str], mac_verified: bool, linux_verified: bool
-) -> list[str]:
-    violations: list[str] = []
-    if "release_assets.py prepare" in run or "release_assets.py upload" in run:
-        if ("github.event_name == 'push'" not in guard
-                or "github.repository == 'SaltyPretz3l/jenny'" not in guard):
-            violations.append(
-                "release.yml publishing must be restricted to public-repository pushes"
-            )
-    if "release_assets.py upload" in run:
-        if not platforms:
-            violations.append("release.yml upload platform must be explicitly validated")
-        if "mac" in platforms and not mac_verified:
-            violations.append("release.yml uploads before mandatory macOS verification")
-        if "linux" in platforms and not linux_verified:
-            violations.append("release.yml Linux uploads require mandatory package smoke")
-    if "gh release upload" in run or "gh release create" in run or "--clobber" in run:
-        violations.append("release.yml writes must use the draft-only release_assets helper")
-    return violations
-
-
 def _upload_platforms(run: str, job: dict[str, object]) -> set[str]:
     platforms = {value for value in ("linux", "mac", "windows")
                  if _has_cli_option(run, "--platform", value)}
@@ -328,6 +291,95 @@ def _validate_prepare_dependency(job: dict[str, object], name: str) -> list[str]
     return []
 
 
+def _release_handoff(step: dict, job: dict) -> set[str]:
+    if not str(step.get("uses", "")).startswith("actions/upload-artifact@"):
+        return set()
+    name = step.get("with", {}).get("name", "")
+    if not name.startswith("verified-"):
+        return set()
+    return _upload_platforms("--platform " + name.removeprefix("verified-"), job)
+
+
+_SHA_PINNED_ACTION_RE = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
+_MAC_SIGNING_VARS = (
+    "CSC_LINK", "CSC_KEY_PASSWORD", "APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID",
+)
+_MAC_SIGNING_GATE = "vars.JENNY_ENABLE_MACOS_SIGNING == 'true'"
+
+
+def _check_release_step_pins_and_secrets(step: dict, name: str) -> list[str]:
+    violations: list[str] = []
+    uses = step.get("uses", "")
+    if isinstance(uses, str) and uses and not _SHA_PINNED_ACTION_RE.fullmatch(uses.strip()):
+        violations.append(f"release.yml {name} must pin {uses!r} to a full commit SHA")
+    step_env = step.get("env")
+    if isinstance(step_env, dict):
+        for var in _MAC_SIGNING_VARS:
+            expr = str(step_env.get(var) or "")
+            if f"secrets.{var}" in expr and _MAC_SIGNING_GATE not in expr:
+                violations.append(
+                    f"release.yml {name} exposes {var} without gating on {_MAC_SIGNING_GATE}"
+                )
+    return violations
+
+
+def _check_release_step(step, job, name, producers, gates) -> list[str]:
+    violations = _check_release_step_pins_and_secrets(step, name)
+    run, guard = str(step.get("run") or ""), f"{job.get('if', '')} {step.get('if', '')}"
+    uses, options = step.get("uses", ""), step.get("with", {})
+    if (uses.startswith("actions/checkout@")
+            and options.get("persist-credentials") is not False):
+        violations.append("release checkout must not persist credentials")
+    if uses.startswith("actions/download-artifact@"):
+        expected = {"name": "verified-${{ matrix.release_platform }}", "path": "dist"}
+        gates["download"] = (
+            options == expected and not step.get("if") and not step.get("continue-on-error")
+        )
+    handoff = _release_handoff(step, job)
+    upload = "release_assets.py upload" in run
+    if handoff or upload or "release_assets.py prepare" in run:
+        if ("github.event_name == 'push'" not in guard
+                or "github.repository == 'SaltyPretz3l/jenny'" not in guard):
+            violations.append("release.yml publishing requires a public-repository push")
+    for platform in handoff - {"windows"}:
+        if not gates[platform]:
+            violations.append(f"release.yml {platform} handoff requires prior verification")
+    if upload:
+        platforms = _upload_platforms(run, job)
+        if (name != "publish" or not gates["download"] or not platforms
+                or not all(producers.get(p) in job.get("needs", []) for p in platforms)):
+            violations.append("publish must download packages from verified build dependencies")
+    if "gh release upload" in run or "gh release create" in run or "--clobber" in run:
+        violations.append("release.yml writes must use the draft-only release_assets helper")
+    return violations
+
+
+def _validate_release_job(name, job, steps, producers) -> list[str]:
+    violations: list[str] = []
+    if name != "publish":
+        violations.extend(_validate_prepare_dependency(job, name))
+    if (name not in {"publish", "prepare"}
+            and job.get("permissions", {}).get("contents") == "write"):
+        violations.append("release builds must not have write access")
+    gates = {"download": False, "mac": False, "linux": False}
+    for step in steps:
+        run = str(step.get("run") or "")
+        violations.extend(_check_release_step(step, job, name, producers, gates))
+        if "electron-builder" in run and not _has_cli_option(run, "--publish", "never"):
+            violations.append("release.yml must build with --publish never before verification")
+        if ("scripts/packaging/smoke_packaged_flow.py" in run
+                and _has_cli_option(run, "--existing-artifacts")
+                and _has_cli_option(run, "--composition", "release")
+                and step.get("continue-on-error") is not True and not step.get("if")):
+            gates["linux"] = True
+        if "verify_macos_release.py" in run:
+            gates["mac"] = (
+                step.get("continue-on-error") is not True
+                and step.get("if") in (None, "runner.os == 'macOS'")
+            )
+    return violations
+
+
 def _validate_public_release_safety(workflow: dict[str, object]) -> list[str]:
     """Manual runs cannot publish; Mac upload follows native package verification."""
     violations: list[str] = []
@@ -336,27 +388,16 @@ def _validate_public_release_safety(workflow: dict[str, object]) -> list[str]:
             or "github.ref" not in str(concurrency.get("group", ""))):
         violations.append("release.yml must serialize release runs by ref without cancellation")
     jobs = workflow.get("jobs", {})
+    if workflow.get("permissions", {}).get("contents") != "read":
+        violations.append("release.yml must default to read-only contents")
+    producers = {}
+    for name, steps in _workflow_jobs(workflow):
+        for step in steps:
+            for platform in _release_handoff(step, jobs[name]):
+                producers[platform] = name
     for name, steps in _workflow_jobs(workflow):
         job = jobs[name]
-        violations.extend(_validate_prepare_dependency(job, name))
-        verified = False
-        linux_verified = False
-        for step in steps:
-            run = str(step.get("run") or "")
-            guard = f"{job.get('if', '')} {step.get('if', '')}"
-            violations.extend(_validate_draft_upload_step(
-                run, guard, _upload_platforms(run, job), verified, linux_verified
-            ))
-            if "electron-builder" in run and not _has_cli_option(run, "--publish", "never"):
-                violations.append("release.yml must build with --publish never before verification")
-            if ("scripts/packaging/smoke_packaged_flow.py" in run
-                    and _has_cli_option(run, "--existing-artifacts")
-                    and _has_cli_option(run, "--composition", "release")
-                    and step.get("continue-on-error") is not True and not step.get("if")):
-                linux_verified = True
-            if "verify_macos_release.py" in run:
-                verified = (step.get("continue-on-error") is not True
-                            and step.get("if") in (None, "runner.os == 'macOS'"))
+        violations.extend(_validate_release_job(name, job, steps, producers))
     if "release_assets.py prepare" not in str(jobs.get("prepare", {})):
         violations.append("release.yml must require an unpublished draft before building")
     return violations
@@ -376,39 +417,16 @@ def _builder_follows(run: str, markers: tuple[str, ...], builder_start: int) -> 
 
 def _build_order_requirements() -> tuple[tuple[tuple[str, ...], str], ...]:
     """What must run before electron-builder in a packaging job, and how a miss reads."""
+    p = "packages the app without a preceding"
+    r = "runs electron-builder without a preceding"
     return (
-        (
-            TEAM_BRIDGE_BUILD_MARKERS,
-            "packages the app without a preceding team bridge build "
-            "('python scripts/packaging/build_team_bridge.py')",
-        ),
-        (
-            TOOLCHAIN_BUILD_MARKERS,
-            "packages the app without a preceding toolchain helper build "
-            "('python scripts/packaging/build_toolchain.py')",
-        ),
-        (
-            MEDIA_SITE_BUILD_MARKERS,
-            "packages the app without a preceding sidecar media site build "
-            "('python scripts/packaging/build_media_site.py')",
-        ),
-        (
-            MEDIA_SITE_CHECK_MARKERS,
-            "packages the app without a preceding sidecar media site check "
-            "('python scripts/checks/check_media_site.py')",
-        ),
-        (
-            REMOTE_PWA_BUILD_MARKERS,
-            "runs electron-builder without a preceding 'npm run build:remote-pwa' command",
-        ),
-        (
-            SKETCH_BUILD_MARKERS,
-            "runs electron-builder without a preceding 'npm run build:sketch' command",
-        ),
-        (
-            PRELOAD_BUILD_MARKERS,
-            "runs electron-builder without a preceding 'npm run build:preload' command",
-        ),
+        (TEAM_BRIDGE_BUILD_MARKERS, f"{p} team bridge build ('python scripts/packaging/build_team_bridge.py')"),  # noqa: E501
+        (TOOLCHAIN_BUILD_MARKERS, f"{p} toolchain helper build ('python scripts/packaging/build_toolchain.py')"),  # noqa: E501
+        (MEDIA_SITE_BUILD_MARKERS, f"{p} sidecar media site build ('python scripts/packaging/build_media_site.py')"),  # noqa: E501
+        (MEDIA_SITE_CHECK_MARKERS, f"{p} sidecar media site check ('python scripts/checks/check_media_site.py')"),  # noqa: E501
+        (REMOTE_PWA_BUILD_MARKERS, f"{r} 'npm run build:remote-pwa' command"),
+        (SKETCH_BUILD_MARKERS, f"{r} 'npm run build:sketch' command"),
+        (PRELOAD_BUILD_MARKERS, f"{r} 'npm run build:preload' command"),
     )
 
 

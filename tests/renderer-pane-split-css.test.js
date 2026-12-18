@@ -272,10 +272,12 @@ test('W3: the side panel owner line is one muted, ellipsized line with no box', 
   assert.equal(rule('.side-panel-owner-title')['text-overflow'], 'ellipsis');
 });
 
-test('gate §C: with two panes the toast stack starts below pane 1\'s header row, on the chat view only', () => {
-  assert.deepEqual(rule(':root[data-active-view="chat"]:has(#chatView[data-pane-count="2"]) .toast-viewport'), {
-    top: 'var(--toast-split-top, calc(var(--titlebar-height) + var(--space-8) + 32px))',
+test('bottom-right toasts on Chat clear the right rail and lift above the composer (replacing --toast-split-top)', () => {
+  assert.deepEqual(rule(':root[data-active-view="chat"] .toast-viewport'), {
+    bottom: 'var(--toast-inset-bottom, 124px)',
+    'inset-inline-end': 'var(--toast-inset-end, calc(var(--chat-rail-width, 38px) + var(--space-6)))',
   });
+  assert.equal(css.rulesMatching(/toast-split-top/).length, 0, 'obsolete top-right split offset rule is removed');
 });
 
 test('the empty-chat hero fits a narrow split pane: the stage track shrinks, so the stack max-width caps it', () => {

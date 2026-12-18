@@ -13,16 +13,35 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from sidecar.ai.mcp.exceptions import MCPError
 
 logger = logging.getLogger("sidecar.ai.mcp.transport_stdio")
 
-# Must stay in lockstep with builtin_server_io.WAKE_NOTIFICATION_METHOD.
+# Must stay in lockstep with builtin_server_io.{WAKE,CANCEL}_NOTIFICATION_METHOD.
 WAKE_NOTIFICATION_METHOD = "notifications/jenny_wake"
+CANCEL_NOTIFICATION_METHOD = "notifications/cancelled"
 MCP_WAKE_WRITE_SECONDS = 2.0
+
+_ACTIVE_TOOL_CALL_ID: ContextVar[str] = ContextVar("jenny_active_tool_call_id", default="")
+
+
+@contextmanager
+def bind_active_tool_call_id(tool_call_id: str | None) -> Iterator[None]:
+    """Bind the active model tool_call_id for cooperative per-call cancellation (row 259)."""
+    token = _ACTIVE_TOOL_CALL_ID.set(str(tool_call_id or "").strip())
+    try:
+        yield
+    finally:
+        _ACTIVE_TOOL_CALL_ID.reset(token)
+
+
+def current_active_tool_call_id() -> str:
+    return _ACTIVE_TOOL_CALL_ID.get()
 
 
 def arm_steer_wake(
@@ -82,3 +101,67 @@ def _wake_in_background(transport: Any, request_id: int) -> None:
             logger.warning("mcp wake notification failed server=%s", transport.server_name)
 
     threading.Thread(target=send, name=f"mcp-wake-{transport.server_name}", daemon=True).start()
+
+
+def arm_tool_call_cancel(
+    transport: Any, method: str, cancel_handle: Any, request_id: int
+) -> list[Callable[[], None]]:
+    """Abort one builtin ``tools/call`` on ``session.tool_call_cancelled`` (row 259).
+
+    Sends MCP ``notifications/cancelled`` for ``request_id`` without cancelling the
+    enclosing turn; returns removers to run when the call settles.
+    """
+    call_id = current_active_tool_call_id()
+    registry = getattr(cancel_handle, "tool_call_cancels", None)
+    arm = getattr(registry, "arm", None)
+    config = getattr(transport, "_config", None)
+    if (
+        method != "tools/call"
+        or getattr(config, "cooperative_cancel", False) is not True
+        or not call_id
+        or registry is None
+        or not callable(arm)
+    ):
+        return []
+    remove = arm(call_id, lambda: _cancel_call_in_background(transport, request_id))
+    return [remove]
+
+
+def _write_tool_call_cancel(transport: Any, request_id: int) -> None:
+    try:
+        transport._write_line(
+            {
+                "jsonrpc": "2.0",
+                "method": CANCEL_NOTIFICATION_METHOD,
+                "params": {"requestId": request_id, "reason": "user_stopped_tool_call"},
+            },
+            deadline=time.monotonic() + MCP_WAKE_WRITE_SECONDS,
+        )
+    except MCPError:
+        logger.warning(
+            "mcp per-call cancel notification write failed server=%s", transport.server_name
+        )
+
+
+def _cancel_call_in_background(transport: Any, request_id: int) -> None:
+    """Send per-call cancel from a daemon thread: the listener runs on the stdin reader."""
+
+    def send() -> None:
+        try:
+            if not transport._request_lock.acquire(timeout=MCP_WAKE_WRITE_SECONDS):
+                return
+            try:
+                with transport._pending_lock:
+                    in_flight = request_id in transport._pending_responses
+                if in_flight:
+                    _write_tool_call_cancel(transport, request_id)
+            finally:
+                transport._request_lock.release()
+        except Exception:  # noqa: BLE001 - best-effort cancel notification.
+            logger.warning(
+                "mcp per-call cancel notification failed server=%s", transport.server_name
+            )
+
+    threading.Thread(
+        target=send, name=f"mcp-call-cancel-{transport.server_name}", daemon=True
+    ).start()

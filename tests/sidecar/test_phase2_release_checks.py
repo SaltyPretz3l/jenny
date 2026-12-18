@@ -68,7 +68,7 @@ def _release_workflow_yaml(
         else ""
     )
     return (
-        "name: Release\n"
+        "name: Release\npermissions: {contents: read}\n"
         "on:\n"
         "  push:\n"
         '    tags: ["v*"]\n'
@@ -374,7 +374,7 @@ def test_release_workflow_accepts_embedded_preload_npm_script(tmp_path) -> None:
         _write(
             tmp_path / ".github" / "workflows" / name,
             (
-                "name: Release\n"
+                "name: Release\npermissions: {contents: read}\n"
                 "on:\n"
                 "  push:\n"
                 '    tags: ["v*"]\n'
@@ -404,7 +404,7 @@ def test_release_workflow_preload_must_precede_electron_builder(tmp_path) -> Non
     _write(
         tmp_path / ".github" / "workflows" / "release.yml",
         (
-            "name: Release\n"
+            "name: Release\npermissions: {contents: read}\n"
             "on:\n"
             "  push:\n"
             '    tags: ["v*"]\n'
@@ -483,7 +483,7 @@ def test_release_workflow_team_bridge_build_must_precede_packaging(tmp_path) -> 
     _write(
         tmp_path / ".github" / "workflows" / "release.yml",
         (
-            "name: Release\n"
+            "name: Release\npermissions: {contents: read}\n"
             "on:\n"
             "  push:\n"
             '    tags: ["v*"]\n'
@@ -513,7 +513,7 @@ def test_release_workflow_accepts_embedded_team_bridge_npm_script(tmp_path) -> N
         _write(
             tmp_path / ".github" / "workflows" / name,
             (
-                "name: Release\n"
+                "name: Release\npermissions: {contents: read}\n"
                 "on:\n"
                 "  push:\n"
                 '    tags: ["v*"]\n'
@@ -532,3 +532,32 @@ def test_release_workflow_accepts_embedded_team_bridge_npm_script(tmp_path) -> N
         )
 
     assert module.validate_release_version_policy(tmp_path) == []
+
+
+def test_jb069_jb108_release_workflow_pins_all_actions_and_gates_macos_signing(tmp_path) -> None:
+    module = _load_script_module("scripts/checks/check_release_version_policy.py")
+    _write_release_policy_fixture(tmp_path)
+    _write(
+        tmp_path / ".github" / "workflows" / "release.yml",
+        (
+            "name: Release\npermissions: {contents: read}\n"
+            "on:\n  push:\n    tags: ['v*']\n"
+            "concurrency:\n  group: release-${{ github.ref }}\n  cancel-in-progress: false\n"
+            "jobs:\n"
+            "  prepare:\n"
+            "    if: github.event_name == 'push' && github.repository == 'SaltyPretz3l/jenny'\n"
+            "    steps:\n"
+            "      - run: python scripts/packaging/release_assets.py prepare --tag v0.1.0\n"
+            "  build:\n"
+            "    runs-on: macos-15\n"
+            "    steps:\n"
+            "      - uses: actions/setup-node@v4\n"
+            "      - name: Build\n"
+            "        env:\n"
+            "          CSC_LINK: ${{ runner.os == 'macOS' && secrets.CSC_LINK || '' }}\n"
+            "        run: npm run release:windows\n"
+        ),
+    )
+    violations = module.validate_release_version_policy(tmp_path)
+    assert any("setup-node@v4" in v and "full commit SHA" in v for v in violations)
+    assert any("CSC_LINK" in v and "JENNY_ENABLE_MACOS_SIGNING" in v for v in violations)

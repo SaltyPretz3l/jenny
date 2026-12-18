@@ -349,9 +349,12 @@ def _begin_stream_turn(
     set_thinking_budget_scale(kernel._engine, getattr(runtime, "next_thinking_budget_scale", None))
     runtime.next_thinking_budget_scale = None
     thinking_budget_chars = _grs_hub.resolve_thinking_budget_chars(kernel._engine, max_tokens)
+    from sidecar.runtime.local_engine.request_context import thinking_action_loop_check
+
     thinking_guard = _grs_hub.ThinkingRepetitionGuard(
         max_chars=thinking_budget_chars,
         repetition_check=not _thinking_guard.provider_bounds_thinking(kernel._engine),
+        action_loop_check=thinking_action_loop_check(kernel._engine),
     )
     # One-shot phase summary staged by the checkpoint rung for THIS generation
     # only: pop it unconditionally so a generation that never enters a

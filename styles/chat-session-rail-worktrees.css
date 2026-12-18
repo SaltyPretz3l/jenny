@@ -52,7 +52,7 @@
   flex: none;
   padding-block: 1px;
   padding-inline: var(--space-2);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-xs);
   background: var(--rail-hover-bg);
   color: var(--text-secondary);
   font-size: var(--font-size-caption);

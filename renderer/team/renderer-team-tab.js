@@ -1,44 +1,10 @@
-/* Team tab controller (row 123, slice 1g-2; the team's channel since slice 2a-5a): shows one joined team in the
- * `#teamView` panel. The host state, the teams and the rosters come from the shared team store; the chat from the
- * chat store. This file keeps the tab's own state: which team is shown (kept for the session), the people set aside
- * from the join notice (for this run of the app), the open menus, the narrow-width screen, busy keys and one error
- * sentence per place.
- *
- * Drawing: a connected team gets one frame (row 201, OD-10: renderer-team-tab-frame.js; the column with its search, and the
- * header, banner, export and notice slots) whose main pane a channel switch swaps (the timeline and composer, a project
- * page or conversation, the Overview, the New message view; one set of writes per pane since slice 2a-5b). The column, the
- * header, the banner and the notice are rewritten only when their markup changed; the timeline patches itself by
- * message id; none of it replaces another region, so a push never resets scroll, selection or focus. A team behind a
- * gate is one whole-view state. Nothing destructive runs from here: Invite, Team settings and Join open Settings >
- * Team. The exceptions are the two answers a person can only give while locked out (Cancel request, Remove this
- * team) and the owner's Admit and Decline. While hidden it holds no listener and writes nothing. Loaded on the tab's
- * first activation.
- *
- * Threads (slice 2a-6a): one thread column per frame (renderer-team-thread.js), opened from a message's replies
- * button, Reply in thread or R, replaced when another opens (its draft saved first), closed by Close or Esc. The
- * focus goes back to the row that opened it, else to the channel composer. A lock, a `cleared` team, another team or
- * channel close it; a root the host no longer has closes it with one quiet line in the channel.
- * `data-screen="thread"` says a thread is open; under 720 px that is a third screen, and its Back closes the thread.
- * File previews (row 167, renderer-team-preview.js): `team:file-preview` from a file name or peek opens one column per
- * frame (`data-preview="side"`, `data-screen="preview"` under 720 px); it hides an open thread, never closes it, and
- * closing it shows that thread again. Opening a thread closes it; a frame change, a lock and `cleared` close it too.
- *
- * Search and jump: the column's search region (renderer-team-search.js) lives with the team's frame, so a channel switch
- * and a jump into another channel keep its query and results (C10.2); a team change, a lock and hiding end it; a
- * `cleared` team resets it. Ctrl+F anywhere in the view and the header's search button
- * focus its field (under 720 px on the list screen). Results and message-link chips jump through one jumper per
- * frame (renderer-team-link.js); a jump shows the channel screen, or the thread; a `cleared` team cancels a jump in
- * flight; a jump into another channel of the team shows that channel first.
- * Slice 2d: the shown channel per team (renderer-team-channels.js) keys the main pane; the New message view
- * (renderer-team-dm-picker.js) is a pane of its own whose Start shows the conversation chatDmOpen answers.
- * Slice 2a-6c: Export ends the team menu, its line fills the export slot; the tab runs palette and toast intents.
- * Slice 3-10: shared projects (renderer-team-project-tab.js): the project store is held while the tab is shown; the
- * column's Projects section, the project page and a shared conversation (frames keyed by `proj:` and `conv:`) follow
- * its changes only, so a chat push repaints no project view and a project push no timeline.
- * Row 168: with no team the view is the start page (renderer-team-start.js); the Overview (renderer-team-overview.js) is a
- * page of the column with a frame of its own (the pseudo id `channels.OVERVIEW`), where a solo owner's tab opens. Row 173: `channelUi` (channel-menu.js) holds the options menu, edits and delete dialog.
- * Row 175: the notify-level menu is renderer-team-tab-notify-menu.js; toasts, palette rows and links open a project conversation
- * through the intents' `openConversation` (renderer-team-project-tab.js). */
+/* Team tab controller (row 123, slice 1g-2 onward): shows one joined team in `#teamView`.
+ * State comes from the shared team store and chat store; this module owns the shown team,
+ * aside join requests, open menus, narrow-width screen, busy keys, and per-place errors.
+ * One frame per connected team (renderer-team-tab-frame.js) swaps only its main pane on
+ * channel/project switches so sidebar scroll, search, and focus survive. Threads, file
+ * previews, inline channel find (D4 A), sidebar context menus, and selection fallback
+ * menus mount and dispose with the tab lifecycle. Loaded lazily on first activation. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('../shell/renderer-settings-team-strings'), require('./renderer-team-tab-view'), require('./renderer-team-store'),
@@ -61,7 +27,7 @@
   const CHANNEL = chatStore.CHANNEL_TEAM;
 
   // `owedFocus`: the control that had the keyboard focus when a redraw disabled it (see `restoreFocus`).
-  const freshLive = () => ({ busy: new Set(), errors: {}, menuOpen: false, notifyOpen: false, owedFocus: null, screen: 'channel', noticeId: '', noticeIndex: 0, noticeErrorId: '', wholeHtml: null });
+  const freshLive = () => ({ busy: new Set(), errors: {}, menuOpen: false, notifyOpen: false, owedFocus: null, screen: 'channel', noticeId: '', noticeIndex: 0, noticeErrorId: '', declineId: '', declinePlace: '', wholeHtml: null });
 
   // The team shown is remembered for the session, also while the tab is hidden; so are the people set aside.
   let selectedTeamId = '';
@@ -79,6 +45,11 @@
   function data() { return store().snapshot(); }
   function alive(s) { return s === live && container !== null; }
   function menuApi() { return (globalThis.inventory && globalThis.inventory.contextMenu) || globalThis.inventoryContextMenu || null; }
+  function optional(name, req) {
+    if (globalThis[name]) return globalThis[name];
+    if (typeof module === 'object' && module.exports) { try { return require(req); } catch (_e) { return null; } }
+    return null;
+  }
   function aside(teamId) { if (!asideByTeam.has(teamId)) asideByTeam.set(teamId, new Set()); return asideByTeam.get(teamId); }
   // A message this frame holds (the window, the thread, the results), for a chip's words.
   function heldMessage(teamId, id) {
@@ -118,13 +89,24 @@
 
   // Slice 3-10: the tab's shared-project part (renderer-team-project-tab.js).
   const glue = projectTab.createProjectTab({ data, store, chat, words, teamStore, rows, rosterOf, timelineContext, selectedTeam, CHANNEL,
+    exportConversation: (teamId, pageId) => startExport(teamId, 'one', pageId),
+    newSubChannel: (teamId, projectId) => { const team = selectedTeam(); if (team && team.team_id === teamId) channelUi.click('psub-new', { dataset: { projectId } }, team); },
     tab: { container: () => container, frame: () => frame, live: () => live, turn: () => teamTurn, render: (options) => render(options), renderLists: () => renderLists() } });
   const channelUi = channelMenu.createChannelUi({ container: () => container, frame: () => frame, live: () => live, chat, team: selectedTeam, channels, show: (teamId, id) => showChannel(teamId, id),
-    render: () => render(), exportChannel: (teamId, id) => startExport(teamId, 'one', id), syncHead: () => { if (frame) frame.last.head = tabView.headHtml(viewModel()); } });
+    render: () => render(), exportChannel: (teamId, id) => startExport(teamId, 'one', id),
+    exportConversation: (team, row) => startExport(team.team_id, 'one', row.channel_id),
+    notifyLevel: (_team, row) => (row && row.notify) || 'all',
+    setNotifyLevel: async (team, row, level) => { const ans = await chat().setNotify(team.team_id, row.channel_id, level); if (ans && ans.ok === false) { live.errors.head = words.errorText(ans.error || teamStore.NO_ANSWER); render(); } },
+    markUnread: (team, row, seq) => chat().markUnread(team.team_id, row.channel_id, seq),
+    syncHead: () => { if (frame) frame.last.head = tabView.headHtml(viewModel()); } });
   // Slice 6-7: the notice's model offers (renderer-team-notice.js), from the gate's model store, held here while shown. Row 201 H24:
   // a join request and an offer each have their own card in the notice slot, the join card first; one never hides the other.
   const modelStore = () => (globalThis.rendererTeamModelStore ? globalThis.rendererTeamModelStore.getModelStore() : null);
   const offers = notices.createOffers({ models: modelStore, openSettings: () => openSettings, render: () => render() });
+  const declineModal = notices.createDeclineHost({ container: () => container,
+    onCancel: () => { live.declineId = ''; live.declinePlace = ''; render(); },
+    onConfirm: (teamId, id, place) => { live.declineId = ''; live.declinePlace = ''; void run('confirm-decline:' + id, place, 'memberRevoke', { team_id: teamId, member_id: id }, 'lists', id); } });
+  const syncDecline = (vm) => { if (!declineModal.sync(vm, live.declineId, live.declinePlace, live.busy.has('confirm-decline:' + live.declineId))) { live.declineId = ''; live.declinePlace = ''; } };
 
   function viewModel() {
     const { host } = data();
@@ -150,7 +132,7 @@
       lastSeen: (value) => rows.lastSeenText(value),
       rosterError: team && team.state === 'online' && own.rosterRead ? own.rosterRead.error : null, restart: startPage.restart(store()), forceLocal: store().forceLocal(),
       errors: live.errors, menuOpen: live.menuOpen, notifyOpen: live.notifyOpen, screen: live.screen, searching: Boolean(frame && frame.search && frame.search.active()), channelUi: channelUi.read(team, listing.channelId, listing.row),
-      isBusy: (key) => live.busy.has(key), confirm: live.declineId ? 'decline:' + live.declineId : '',
+      isBusy: (key) => live.busy.has(key),
     };
   }
 
@@ -160,7 +142,7 @@
     live.noticeId = person ? person.member_id : '';
     live.noticeIndex = index;
     const error = person && live.noticeErrorId === person.member_id ? live.errors.notice : '';
-    return { person, index, total: vm.queue.length, isBusy: vm.isBusy, error, declining: Boolean(person) && live.declineId === person.member_id };
+    return { person, index, total: vm.queue.length, isBusy: vm.isBusy, error };
   }
 
   // ------------------------------------------------------------- focus keys
@@ -186,6 +168,7 @@
 
   // The team's frame and its swappable main pane (renderer-team-tab-frame.js).
   const frames = tabFrames.createTabFrames({ tabView, chatWrites, link, searches, timelines, composers, pickers, channelForm, overviewPage, exporting, glue, channels, rows, words,
+    channelFind: optional('rendererTeamChannelFind', './renderer-team-channel-find'),
     channelUi, container: () => container, live: () => live, store, chat, data, render: () => render(), viewModel: () => viewModel(), timelineContext, openSettings: () => openSettings,
     openThread: (message, openerId) => openThread(message, openerId), openPreview, closePreview: () => closePreview(), showElsewhere, startDirect, closeNew });
 
@@ -207,6 +190,7 @@
         live.wholeHtml = html;
         startPage.fill(container, () => render()); // the start page's typed text, back in its new fields; the server page's facts
       }
+      syncDecline(null);
       restoreFocus(focus);
       return;
     }
@@ -246,6 +230,7 @@
     if (frame.thread) frame.thread.update(change || { type: 'team' });
     frame.search.update(change || { type: 'team' });
     restoreFocus(focus);
+    syncDecline(vm);
   }
 
   // Slice 3-10: a project list, activity or request change writes the column's lists (and the head when no menu is
@@ -286,8 +271,11 @@
         closeThread();
         if (frame === own) frame.timeline.setNote(jt('team.thread.gone', 'That thread is no longer on the host.')); // the render may have replaced it
       },
-      onReply: (next) => openThread(next, null) });
+      onReply: (next) => openThread(next, null),
+      onAfterPatch: () => { if (frame === own && own.channelFind) own.channelFind.refresh(); } });
     render();
+    if (frame === own && own.channelFind) own.channelFind.refresh();
+    if (frame === own && frame.grips && frame.grips[1]) frame.grips[1].sync();
     if (frame === own && frame.thread) frame.thread.focus();
   }
 
@@ -298,6 +286,7 @@
     const had = frame.thread.root.contains(doc.activeElement);
     frame.thread.dispose();
     frame.thread = null;
+    if (frame.channelFind) frame.channelFind.refresh();
     if (live.screen === 'thread') live.screen = 'channel';
     if (draw) render();
     if (!had || !frame) return;
@@ -424,6 +413,7 @@
     selectedTeamId = teamId;
     teamTurn += 1;
     live.errors = {};
+    live.declineId = ''; live.declinePlace = '';
     live.screen = 'channel';
     render();
   }
@@ -498,13 +488,11 @@
     if (teamChannel) { if (team) showChannel(team.team_id, teamChannel); return; }
     if ((team && channelUi.click(teamTabAction, target, team)) || startPage.action(teamTabAction, { store: store(), render: () => render(), target })) return;
     if (teamNotice) { if (!offers.action(teamNotice, target.dataset)) noticeAction(teamNotice, memberId); return; }
-    if (teamAction === 'confirm-cancel' && live.declineId) { live.declineId = ''; render(); return; }
-    if (teamAction === 'admit' || teamAction === 'decline' || teamAction === 'confirm-decline') {
+    if (teamAction === 'admit' || teamAction === 'decline') {
       if (!team || !memberId) return;
-      if (teamAction === 'decline') { live.declineId = memberId; render(); return; }
-      live.declineId = '';
       const place = target.closest('[data-team-region="notice"]') ? 'notice' : 'wants';
-      void run(teamAction + ':' + memberId, place, teamAction === 'admit' ? 'memberAdmit' : 'memberRevoke', { team_id: team.team_id, member_id: memberId }, 'lists', memberId);
+      if (teamAction === 'decline') { live.declineId = memberId; live.declinePlace = place; render(); return; }
+      void run('admit:' + memberId, place, 'memberAdmit', { team_id: team.team_id, member_id: memberId }, 'lists', memberId);
       return;
     }
     switch (teamTabAction) {
@@ -514,7 +502,7 @@
       case 'overview': if (team) showChannel(team.team_id, channels.OVERVIEW); return;
       case 'dm-new': if (team) { showChannel(team.team_id, channels.NEW, null, target); if (frame && frame.picker) frame.picker.focus(); } return;
       case 'dm-close': if (team) closeNew(team.team_id); return;
-      case 'search': focusSearch(container.ownerDocument.activeElement); return;
+      case 'search': if (frame && frame.channelFind) { if (frame.channelFind.isOpen()) frame.channelFind.close(); else frame.channelFind.open(); } else focusSearch(container.ownerDocument.activeElement); return;
       case 'list-hide': case 'list-show': case 'section-fold': if (team) listAction(teamTabAction, team, target.dataset.section); return;
       case 'person-message': if (team && memberId) void messagePerson(team.team_id, memberId); return;
       case 'gpu': if (gpuPop) gpuPop.toggle(target.dataset.teamGpu); return;
@@ -566,12 +554,20 @@
     }
     holdChat = () => { if (!quiet || data().teams.length) { holdChat = null; releases.push(chat().use()); } }; holdChat();
     releases.push(store().use({ rosters: 'all' }), store().subscribe(onTeams), chat().subscribe(onChat), rows.onRefNames(() => render()), ...glue.hold(), () => store().setShownTeam(''), () => { holdChat = null; },
-      () => exporting.tabLine().dispose(), () => offers.reset(), () => startPage.reset(), channelUi.dispose);
+      () => exporting.tabLine().dispose(), () => offers.reset(), () => startPage.reset(), () => declineModal.dispose(), channelUi.dispose);
     const models = modelStore();
     if (models) releases.push(models.use(), models.subscribe((change) => { if (change && (change.type === 'state' || change.type === 'gone')) render(); }));
     gpuPop = gpus.mount(next, { viewNow: () => viewModel().gpus, subscribe: (fn) => store().subscribe(fn) }); releases.push(() => { gpuPop.release(); gpuPop = null; });
+    const sidebarMenus = optional('rendererTeamSidebarMenus', './renderer-team-sidebar-menus');
+    if (sidebarMenus && typeof sidebarMenus.mount === 'function') {
+      releases.push(sidebarMenus.mount(next, { viewModel, selectedTeam, openSwitchMenu: () => { if (!live.menuOpen) openMenu(); }, messagePerson,
+        openShareSettings: () => gpus.openShareSettings(openSettings), toggleSection: (section) => { const team = selectedTeam(); if (team) listAction('section-fold', team, section); },
+        hasDirect: (vm, memberId) => Boolean(tabView.directWith(vm, memberId)) }));
+    }
     chat().sync(data().teams);
     render();
+    const contextFallback = optional('rendererTeamContextFallback', './renderer-team-context-fallback');
+    if (contextFallback && typeof contextFallback.bindTeamFallbackMenu === 'function') releases.push(contextFallback.bindTeamFallbackMenu(next));
     // Palette and toast intents attach once the tab has drawn, so one asked before it opened finds its frame.
     releases.push(intents.attachTab(intents.tabIntents({ selectTeam, selectedTeamId: () => selectedTeam()?.team_id, showChannel, frame: () => frame,
       focusSearch, teams: () => data().teams, offeredTeams, call: (m, p) => store().call(m, p), exportStart: startExport, openConversation: glue.openConversation, openProject: glue.openProject,

@@ -217,8 +217,8 @@
     return receipts().renderApprovalNote({ decision: denied ? 'denied' : 'allowed' }, escapeHtml, words);
   }
 
-  // The heading's counts: lines changed, steps that failed or did not run (Local Chat's words), and folded, the approvals.
-  function countsText(model, approved, open) {
+  // The heading's counts: lines changed, steps that failed or did not run (Local Chat's words), tucked lead-in notes, and folded, the approvals.
+  function countsText(model, approved, open, leadInCount = 0) {
     const parts = [];
     if (model.lines && model.lines.additions + model.lines.deletions > 0) parts.push('+' + model.lines.additions + ' −' + model.lines.deletions);
     if (model.failed > 0) parts.push(jt('chat.toolRun.failed', '{count} failed', { count: model.failed }));
@@ -227,6 +227,7 @@
     if (n.blocked > 0) parts.push(jt('chat.toolRun.blocked', '{count} blocked', { count: n.blocked }));
     if (n.stopped > 0) parts.push(jt('chat.toolRun.stopped', '{count} stopped', { count: n.stopped }));
     if (n.timedOut > 0) parts.push(jt('chat.toolRun.timedOut', '{count} timed out', { count: n.timedOut }));
+    if (Number.isSafeInteger(leadInCount) && leadInCount > 0) parts.push(jtn('team.conv.stepsNotes', leadInCount, {}, '· {count} note', '· {count} notes'));
     const text = parts.join(' ');
     return !open && approved > 0 ? (text + ' ' + jt('team.conv.stepsApproved', '· {count} approved', { count: approved })).trim() : text;
   }
@@ -240,35 +241,56 @@
 
   /** The heading button of a turn with steps: { html, body }. `open`: the lines show; `notes`: Map(call id -> note
    * markup, trusted: `noteHtml`); `bodyId`: the lines' element id; `keep`: a token that changes when the lines do, so a
-   * patch of the row leaves them alone while it stays (the channel's `sync`). `model` is `read`'s. */
-  function workHtml(model, { turnId = '', open = false, notes = null, bodyId = '', keep = '' } = {}) {
+   * patch of the row leaves them alone while it stays (the channel's `sync`); `leadInHtml` / `leadInCount`: tucked
+   * pre-tool commentary (D3 B) shown at the top of the expanded body and counted on the heading; `liveLabel`: when set,
+   * renders the heading in compact live shimmer mode while tools are actively running (D2 A). `model` is `read`'s. */
+  function workHtml(model, { turnId = '', open = false, notes = null, bodyId = '', keep = '', leadInHtml = '', leadInCount = 0, liveLabel = '' } = {}) {
     if (!model || !model.count) return { html: '', body: '' };
     const approved = notes ? model.rows.filter((row) => { const note = notes.get(row.id) || ''; return /data-approval-decision="allowed"/.test(note) && !note.includes(ANSWERED); }).length : 0;
-    const counts = countsText(model, approved, open);
+    const counts = countsText(model, approved, open, leadInCount);
+    const labelHtml = str(liveLabel)
+      ? '<span class="team-live-line__label shimmer-active" dir="auto">' + escapeHtml(cut(str(liveLabel), LIMITS.words)) + '</span>'
+      : '<span dir="auto">' + escapeHtml(model.sentence) + '</span>';
     const html = actionButton({ plain: true, className: 'team-steps__head', ariaExpanded: Boolean(open), ariaControls: str(bodyId),
       title: open ? jt('team.conv.stepsHide', 'Hide the steps') : jt('team.conv.stepsShow', 'Show the steps'), dataset: { 'project-action': 'steps-toggle', 'turn-id': str(turnId) },
-      trustedHtml: '<span dir="auto">' + escapeHtml(model.sentence) + '</span>' + (counts ? '<span class="team-steps__counts">' + escapeHtml(counts) + '</span>' : '') + CHEVRON });
+      trustedHtml: labelHtml + (counts ? '<span class="team-steps__counts">' + escapeHtml(counts) + '</span>' : '') + CHEVRON });
     const rows = !open ? '' : model.rows.map((row) => '<div class="chat-row" data-row-kind="tool_call"><div class="' + escapeHtml(row.className) + ' team-step" data-tool-status="'
       + escapeHtml(row.status) + '"' + (row.isError ? ' data-is-error="true"' : '') + '><div class="tool-call-row-header">'
       + actionButton({ plain: true, className: 'tool-call-row-toggle', title: jt('team.turn.chipTitle', 'Show what Jenny thought and did in this turn'),
         dataset: { 'project-action': 'turn-step', 'turn-id': str(turnId), 'step-id': row.id }, trustedHtml: row.inner.replace(NOTE, () => (notes && notes.get(row.id)) || '') }) // a function: a name may hold "$"
       + '</div></div></div>').join('');
+    const tucked = open && str(leadInHtml) ? '<div class="team-steps__lead-note chat-bubble-markdown" dir="auto">' + str(leadInHtml) + '</div>' : '';
     // The lines keep Local Chat's row look: its timeline and row-list classes, nothing of its article shell.
     const body = '<div class="team-steps__body"' + (bodyId ? ' id="' + escapeHtml(bodyId) + '"' : '') + (keep ? ' data-keep="' + escapeHtml(String(keep)) + '"' : '') + (open ? '' : ' hidden') + '>'
-      + (rows ? '<div class="chat-timeline" data-transcript-view="everything"><div class="turn-row-list">' + rows + '</div></div>' : '') + '</div>';
+      + tucked + (rows ? '<div class="chat-timeline" data-transcript-view="everything"><div class="turn-row-list">' + rows + '</div></div>' : '') + '</div>';
     return { html, body };
+  }
+
+  /** Single compact live work heading while tools run (D2 A): active dot, clickable steps heading, elapsed clock, Stop,
+   * Details, and optional single-line command output beneath it. */
+  function liveWorkLineHtml({ head = '', elapsed = '', canStop = false, tail = '', command = false, out = '' } = {}) {
+    const stopLabel = jt('team.conv.stopTitle', 'Stop this turn');
+    const stopTitle = command ? jt('team.conv.stopCommandTitle', 'Stop this turn. The command is ended and its box is cleaned up.') : stopLabel;
+    const stop = canStop ? actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: stopLabel, title: stopTitle, dataset: { 'project-action': 'stop' }, trustedHtml: STOP_ICON }) : '';
+    const time = cut(str(elapsed), 16);
+    return '<div class="team-turn-line team-turn-line--live" data-state="live">'
+      + '<span class="status-dot status-dot--active" aria-hidden="true"></span>'
+      + str(head)
+      + (time ? '<span class="team-live-line__time">' + escapeHtml(time) + '</span>' : '') + stop + str(tail) + '</div>'
+      + (str(out) ? '<p class="team-live-out" dir="ltr" title="' + escapeHtml(jt('team.conv.liveOutTitle', 'The latest line of the command’s output')) + '">' + escapeHtml(cut(str(out), LIMITS.words)) + '</p>' : '');
   }
 
   /** The one steady line of a turn that runs, waits, failed or was stopped: its dot, its words (`chipState`'s, row 171),
    * the clock, and Stop for whoever may stop it. Not a live region: its clock ticks each second, and the conversation's
    * announcer says a change of state once. `tail`: trusted markup. Row 145 C6: `command`: a command runs, so Stop says what
    * it ends; `out`: the newest line of its output, one quiet line under this one (text, escaped here). */
-  function liveLineHtml({ state = 'live', label = '', elapsed = '', canStop = false, tail = '', command = false, out = '' } = {}) {
+  function liveLineHtml({ state = 'live', label = '', elapsed = '', canStop = false, tail = '', command = false, out = '', className = '' } = {}) {
     const stopLabel = jt('team.conv.stopTitle', 'Stop this turn');
     const stopTitle = command ? jt('team.conv.stopCommandTitle', 'Stop this turn. The command is ended and its box is cleaned up.') : stopLabel;
     const stop = canStop ? actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: stopLabel, title: stopTitle, dataset: { 'project-action': 'stop' }, trustedHtml: STOP_ICON }) : '';
     const time = cut(str(elapsed), 16);
-    return '<div class="team-live-line" data-state="' + escapeHtml(cut(str(state), 16)) + '">'
+    const extra = str(className).trim();
+    return '<div class="team-live-line' + (extra ? ' ' + escapeHtml(extra) : '') + '" data-state="' + escapeHtml(cut(str(state), 16)) + '">'
       + '<span class="status-dot status-dot--' + (DOTS[state] || 'muted') + '" aria-hidden="true"></span>'
       + '<span class="team-live-line__label' + (state === 'live' ? ' shimmer-active' : '') + '" dir="auto">' + escapeHtml(cut(str(label), LIMITS.words)) + '</span>'
       + (time ? '<span class="team-live-line__time">' + escapeHtml(time) + '</span>' : '') + stop + str(tail) + '</div>'
@@ -309,5 +331,5 @@
     }
   }
 
-  return { stepMessages, localSteps, slipIndex, read, noteHtml, detailsHtml, workHtml, liveLineHtml, waitsHtml, asksHtml, applyNotes };
+  return { stepMessages, localSteps, slipIndex, read, noteHtml, detailsHtml, workHtml, liveWorkLineHtml, liveLineHtml, waitsHtml, asksHtml, applyNotes };
 });

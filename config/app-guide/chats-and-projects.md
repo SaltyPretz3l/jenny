@@ -5,13 +5,12 @@
 A project is a folder Jenny works in. Its chats, memories and file access stay with it. In practice the Workspace folder is the project: when you choose a Workspace folder, Jenny creates the project for it, and new chats start in the current project.
 
 - A team project is something else: it lives on a team's host and is set up on the Team tab, not from a Workspace folder. See the "team" page, "Setting up a team project".
-- General is the project with no folder. Chats in General can talk, but file tools are off for them. General cannot be deleted and cannot own a Workspace folder.
-- A chat with no Workspace folder shows a hint: "No Workspace folder set - file tools are off for this chat", with a Set Workspace folder button.
+- General is the project with no folder. Chats in General can talk, but file tools stay off until the chat is in a project with a folder. General cannot be deleted and cannot own a Workspace folder.
 - The project pill inside the composer's chat-tools panel picks which project a chat belongs to. Moving a chat to another project (row menu, Move to project) moves its file access and memories with it. A busy chat is skipped, and the move offers Undo.
 
 ### Managing projects
 
-Settings > Projects lists Your projects with their chat counts and last use. From there you can:
+You can create a project directly from the Chats panel using the New project button beside the project filter (New project from a folder, desktop only), or open Settings > Work > Projects to see Your projects with their chat counts and last use. From Settings > Work > Projects you can:
 
 - Start a New project from folder.
 - Open one as the Workspace, Rename it, Change folder, or Reveal folder.
@@ -59,7 +58,7 @@ Each chat has a session summary on its right side, titled Session. Open it with 
 - Outputs: files and artifacts this chat produced. "Nothing produced in this chat yet" when empty.
 - Changes: the working-tree changes in the chat's workspace, with a file count and Review changes. A non-Git folder shows "Not a Git repository". This is the working tree, not a promise that this chat made every change.
 - Background tasks: running, waiting, failed and finished work attributed to this chat and its linked chats, with View activity. Sources include Linked chat, Session run and Workspace tests.
-- Performance (optional): turn on Settings > Appearance > Show performance in the session rail for writing speed, prompt reading, time to first token and cache reuse.
+- Performance (optional): turn on Settings > App > General > Machine status > Show performance in the session rail for writing speed, prompt reading, time to first token and cache reuse.
 
 ## The Jenny chat
 

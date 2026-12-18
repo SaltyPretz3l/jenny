@@ -2,6 +2,7 @@
 
 const { hostFailure } = require('../api-contract');
 const { LIMITS: FIELD_LIMITS, TEAM_MESSAGE_KIND } = require('../../services/backend/team-message-fields');
+const { submissionKey } = require('../../services/host/runtime-commands');
 const { LIMITS } = require('./collab-contract');
 const { appendTeamMessage, createWritePipeline, mentionedIn, messageChange, notifyMentioned } = require('./conversation-shared');
 const { SESSION_BUCKET } = require('./event-scope');
@@ -44,7 +45,7 @@ const { refRefusal } = require('./ref-access');
 const TYPING_LIMIT = Object.freeze({ limit: 1, windowMs: LIMITS.TYPING_INTERVAL_MS, maxKeys: 256 });
 const TYPING_EVENT = 'team_conv_typing';
 const OPERATIONS = Object.freeze(['team.project.message.post', 'team.project.message.edit', 'team.project.message.delete',
-  'team.project.message.react', 'team.project.typing']);
+  'team.project.message.react', 'team.project.message.ask_jenny', 'team.project.typing']);
 const REASONS = Object.freeze({
   notFound: 'team_message_not_found', deleted: 'team_message_deleted', notAuthor: 'team_message_not_author',
   textInvalid: 'team_message_text_invalid', reactionInvalid: 'team_reaction_invalid', reactionsFull: 'team_reactions_full',
@@ -83,8 +84,8 @@ function reacted(current, key, memberId, on) {
 }
 
 function createConversationMessages({
-  backend, conversationGate, receipts, runReceipt, queue, trustedAuthor, publish, currentRevision, audienceOf, canAdmit,
-  allows = () => false,
+  backend, conversationGate, receipts, runReceipt, queue, trustedAuthor, publish, currentRevision, bumpRevision, audienceOf, canAdmit,
+  allows = () => false, turnQueue = () => null, submitTurn = null, hasThreadReplies = () => false,
 }) {
   const typingLimiter = createRateLimiter(TYPING_LIMIT);
   const store = () => backend.sessionStore;
@@ -173,7 +174,62 @@ function createConversationMessages({
     return answer(sessionId, messageId);
   }
 
-  // What a write checks before it queues: { memberId, text? } or { failure }.
+  // Row 259 F13: send an existing teammate message to Jenny without creating a duplicate.
+  async function askJenny(command, admitted) {
+    const { session_id: sessionId, message_id: messageId } = command.params;
+    const { memberId, context } = admitted;
+    const row = rowOf(sessionId, messageId);
+    if (!row) return failure('conflict', REASONS.notFound, command);
+    if (row.deleted) return failure('conflict', REASONS.deleted, command);
+    const prompt = cleanText(row.content);
+    if (!prompt) return failure('invalid', REASONS.textInvalid, command);
+    if (typeof submitTurn !== 'function' || !backend.runtimeApplicationService?.submit) {
+      return failure('unavailable', 'runtime_unavailable', command);
+    }
+    // Fail-closed removal check (row 259 RC-02): remove only when author matches AND the host positively confirms zero thread replies.
+    const safeToRemove = () => {
+      if (row.author?.member_id !== memberId) return false;
+      try { return hasThreadReplies(sessionId, messageId) === false; } catch { return false; }
+    };
+    const tq = typeof turnQueue === 'function' ? turnQueue() : null;
+    if (tq?.wants(sessionId)) {
+      const queued = tq.enqueue({ ...command, params: { prompt } }, context, { memberId, boardId: null });
+      if (!queued?.ok) return queued;
+      const removed = safeToRemove() && Boolean(store().removeMessage(sessionId, messageId));
+      if (removed) {
+        const revision = bumpRevision(sessionId);
+        publish('session_changed', { session_id: sessionId, revision, reason: 'chat_saved' });
+        return { ...queued, revision, removed: true };
+      }
+      return { ...queued, removed: false };
+    }
+    const saved = await submitTurn({
+      sessionId, prompt, attachments: [], boardId: undefined, author: trustedAuthor(context),
+      idempotencyKey: submissionKey(context.deviceId, command.request_id),
+      beforeCommit: () => {
+        const again = gate(command, context);
+        if (again) { const error = new Error(again.error.reason); error.routerFailure = again; throw error; }
+      },
+    });
+    if (gate(command, context)) {
+      bumpRevision(sessionId);
+      return failure('conflict', 'operation_indeterminate', command, true);
+    }
+    if (!saved?.ok) {
+      return failure(saved?.error?.reason === 'idempotency_conflict' ? 'conflict' : 'unavailable',
+        saved?.error?.reason || 'runtime_submission_refused', command);
+    }
+    const removed = safeToRemove() && Boolean(store().removeMessage(sessionId, messageId));
+    const revision = bumpRevision(sessionId);
+    publish('session_changed', { session_id: sessionId, revision, reason: 'chat_saved' });
+    return {
+      ok: true, accepted: true, durable: true, session_id: saved.session_id,
+      work_id: saved.work_id, turn_id: saved.turn_id, work_revision: saved.revision,
+      status: saved.status, revision, removed,
+    };
+  }
+
+  // What a write checks before it queues: { memberId, context, text? } or { failure }.
   function admission(command, context) {
     const refused = gate(command, context);
     if (refused) return { failure: refused };
@@ -186,9 +242,9 @@ function createConversationMessages({
     if (operation === 'team.project.message.react' && !isReactionKey(params.key)) {
       return { failure: failure('invalid', REASONS.reactionInvalid, command) };
     }
-    if (params.text === undefined) return { memberId };
+    if (params.text === undefined) return { memberId, context };
     const text = cleanText(params.text);
-    return text ? { memberId, text } : { failure: failure('invalid', REASONS.textInvalid, command) };
+    return text ? { memberId, context, text } : { failure: failure('invalid', REASONS.textInvalid, command) };
   }
 
   const WRITES = Object.freeze({
@@ -196,11 +252,12 @@ function createConversationMessages({
     'team.project.message.edit': (command, admitted) => edit(command, admitted.memberId, admitted.text),
     'team.project.message.delete': (command, admitted) => remove(command, admitted.memberId),
     'team.project.message.react': (command, admitted) => mark(command, admitted.memberId),
+    'team.project.message.ask_jenny': (command, admitted) => askJenny(command, admitted),
   });
 
-  // A post and an edit grow the conversation's record.
+  // A post, an edit and asking Jenny grow the conversation's record.
   const write = createWritePipeline({ receipts, runReceipt, queue, canAdmit, admission, writes: WRITES,
-    post: 'team.project.message.post', grows: ['team.project.message.post', 'team.project.message.edit'] });
+    post: 'team.project.message.post', grows: ['team.project.message.post', 'team.project.message.edit', 'team.project.message.ask_jenny'] });
 
   function typing(command, context) {
     const refused = gate(command, context);

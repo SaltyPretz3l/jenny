@@ -58,16 +58,19 @@
       q('.team-composer__scope').insertAdjacentHTML('beforebegin', '<div data-team-box="above"></div>'); // above the scope line, which stays next to the box
     }
 
-    // Redraws a place only when its markup changed; an open popover keeps its focus across it.
-    function drawSlot(name, html) {
+    // Redraws a place only when its markup changed; an open popover patches in place (via `writer`) or keeps focus across it.
+    function drawSlot(name, html, writer) {
       const el = slot(name);
       if (!el || sigs[name] === html) return;
       sigs[name] = html;
       const active = host.ownerDocument.activeElement;
       const held = active && active !== el && el.contains(active) ? active.id : '';
-      el.innerHTML = html;
-      const again = held ? el.querySelector('[id="' + held + '"]') : null;
-      if (again) again.focus({ preventScroll: true });
+      if (typeof writer === 'function') writer(el, html);
+      else el.innerHTML = html;
+      if (held && !el.contains(host.ownerDocument.activeElement)) {
+        const again = el.querySelector('[id="' + held + '"]');
+        if (again) again.focus({ preventScroll: true });
+      }
     }
 
     // Send reads Ask Jenny, with the sparkle and the primary cue, while the draft asks; its text area and the button itself stay.
@@ -90,5 +93,136 @@
     return { ensureSlots, drawSlot, setSend, setAsking, reset: () => { sigs = {}; } };
   }
 
-  return { createBar, groupsHtml, footHtml, sendHtml, askHtml, sparkHtml };
+  // Sync attributes from a freshly rendered node onto a live node without detaching it.
+  function syncAttrs(live, next) {
+    for (const name of live.getAttributeNames()) if (!next.hasAttribute(name)) live.removeAttribute(name);
+    for (const attr of next.attributes) if (live.getAttribute(attr.name) !== attr.value) live.setAttribute(attr.name, attr.value);
+  }
+
+  function patchToolsPopover(livePop, nextPop, doc, toggleApi) {
+    const liveHead = livePop.querySelector('.composer-chat-panel-head');
+    const nextHead = nextPop.querySelector('.composer-chat-panel-head');
+    if (liveHead && nextHead && liveHead.innerHTML !== nextHead.innerHTML) liveHead.innerHTML = nextHead.innerHTML;
+    const liveList = livePop.querySelector('.composer-chat-list');
+    const nextList = nextPop.querySelector('.composer-chat-list');
+    const liveRo = livePop.querySelector(':scope > .team-conv-ro');
+    const nextRo = nextPop.querySelector(':scope > .team-conv-ro');
+    if (!nextRo) { if (liveRo) liveRo.remove(); } else if (!liveRo) livePop.insertBefore(nextRo, liveList);
+    else if (liveRo.outerHTML !== nextRo.outerHTML) { syncAttrs(liveRo, nextRo); liveRo.innerHTML = nextRo.innerHTML; }
+    if (liveList && nextList) {
+      const liveRows = [...liveList.querySelectorAll('.composer-tool-row')];
+      const nextRows = [...nextList.querySelectorAll('.composer-tool-row')];
+      const liveCommon = liveList.querySelector('.composer-tool-common');
+      const nextCommon = nextList.querySelector('.composer-tool-common');
+      const sameShape = liveRows.length === nextRows.length && Boolean(liveCommon) === Boolean(nextCommon)
+        && liveRows.every((r, i) => Boolean(r.querySelector('.composer-tool-sub')) === Boolean(nextRows[i].querySelector('.composer-tool-sub')));
+      if (!sameShape) {
+        liveList.innerHTML = nextList.innerHTML;
+      } else {
+        if (liveCommon && nextCommon && liveCommon.textContent !== nextCommon.textContent) liveCommon.textContent = nextCommon.textContent;
+        liveRows.forEach((row, i) => {
+          const nextRow = nextRows[i];
+          if (row.dataset.on !== nextRow.dataset.on) row.dataset.on = nextRow.dataset.on;
+          if (row.dataset.blocked !== nextRow.dataset.blocked) row.dataset.blocked = nextRow.dataset.blocked;
+          const liveSub = row.querySelector('.composer-tool-sub');
+          const nextSub = nextRow.querySelector('.composer-tool-sub');
+          if (liveSub && nextSub && liveSub.innerHTML !== nextSub.innerHTML) liveSub.innerHTML = nextSub.innerHTML;
+          const liveBtn = row.querySelector('[data-pref-members]');
+          const nextBtn = nextRow.querySelector('[data-pref-members]');
+          if (liveBtn && nextBtn) syncAttrs(liveBtn, nextBtn);
+          const liveMem = row.querySelector('.composer-tool-members');
+          const nextMem = nextRow.querySelector('.composer-tool-members');
+          if (liveMem && nextMem && liveMem.hidden !== nextMem.hidden) liveMem.hidden = nextMem.hidden;
+          const liveTrack = row.querySelector('button[role="switch"]');
+          const nextTrack = nextRow.querySelector('button[role="switch"]');
+          if (liveTrack && nextTrack && toggleApi) {
+            toggleApi.setChecked(liveTrack, nextTrack.getAttribute('aria-checked') === 'true');
+            toggleApi.setDisabled(liveTrack, nextTrack.disabled);
+          }
+        });
+      }
+    }
+    const liveFoot = livePop.querySelector('.composer-chat-panel-foot');
+    const nextFoot = nextPop.querySelector('.composer-chat-panel-foot');
+    if (liveFoot && nextFoot) {
+      const liveReset = liveFoot.querySelector('[data-pref-reset]');
+      const nextReset = nextFoot.querySelector('[data-pref-reset]');
+      if (liveReset && nextReset) syncAttrs(liveReset, nextReset);
+      else if (!liveReset && nextReset) liveFoot.prepend(nextReset);
+      else if (liveReset && !nextReset) {
+        if (doc.activeElement === liveReset) {
+          const target = livePop.querySelector('button[role="switch"]:not([disabled])') || livePop;
+          if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
+        }
+        liveReset.remove();
+      }
+    }
+  }
+
+  function patchModelPopover(livePop, nextPop, segmentedApi) {
+    const livePicker = livePop.querySelector('.composer-model-picker');
+    const nextPicker = nextPop.querySelector('.composer-model-picker');
+    if (!livePicker || !nextPicker) { livePop.innerHTML = nextPop.innerHTML; return; }
+    const liveList = livePicker.querySelector('.composer-model-picker-list');
+    const nextList = nextPicker.querySelector('.composer-model-picker-list');
+    const liveRo = livePicker.querySelector(':scope > .team-conv-ro');
+    const nextRo = nextPicker.querySelector(':scope > .team-conv-ro');
+    if (!nextRo) { if (liveRo) liveRo.remove(); } else if (!liveRo) livePicker.insertBefore(nextRo, liveList);
+    else if (liveRo.textContent !== nextRo.textContent) liveRo.textContent = nextRo.textContent;
+    if (liveList && nextList && liveList.innerHTML !== nextList.innerHTML) {
+      const scroll = liveList.scrollTop;
+      liveList.innerHTML = nextList.innerHTML;
+      liveList.scrollTop = scroll;
+    }
+    const liveThink = livePicker.querySelector('.composer-model-picker-thinking');
+    const nextThink = nextPicker.querySelector('.composer-model-picker-thinking');
+    const liveFooter = livePicker.querySelector('.inv-popover-footer');
+    const nextFooter = nextPicker.querySelector('.inv-popover-footer');
+    if (!nextThink) { if (liveThink) liveThink.remove(); } else if (!liveThink) livePicker.insertBefore(nextThink, liveFooter);
+    else {
+      const liveSeg = liveThink.querySelector('.inv-segmented');
+      const nextSeg = nextThink.querySelector('.inv-segmented');
+      if (liveSeg && nextSeg) {
+        const disabled = nextSeg.classList.contains('inv-segmented--disabled');
+        liveSeg.classList.toggle('inv-segmented--disabled', disabled);
+        if (disabled) liveSeg.setAttribute('aria-disabled', 'true'); else liveSeg.removeAttribute('aria-disabled');
+        for (const opt of liveSeg.querySelectorAll('.inv-segmented-option')) {
+          opt.disabled = disabled;
+          if (disabled) opt.setAttribute('aria-disabled', 'true'); else opt.removeAttribute('aria-disabled');
+        }
+        const activeOpt = nextSeg.querySelector('.inv-segmented-option--on');
+        if (segmentedApi && segmentedApi.sync) segmentedApi.sync(liveSeg, activeOpt ? activeOpt.getAttribute('data-value') : '');
+      }
+    }
+    if (liveFooter && nextFooter && liveFooter.textContent !== nextFooter.textContent) liveFooter.textContent = nextFooter.textContent;
+  }
+
+  // Write a toolbar slot's HTML while keeping an already-open Tools/Model control and its `.inv-popover` attached in place.
+  function patchControlSlot(container, html, { open, doc, toggleApi, segmentedApi }) {
+    if (!container) return;
+    if (!open) { container.innerHTML = html; return; }
+    const sel = '.team-conv-ctl--' + open;
+    const liveCtl = container.querySelector(sel);
+    const livePop = liveCtl && liveCtl.querySelector('.inv-popover');
+    if (!livePop) { container.innerHTML = html; return; }
+    const tpl = doc.createElement('template');
+    tpl.innerHTML = html;
+    const nextCtl = tpl.content.querySelector(sel);
+    const nextPop = nextCtl && nextCtl.querySelector('.inv-popover');
+    if (!nextPop) { container.innerHTML = html; return; }
+    while (container.firstChild && container.firstChild !== liveCtl) container.firstChild.remove();
+    while (liveCtl.nextSibling) liveCtl.nextSibling.remove();
+    while (tpl.content.firstChild && tpl.content.firstChild !== nextCtl) container.insertBefore(tpl.content.firstChild, liveCtl);
+    while (nextCtl.nextSibling) container.appendChild(nextCtl.nextSibling);
+    const liveTrig = liveCtl.firstElementChild;
+    const nextTrig = nextCtl.firstElementChild;
+    if (liveTrig && nextTrig) {
+      syncAttrs(liveTrig, nextTrig);
+      if (liveTrig.innerHTML !== nextTrig.innerHTML) liveTrig.innerHTML = nextTrig.innerHTML;
+    }
+    if (open === 'tools') patchToolsPopover(livePop, nextPop, doc, toggleApi);
+    else patchModelPopover(livePop, nextPop, segmentedApi);
+  }
+
+  return { createBar, groupsHtml, footHtml, sendHtml, askHtml, sparkHtml, patchControlSlot };
 });

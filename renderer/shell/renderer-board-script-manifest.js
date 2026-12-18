@@ -89,6 +89,6 @@
     ['renderer/features/board/board-page.js', 'rendererBoardPage'],
   ].map((entry) => Object.freeze(entry));
   // The workbench's own styles (ide-workbench.css) and the list rows' are part of the main sheet already.
-  scripts.styles = Object.freeze(['renderer/inventory/inventory-board.css', 'styles/board.css', 'styles/board-outline.css', 'styles/board-proposals.css']);
+  scripts.styles = Object.freeze(['renderer/inventory/inventory-board.css', 'styles/board.css', 'styles/board-list.css', 'styles/board-outline.css', 'styles/board-proposals.css']);
   return Object.freeze(scripts);
 });

@@ -293,3 +293,104 @@ test('an unchanged second render keeps the body node (wrap and scroll survive)',
   assert.equal(writes, 1);
   assert.equal(surface.previewContent.firstElementChild, node);
 });
+
+const fileDiffView = require('../renderer/chat/renderer-file-diff-view');
+const codeHighlight = require('../renderer/chat/renderer-code-highlight');
+
+test('structured artifact diff uses shared file-diff-body with two gutters, word marks, gap labels and matches tool viewer', () => {
+  const hunks = [
+    {
+      oldStart: 2, oldLines: 3, newStart: 2, newLines: 3,
+      lines: [' function greet(name) {', '-  return `Hello 👋 ${name}`;', '+  return `Welcome 🎉 ${name}`;', ' }'],
+    },
+    {
+      oldStart: 12, oldLines: 2, newStart: 12, newLines: 2,
+      lines: [' const tail = 1;', '+const extra = "<script>x</script>";', '\\ No newline at end of file'],
+    },
+  ];
+  const { content } = renderInto({
+    id: 'art-shared', sessionId: 's1', filePath: 'src/greet.js', outputText: 'Edited src/greet.js',
+    diff: { additions: 2, deletions: 1, truncated: false, status: 'modified', hunks },
+  });
+  const container = content.querySelector('.diff-container.file-diff-body[role="list"]');
+  assert.ok(container, 'structured diff renders inside a shared .file-diff-body[role="list"]');
+  assert.equal(content.querySelector('.diff-hunk-header'), null, 'no decorative @@ headers');
+  assert.equal(content.querySelector('script'), null, 'markup-like text stays escaped');
+
+  const refDom = new JSDOM(`<!doctype html><body><div class="file-diff-body" role="list">${fileDiffView.buildFileDiffBodyMarkup({
+    hunks, status: 'modified', languageId: 'javascript', highlight: codeHighlight.highlightLine, escapeHtml, lineNumbers: 'both',
+  })}</div></body>`);
+  const extract = (root) => [...root.querySelectorAll('.diff-line')].map((el) => ({
+    old: el.getAttribute('data-old-line'),
+    new: el.getAttribute('data-new-line'),
+    gutters: [...el.querySelectorAll('.diff-gutter')].map((g) => g.textContent),
+    marker: el.querySelector('.diff-marker')?.textContent,
+    text: el.querySelector('.diff-content')?.textContent,
+    words: [...el.querySelectorAll('mark.diff-word')].map((m) => m.textContent),
+  }));
+  assert.deepEqual(extract(container), extract(refDom.window.document));
+  assert.equal(container.querySelector('.diff-line-remove .diff-marker').textContent, '−');
+  assert.ok(container.querySelector('.diff-line-remove mark.diff-word'), 'changed word mark on removed line');
+  assert.ok(container.querySelector('.diff-line-add mark.diff-word'), 'changed word mark on added line');
+  assert.match(container.querySelector('.diff-gap-label').textContent, /7 unmodified lines/);
+  assert.equal(content.querySelector('.diff-summary-add').textContent, '+2');
+  assert.equal(content.querySelector('.diff-summary-remove').textContent, '−1');
+});
+
+test('structured artifact diff applies plain-code treatment for confirmed created files and handles unknown totals/reasons', () => {
+  const created = renderInto({
+    id: 'art-new', sessionId: 's1', filePath: 'src/new.js', outputText: 'Wrote src/new.js',
+    diff: { additions: 1, deletions: 0, truncated: false, status: 'created', hunks: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 1, lines: ['+const a = 1;'] }] },
+  }).content;
+  assert.ok(created.querySelector('.file-diff-body--new-file'), 'confirmed new file keeps plain-code modifier');
+
+  const unknownTotals = renderInto({
+    id: 'art-unk', sessionId: 's1', filePath: 'secret.env', outputText: 'Edited secret.env',
+    diff: { truncated: true, truncation_reason: 'sensitive_path', hunks: [] },
+  }).content;
+  assert.equal(unknownTotals.querySelector('.diff-summary-add'), null, 'unknown totals do not read as +0');
+  assert.match(unknownTotals.querySelector('.diff-summary-note').textContent, /secrets file/);
+
+  const binary = renderInto({
+    id: 'art-bin', sessionId: 's1', filePath: 'img.png', outputText: 'Wrote img.png',
+    diff: { truncated: true, truncation_reason: 'binary', hunks: [] },
+  }).content;
+  assert.match(binary.querySelector('.diff-summary-note').textContent, /binary file/i);
+});
+
+test('deferred syntax highlighting on artifact structured diff rewrites multi-token lines while retaining changed-word marks', async (t) => {
+  t.after(() => codeHighlight.disposeCodeHighlighting());
+  codeHighlight.disposeCodeHighlighting();
+  const { content } = renderInto({
+    id: 'art-hl', sessionId: 's1', filePath: 'src/app.js', outputText: 'Edited src/app.js',
+    diff: {
+      additions: 1, deletions: 1, truncated: false, status: 'modified',
+      hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-const msg = "hello";', '+const msg = "world";'] }],
+    },
+  });
+  const delLine = content.querySelector('.diff-line-remove .diff-content');
+  assert.equal(delLine.getAttribute('data-code-highlighted'), null, 'initial structured render does not double-decorate');
+
+  const fakeMonaco = {
+    languages: { getLanguages: () => [{ id: 'javascript', extensions: ['.js'] }] },
+    editor: {
+      tokenize(line) {
+        const keywordEnd = line.startsWith('const') ? 5 : 0;
+        const quoteStart = line.indexOf('"');
+        const tokens = [];
+        if (keywordEnd) tokens.push({ offset: 0, type: 'keyword.js' });
+        if (quoteStart > keywordEnd) tokens.push({ offset: keywordEnd, type: 'identifier.js' });
+        if (quoteStart >= 0) tokens.push({ offset: quoteStart, type: 'string.js' });
+        return [tokens.length ? tokens : [{ offset: 0, type: '' }]];
+      },
+    },
+  };
+  await codeHighlight.warmCodeHighlighting({ monacoUtils: { ensureMonacoEditorApi: async () => fakeMonaco } });
+  const rewritten = codeHighlight.decorateCodeBlocks(content);
+  assert.equal(rewritten, 2, 'deferred Monaco pass tokenizes both diff lines');
+  assert.equal(delLine.getAttribute('data-code-highlighted'), 'tokenized');
+  assert.ok(delLine.querySelector('.tok-keyword'), 'keyword token applied');
+  assert.equal(delLine.querySelector('mark.diff-word')?.textContent, 'hello');
+  assert.ok(delLine.querySelector('mark.diff-word .tok-string'), 'word mark retains string syntax token');
+  assert.equal(content.querySelector('.diff-line-add mark.diff-word')?.textContent, 'world');
+});

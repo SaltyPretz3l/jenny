@@ -276,12 +276,13 @@ function buildChatDom(doc, container, {
   });
   nodes.send = roundIcon(doc, 'send', jt('remote.pwa.chat.send', 'Send'), 'send', ' rp-round--go');
   nodes.send.addEventListener('click', onSend);
+  nodes.desktopNote = el(doc, 'p', { className: 'rp-note rp-notice', data: { role: 'desktop-only-tools' } });
   nodes.problem = el(doc, 'p', { className: 'rp-note rp-notice', data: { role: 'field-error' }, attrs: { role: 'status' } });
   nodes.qsteer = el(doc, 'div', { className: 'rp-qsteer', data: { role: 'quick-steer' } });
   nodes.fieldRow = el(doc, 'div', { className: 'rp-field', data: { role: 'field' } }, [nodes.plus, input.root, nodes.send]);
 
   container.appendChild(el(doc, 'div', { className: 'rp-stage' }, [nodes.body, nodes.jump]));
-  container.appendChild(el(doc, 'div', { className: 'rp-composer' }, [nodes.qsteer, mediaNode, nodes.problem, nodes.fieldRow]));
+  container.appendChild(el(doc, 'div', { className: 'rp-composer' }, [nodes.qsteer, mediaNode, nodes.desktopNote, nodes.problem, nodes.fieldRow]));
   return nodes;
 }
 
@@ -307,10 +308,21 @@ function renderWorkSlotNode(doc, host, {
   }
 }
 
+function desktopOnlyToolsNote(tools, jt) {
+  const list = Array.isArray(tools) ? tools : [];
+  const browser = list.includes('browser_use');
+  const computer = list.includes('computer_use');
+  if (browser && computer) return jt('remote.pwa.chat.desktopOnlyBoth', 'Browser and Computer run on Desktop only. Send from your PC to use them.');
+  if (browser) return jt('remote.pwa.chat.desktopOnlyBrowser', 'Browser runs on Desktop only. Send from your PC to use it.');
+  if (computer) return jt('remote.pwa.chat.desktopOnlyComputer', 'Computer runs on Desktop only. Send from your PC to use it.');
+  return '';
+}
+
 function syncComposerField(doc, nodes, {
   connected, running, paused, sending, recording, typed, mediaBusy, voiceAvailable,
-  workId, workRevision, jt, onResume, onStop, onVoice, onSteer,
+  workId, workRevision, desktopOnlyTools = [], jt, onResume, onStop, onVoice, onSteer,
 }) {
+  if (nodes.desktopNote) nodes.desktopNote.textContent = desktopOnlyToolsNote(desktopOnlyTools, jt);
   nodes.fieldRow.hidden = recording;
   let kind;
   let side;

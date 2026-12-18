@@ -17,7 +17,7 @@ const { applyPrimaryChatPatch } = require('./shell-config-primary-chat');
 const { normalizeApiProvidersConfig } = require('./backend/api-provider-config');
 const { applySubagentRoutingPatch } = require('./subagent-routing-settings');
 const { applyLocalSubagentEnginePatch } = require('./backend/local-subagent-engine');
-const { applyMemorySettingsPatch } = require('./shell-config-normalizers');
+const { applyMemorySettingsPatch, validateComputerUseMaxStepsPerTurnPatch } = require('./shell-config-normalizers');
 const {
   normalizeOfflineIntelligence,
   normalizeToolsSettings,
@@ -105,7 +105,13 @@ const settingsBlockMethods = {
       JSON.stringify(nextWebSearch) !== JSON.stringify(this.state.webSearch);
     const nextMemory = applyMemorySettingsPatch(this.state.memory, source.memory, this._getNow());
     const memoryChanged = JSON.stringify(nextMemory) !== JSON.stringify(this.state.memory);
-    if (!toolsChanged && !overridesChanged && !webSearchChanged && !routingChanged && !memoryChanged && !helperChanged) {
+    const hasComputerSteps = Object.hasOwn(source, 'computerUseMaxStepsPerTurn');
+    const nextComputerSteps = hasComputerSteps
+      ? validateComputerUseMaxStepsPerTurnPatch(source.computerUseMaxStepsPerTurn)
+      : this.state.computerUseMaxStepsPerTurn;
+    const computerStepsChanged = nextComputerSteps !== this.state.computerUseMaxStepsPerTurn;
+    if (!toolsChanged && !overridesChanged && !webSearchChanged && !routingChanged && !memoryChanged && !helperChanged && !computerStepsChanged) {
+      if (hasComputerSteps && this._computerUseMaxStepsRepaired) this._computerUseMaxStepsRepaired = false;
       return this.getState();
     }
 
@@ -113,6 +119,7 @@ const settingsBlockMethods = {
       ...this.state,
       tools: nextTools,
       toolsWorktreeEnabled: nextTools.worktree === true,
+      computerUseMaxStepsPerTurn: nextComputerSteps,
       webSearch: nextWebSearch,
       featureOverrides: nextFeatureOverrides,
       memory: nextMemory,
@@ -148,8 +155,12 @@ const settingsBlockMethods = {
       reason = 'web_search_settings_updated';
     }
     if (memoryChanged && !toolsChanged && !overridesChanged && !webSearchChanged) reason = 'memory_settings_updated';
+    if (computerStepsChanged && !toolsChanged && !overridesChanged && !webSearchChanged && !memoryChanged && !routingChanged && !helperChanged) {
+      reason = 'computer_use_max_steps_updated';
+    }
     const committed = this._commitState(nextState, reason);
     if (!committed.persisted) throw Object.assign(new Error('Feature settings could not be saved.'), { code: CONFIG_ERROR_CODES.PERSISTENCE });
+    if (hasComputerSteps) this._computerUseMaxStepsRepaired = false;
     return committed.snapshot;
   },
 

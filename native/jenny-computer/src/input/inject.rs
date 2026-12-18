@@ -228,11 +228,15 @@ pub fn release_after_panic() {
             Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(1)),
         }
     }
-    let ups: Vec<Ev> = [VK_LCONTROL, VK_LSHIFT, VK_LMENU]
+    let mut ups: Vec<Ev> = [VK_LCONTROL, VK_LSHIFT, VK_LMENU]
         .into_iter()
         .filter_map(|vk| code_of_vk(vk, false).ok())
         .map(|code| code.ev(false))
         .collect();
+    ups.push(Ev::Button {
+        button: Button::Left,
+        down: false,
+    });
     send_raw(&ups);
 }
 

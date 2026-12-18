@@ -252,7 +252,7 @@ def _call_arguments(obj: dict) -> tuple[dict, tuple[str, ...]] | None:
         return coerce_arguments(value)
     try:
         parsed = json.loads(value)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return (parsed, ("parsed_string_arguments",)) if isinstance(parsed, dict) else None
 
@@ -292,7 +292,7 @@ def _parse_dict_with_tags(raw_json: str) -> tuple[dict | None, tuple[str, ...]]:
     """
     try:
         obj = json.loads(raw_json)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         if not is_healing_enabled():
             return None, ()
         healed = repair_json_payload(raw_json)

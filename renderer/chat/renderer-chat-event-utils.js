@@ -210,7 +210,8 @@
     });
 
     function isChatWheelBlocked(event) {
-      return state.ui?.activeView !== 'chat' || isTargetInsideArtifactReview(event.target);
+      const view = state.ui?.activeView;
+      return (view !== 'chat' && view !== 'team') || isTargetInsideArtifactReview(event.target);
     }
 
     function registerListener(target, eventName, handler, options) {
@@ -490,24 +491,28 @@
       // Ctrl+wheel zoom (timeline-perf 2026-09-30): renderer-chat-ctrl-wheel-gate.js
       // attaches this non-passive listener only while Ctrl is held, so wheel
       // scrolling never waits on the main thread while a turn streams.
+      const onZoomWheel = (event) => {
+        if (!event.ctrlKey || isChatWheelBlocked(event)) return;
+        const deltaY = Number(event.deltaY || 0);
+        if (deltaY === 0) return;
+        event.preventDefault();
+        Promise.resolve(adjustChatZoomPercent(deltaY < 0 ? 1 : -1)).catch((error) => {
+          appendClientLog('WARN', 'app.zoom_wheel_failed', {
+            message: error?.message || String(error || 'Could not adjust app zoom.'),
+          });
+        });
+      };
       ctrlWheelGate.bindCtrlGatedWheelZoom({
         chatView, windowRef: window, documentLevel, registerListener, listenerOptions, addCleanup, bindAbortController,
-        onWheel: (event) => {
-          if (!event.ctrlKey || isChatWheelBlocked(event)) {
-            return;
-          }
-          const deltaY = Number(event.deltaY || 0);
-          if (deltaY === 0) {
-            return;
-          }
-          event.preventDefault();
-          Promise.resolve(adjustChatZoomPercent(deltaY < 0 ? 1 : -1)).catch((error) => {
-            appendClientLog('WARN', 'app.zoom_wheel_failed', {
-              message: error?.message || String(error || 'Could not adjust app zoom.'),
-            });
-          });
-        },
+        onWheel: onZoomWheel,
       });
+      const teamView = documentLevel ? document?.getElementById?.('teamView') : null;
+      if (teamView) {
+        ctrlWheelGate.bindCtrlGatedWheelZoom({
+          chatView: teamView, windowRef: window, documentLevel: false, registerListener, listenerOptions, addCleanup, bindAbortController,
+          onWheel: onZoomWheel,
+        });
+      }
 
       if (documentLevel) {
         // Ctrl+0 / Ctrl+= / Ctrl+- drive app zoom (the one magnification axis;

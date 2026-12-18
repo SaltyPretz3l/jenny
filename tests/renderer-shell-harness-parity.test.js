@@ -324,7 +324,8 @@ test('code review renderer helpers load before synchronous consumers', () => {
   const requiredEdges = [
     ['renderer/chat/renderer-code-review-affordance.js', 'renderer/chat/renderer-tool-shell-utils.js'],
     ['renderer/chat/renderer-code-review-affordance.js', 'renderer/chat/renderer-transcript-tool-calls.js'],
-    ['renderer/chat/renderer-diff-hunks-render.js', 'renderer/chat/renderer-transcript-tool-calls.js'],
+    ['renderer/chat/renderer-file-diff-view.js', 'renderer/chat/renderer-transcript-tool-calls.js'],
+    ['renderer/chat/renderer-file-diff-view.js', 'renderer/features/renderer-artifacts-render-text.js'],
     ['renderer/chat/renderer-jenny-change-ledger.js', 'renderer/chat/renderer-transcript-tool-calls.js'],
     ['renderer/features/renderer-code-review-rail.js', 'renderer/shell/renderer-shell-artifact-bridge.js'],
   ];

@@ -19,8 +19,15 @@
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
+  function lazy(global, file) { if (globalThis[global]) return globalThis[global]; try { return typeof require === 'function' ? require(file) : null; } catch (_error) { return null; } }
+  const actionButton = (o) => {
+    const fn = (globalThis.inventory && globalThis.inventory.actionButton) || lazy('inventoryActionButton', '../inventory/action-button');
+    return typeof fn === 'function' ? fn(o) : '';
+  };
+  const menuApi = () => (globalThis.inventory && globalThis.inventory.contextMenu) || globalThis.inventoryContextMenu || lazy('inventoryContextMenu', '../inventory/context-menu');
 
   const LIMITS = Object.freeze({ id: 200, chunk: 65536, line: 400, tail: 4096, modes: 16, skipped: 32 });
+  const COPY_RESET_MS = 1500;
   const MODES = new Set(['copy', 'synced']);
   const STICKY_SLACK = 24; // px from the bottom that still counts as following (the desktop pane's own slack)
   // Escape sequences (CSI, OSC, the two-character ones), then every control character but newline and tab.
@@ -99,10 +106,60 @@
 
     // ---------------------------------------------------------- the Work panel
 
+    async function writeClipboard(doc, text) {
+      if (!text) return false;
+      const win = (doc && doc.defaultView) || globalThis;
+      const clip = (win.jennyShell && win.jennyShell.clipboard) || (win.navigator && win.navigator.clipboard);
+      if (!clip || typeof clip.writeText !== 'function') return false;
+      try { await clip.writeText(String(text)); return true; } catch (_error) { return false; }
+    }
+    function selectionIn(doc, container) {
+      const win = (doc && doc.defaultView) || globalThis;
+      const sel = (doc && typeof doc.getSelection === 'function' && doc.getSelection()) || (win && typeof win.getSelection === 'function' && win.getSelection());
+      if (!sel || sel.isCollapsed || !sel.rangeCount) return '';
+      const range = sel.getRangeAt(0);
+      return container.contains(range.commonAncestorContainer) ? String(sel.toString ? sel.toString() : sel).trim() : '';
+    }
+    function commandOf(messages, id, row) {
+      for (const m of Array.isArray(messages) ? messages : []) {
+        const tc = obj(obj(m).tool_call);
+        if (str(tc.call_id) !== id) continue;
+        const direct = str(obj(tc.input).command).trim();
+        if (direct) return direct;
+        const raw = str(tc.input_json).trim();
+        if (raw) { try { const parsed = JSON.parse(raw); if (str(parsed && parsed.command).trim()) return str(parsed.command).trim(); } catch (_error) { /* ignore */ } }
+      }
+      const domCmd = row && (row.querySelector('.bash-command code, pre.bash-command') || row.querySelector('.tool-call-row-summary'));
+      return domCmd ? str(domCmd.textContent).trim() : '';
+    }
+    async function copyWithFeedback(pane, doc) {
+      if (!pane.shown || !(await writeClipboard(doc, pane.shown))) return false;
+      const btn = pane.copyBtn;
+      if (!btn || gone) return true;
+      const win = (doc && doc.defaultView) || globalThis;
+      btn.textContent = jt('common.copied', 'Copied');
+      btn.setAttribute('data-copy-status', 'copied');
+      if (pane.copyTimer) win.clearTimeout(pane.copyTimer);
+      pane.copyTimer = win.setTimeout(() => {
+        pane.copyTimer = null;
+        if (gone || !pane.copyBtn) return;
+        pane.copyBtn.textContent = jt('team.conv.copyOutput', 'Copy output');
+        pane.copyBtn.removeAttribute('data-copy-status');
+      }, COPY_RESET_MS);
+      return true;
+    }
+
     function removePane(id) {
       const pane = panes.get(id);
       if (!pane) return;
+      if (pane.copyTimer) {
+        const win = (pane.el.ownerDocument && pane.el.ownerDocument.defaultView) || globalThis;
+        win.clearTimeout(pane.copyTimer);
+        pane.copyTimer = null;
+      }
       pane.el.removeEventListener('scroll', pane.onScroll);
+      pane.el.removeEventListener('click', pane.onClick);
+      pane.el.removeEventListener('contextmenu', pane.onContextMenu);
       pane.el.remove();
       panes.delete(id);
     }
@@ -110,21 +167,51 @@
       const el = doc.createElement('div');
       el.className = 'tool-live-output team-live-output';
       el.setAttribute('data-tool-live-output', id);
+      const bar = doc.createElement('div');
+      bar.className = 'tool-live-output-bar team-live-output__bar';
+      const title = doc.createElement('span');
+      title.className = 'tool-call-section-kicker';
+      title.textContent = jt('team.conv.liveOutHeading', 'Live output');
+      const copyLabel = jt('team.conv.copyOutput', 'Copy output');
+      const tmpl = doc.createElement('template');
+      tmpl.innerHTML = actionButton({ plain: true, className: 'tool-detail-copy team-live-output__copy', label: copyLabel, ariaLabel: copyLabel, title: copyLabel, dataset: { 'live-output-action': 'copy' } });
+      const copyBtn = tmpl.content.firstElementChild;
+      bar.append(title);
+      if (copyBtn) bar.append(copyBtn);
       const pre = doc.createElement('pre');
       pre.className = 'tool-live-output-text';
       const note = doc.createElement('div');
       note.className = 'tool-live-output-truncation hidden';
-      el.append(pre, note);
-      const pane = { el, pre, note, shown: '', cut: false, stick: true, top: 0, onScroll: null };
+      el.append(bar, pre, note);
+      const pane = { el, pre, note, copyBtn, copyTimer: null, command: '', shown: '', cut: false, stick: true, top: 0, onScroll: null, onClick: null, onContextMenu: null };
       pane.onScroll = () => { pane.stick = el.scrollHeight - el.scrollTop - el.clientHeight <= STICKY_SLACK; pane.top = el.scrollTop; };
+      pane.onClick = (event) => {
+        const btn = event.target && event.target.closest ? event.target.closest('[data-live-output-action="copy"]') : null;
+        if (btn && el.contains(btn)) void copyWithFeedback(pane, doc);
+      };
+      pane.onContextMenu = (event) => {
+        const api = menuApi();
+        if (!api || typeof api.show !== 'function') return;
+        const selected = selectionIn(doc, el);
+        const items = [];
+        if (selected) items.push({ value: 'copy-selection', label: jt('team.conv.copySelection', 'Copy selection'), action: () => void writeClipboard(doc, selected) });
+        items.push({ value: 'copy-output', label: jt('team.conv.copyOutput', 'Copy output'), disabled: !pane.shown, action: () => void copyWithFeedback(pane, doc) });
+        if (pane.command) items.push({ value: 'copy-command', label: jt('team.conv.copyCommand', 'Copy command'), action: () => void writeClipboard(doc, pane.command) });
+        event.preventDefault();
+        event.stopPropagation();
+        api.show({ anchorX: event.clientX, anchorY: event.clientY, rootEl: el, restoreFocusTo: pane.copyBtn || el, ariaLabel: jt('team.conv.liveOutMenu', 'Live output actions'), items });
+      };
       el.addEventListener('scroll', pane.onScroll);
+      el.addEventListener('click', pane.onClick);
+      el.addEventListener('contextmenu', pane.onContextMenu);
       panes.set(id, pane);
       return pane;
     }
     // Follows the end unless the reader scrolled up; a pane put back in a redrawn row is put back where it was.
-    function place(pane, body, text, cut) {
+    function place(pane, body, text, cut, command) {
       const moved = pane.el.parentNode !== body;
       if (moved) body.append(pane.el);
+      if (command) pane.command = command;
       if (pane.shown !== text) { pane.pre.textContent = text; pane.shown = text; }
       if (pane.cut !== cut) {
         pane.note.textContent = cut ? jt('team.conv.liveOutCut', 'Output was cut at 256 KB.') : '';
@@ -181,7 +268,7 @@
         }
         opened.add(id);
         seen.add(id);
-        place(panes.get(id) || createPane(row.ownerDocument, id), body, entry.text, entry.cut);
+        place(panes.get(id) || createPane(row.ownerDocument, id), body, entry.text, entry.cut, commandOf(messages, id, row));
       }
       for (const id of [...panes.keys()]) if (!seen.has(id)) removePane(id);
     }

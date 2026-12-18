@@ -17,7 +17,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
 const { createSnapshotRefresh } = require('../renderer/shell/renderer-snapshot-refresh');
-const { buildModelOptionMarkup } = require('../renderer/shell/renderer-lifecycle-format-utils');
+const { buildModelOptionMarkup, buildModelOptionsArray } = require('../renderer/shell/renderer-lifecycle-format-utils');
 
 const profilesSource = fs.readFileSync(path.join(__dirname, '..', 'shared/reasoning-effort-profiles.js'), 'utf8');
 const controlsSource = fs.readFileSync(path.join(__dirname, '..', 'renderer/chat/reasoning-effort-controls.js'), 'utf8');
@@ -144,4 +144,10 @@ test('a runtime-only poll during the slow ready read does not leave the composer
 
   assert.equal(harness.state.modelList, READY_CATALOG);
   assertPopulated(harness);
+});
+
+test('buildModelOptionsArray annotates a selected model missing from the catalog', () => {
+  const options = buildModelOptionsArray([{ id: 'qwen3:8b' }], 'gone:7b', { compact: true });
+  assert.equal(options[1].label, 'gone:7b (selected)');
+  assert.equal(options[1].selected, true);
 });

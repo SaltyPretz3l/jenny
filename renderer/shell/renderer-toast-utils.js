@@ -44,30 +44,41 @@
     return hash.toString(36);
   }
 
+  const INSET_SEL = '#chatView, #teamView, #ideView, #boardView, #ideChatDock, .ide-statusbar, .artifact-review-panel, .chat-pane, .composer-wrap, .team-composer-root, [data-approval-dock]';
+  const isLayoutNode = (n) => Boolean(n && n.nodeType === 1 && (n.matches?.(INSET_SEL) || n.querySelector?.(INSET_SEL)));
+  const bottomRect = (el, vh) => {
+    if (!el || el.hidden === true || el.classList?.contains('hidden') || el.closest?.('[hidden], .hidden, .view-offscreen') || vh <= 0) return null;
+    const r = el.getBoundingClientRect();
+    return r && r.height > 0 && r.top > 0 ? r : null;
+  };
+  const pickBottomInset = (cRect, dRect, vh, margin) => {
+    const top = cRect && dRect ? Math.min(cRect.top, dRect.top) : (dRect ? dRect.top : cRect?.top);
+    if (!(top > 0)) return 0;
+    const cap = dRect ? Math.max(Math.floor(vh * 0.45), vh - 96) : Math.floor(vh * 0.45);
+    return Math.min(Math.ceil(vh - top) + margin, Math.max(0, cap));
+  };
+  const topVisible = (els, vh) => els.reduce((best, el) => {
+    const r = bottomRect(el, vh);
+    return r && (!best.rect || r.top < best.rect.top) ? { el, rect: r } : best;
+  }, { el: null, rect: null });
+
   function createToastController(deps) {
     const { toastStore, toastActionHandlers } = deps;
-
     const { TOAST_SOURCE } = deps.constants;
-
-    const { toastViewport } = deps.dom;
-
-    // Live DOM nodes keyed by toast id. Reusing nodes across renders is what
-    // keeps focus, entrance animations, and screen-reader announcements from
-    // being destroyed every time an unrelated toast arrives or leaves.
+    const { toastViewport, chatView: injectedChatView } = deps.dom;
     const nodesById = new Map();
     const toastIdsByDedupeKey = new Map();
-    // Toast id -> action ids that keep their toast open.
     const keepOpenByToastId = new Map();
     let overflowNode = null;
+    let setInsetTrackingActive = null;
+    let syncResizeTargets = null;
 
     function enqueueToast(input) {
       return toastStore.enqueue(input);
     }
 
     function registerToastActions(toastId, actions) {
-      if (!toastId) {
-        return;
-      }
+      if (!toastId) return;
       const nextHandlers = new Map();
       const keepOpen = new Set();
       (Array.isArray(actions) ? actions : []).forEach((action) => {
@@ -99,9 +110,7 @@
 
     function resolveEyebrow(toast) {
       const title = String(toast.title || '').trim();
-      if (!title || GENERIC_TITLES[title.toLowerCase()]) {
-        return '';
-      }
+      if (!title || GENERIC_TITLES[title.toLowerCase()]) return '';
       return title;
     }
 
@@ -115,15 +124,8 @@
     // repeat suffix — so the key cannot go stale against the rendered text.
     function buildRenderKey(toast) {
       const actions = (Array.isArray(toast.actions) ? toast.actions : [])
-        .map((action) => [action.id, action.label, action.kind].join(SEP))
-        .join(SEP);
-      return [
-        toast.tone,
-        resolveEyebrow(toast),
-        resolveMessage(toast),
-        toast.dismissible ? '1' : '0',
-        actions,
-      ].join(SEP);
+        .map((action) => [action.id, action.label, action.kind].join(SEP)).join(SEP);
+      return [toast.tone, resolveEyebrow(toast), resolveMessage(toast), toast.dismissible ? '1' : '0', actions].join(SEP);
     }
 
     function createToneMark(tone) {
@@ -137,16 +139,16 @@
       return svg;
     }
 
-    function createDismissControl(toastId) {
-      const actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+    function getActionButton() {
+      return (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
         || (typeof require === 'function' ? require('../inventory/action-button') : null);
-      return actionBtn.createElement(document, {
-        plain: true,
-        className: 'inv-toast__dismiss',
-        dataset: { 'toast-dismiss': toastId },
-        ariaLabel: jt('toast.dismissNotification', 'Dismiss notification'),
-        title: jt('toast.dismissNotification', 'Dismiss notification'),
-        textContent: '×',
+    }
+
+    function createDismissControl(toastId) {
+      const label = jt('toast.dismissNotification', 'Dismiss notification');
+      return getActionButton().createElement(document, {
+        plain: true, className: 'inv-toast__dismiss', dataset: { 'toast-dismiss': toastId },
+        ariaLabel: label, title: label, textContent: '×',
       });
     }
 
@@ -185,28 +187,19 @@
       node.className = `inv-toast inv-toast--${toast.tone}`;
       node.setAttribute('role', TOAST_ALERT_TONES[toast.tone] ? 'alert' : 'status');
       node.dataset.toastId = toast.id;
-
       node.appendChild(createToneMark(toast.tone));
-
       const body = document.createElement('div');
       body.className = 'inv-toast__body';
       node.appendChild(body);
-
-      if (toast.dismissible) {
-        node.appendChild(createDismissControl(toast.id));
-      }
+      if (toast.dismissible) node.appendChild(createDismissControl(toast.id));
       return node;
     }
 
-    // Refills the body of an existing (or freshly built) node. Never touches
-    // the node itself, so identity and focus survive.
+    // Refills the body of an existing (or freshly built) node so identity and focus survive.
     function paintToastBody(node, toast) {
       const body = node.querySelector('.inv-toast__body');
-      if (!body) {
-        return;
-      }
+      if (!body) return;
       body.textContent = '';
-
       const eyebrow = resolveEyebrow(toast);
       if (eyebrow) {
         const eyebrowNode = document.createElement('p');
@@ -214,18 +207,13 @@
         eyebrowNode.textContent = eyebrow;
         body.appendChild(eyebrowNode);
       }
-
       const message = document.createElement('p');
       message.className = 'inv-toast__message';
-      // A message can quote user or model text (a memory suggestion) in another script.
       message.dir = 'auto';
       message.textContent = resolveMessage(toast);
       body.appendChild(message);
-
       const actions = Array.isArray(toast.actions) ? toast.actions : [];
-      if (!actions.length) {
-        return;
-      }
+      if (!actions.length) return;
       const actionRow = document.createElement('div');
       actionRow.className = 'inv-toast__actions';
       actions.forEach((action) => {
@@ -239,30 +227,20 @@
     }
 
     function createTextAction(className, label) {
-      const actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
-        || (typeof require === 'function' ? require('../inventory/action-button') : null);
-      return actionBtn.createElement(document, {
-        plain: true,
-        className,
-        textContent: label,
-      });
+      return getActionButton().createElement(document, { plain: true, className, textContent: label });
     }
 
     function detachToastNode(toastId, node) {
       nodesById.delete(toastId);
       toastActionHandlers.delete(toastId);
       keepOpenByToastId.delete(toastId);
-      if (node && node.parentNode) {
-        node.parentNode.removeChild(node);
-      }
+      if (node && node.parentNode) node.parentNode.removeChild(node);
     }
 
     // One exit path for both manual dismissal and timer expiry, so an
     // auto-dismissed toast animates out instead of being yanked.
     function beginNodeExit(toastId, node) {
-      if (!node || node.classList.contains('toast-exiting')) {
-        return;
-      }
+      if (!node || node.classList.contains('toast-exiting')) return;
       // In environments without CSS animation support (jsdom tests) and under
       // prefers-reduced-motion, animationName computes to 'none' and the node
       // is removed synchronously rather than waiting for an animationend that
@@ -297,9 +275,7 @@
     // only on a content change, so a focused Clear all keeps focus.
     function renderOverflowLine(count, canClearAll) {
       if (count <= 0 && !canClearAll) {
-        if (overflowNode && overflowNode.parentNode) {
-          overflowNode.parentNode.removeChild(overflowNode);
-        }
+        if (overflowNode && overflowNode.parentNode) overflowNode.parentNode.removeChild(overflowNode);
         overflowNode = null;
         return;
       }
@@ -325,7 +301,9 @@
           overflowNode.appendChild(clearAll);
         }
       }
-      if (toastViewport.lastChild !== overflowNode) toastViewport.appendChild(overflowNode);
+      if (toastViewport.firstChild !== overflowNode) {
+        toastViewport.insertBefore(overflowNode, toastViewport.firstChild);
+      }
     }
 
     // Like each ×: an Undo toast's work goes through.
@@ -335,36 +313,76 @@
       renderToastViewport();
     }
 
-    // Split view (gate D14, 2026-09-26): with two panes on the chat view the stack starts below
-    // pane 1's header row (styles/toast.css reads --toast-split-top). Measured per render: the
-    // row's position follows the font scale, and toasts are rare.
-    function syncSplitOffset() {
+    function setInset(name, px) {
+      if (px > 0) toastViewport.style.setProperty(name, `${px}px`);
+      else toastViewport.style.removeProperty(name);
+    }
+
+    function syncToastInsets() {
       const doc = toastViewport.ownerDocument;
-      const headerRow = doc?.documentElement?.dataset?.activeView === 'chat'
-        ? doc.querySelector('#chatView[data-pane-count="2"] > .chat-pane[data-pane-id="1"] > .chat-timeline-utility-cluster')
-        : null;
-      const bottom = headerRow ? headerRow.getBoundingClientRect().bottom : 0;
-      if (bottom > 0) toastViewport.style.setProperty('--toast-split-top', `${Math.ceil(bottom) + 8}px`);
-      else toastViewport.style.removeProperty('--toast-split-top');
+      const win = doc?.defaultView || (typeof globalThis !== 'undefined' ? globalThis.window : null);
+      const root = doc?.documentElement;
+      const view = root?.dataset?.activeView || '';
+      const vw = Number(win?.innerWidth) || 0;
+      const vh = Number(win?.innerHeight) || 0;
+      if (view === 'chat') {
+        const panel = doc.querySelector('.artifact-review-panel');
+        const browser = doc.querySelector('.artifact-review-panel[data-artifact-review-mode="browser"]:not(.hidden)');
+        const bRect = browser && !browser.closest('[hidden]') ? browser.getBoundingClientRect() : null;
+        const isRtl = root.getAttribute('dir') === 'rtl';
+        setInset('--toast-inset-end', bRect && bRect.width > 0 && (isRtl ? bRect.right > 0 : vw > bRect.left)
+          ? Math.ceil(isRtl ? bRect.right : vw - bRect.left) + 12 : 0);
+        const chatView = injectedChatView || doc.querySelector?.('#chatView');
+        const split = chatView?.dataset?.paneCount === '2';
+        const heroLift = Boolean(chatView && !split && chatView.classList.contains('chat-empty')
+          && chatView.dataset.sendLifecycle === 'idle');
+        const pane = !chatView ? null : (split
+          ? chatView.querySelector(chatView.dataset.splitFolded === 'true'
+            ? '.chat-pane[data-pane-focused="true"]' : '.chat-pane[data-pane-id="1"]')
+          : (chatView.querySelector('.chat-pane') || chatView));
+        const composer = heroLift || !pane ? null : pane.querySelector('.composer-wrap');
+        const dock = pane ? pane.querySelector('[data-approval-dock]:not([hidden])') : null;
+        setInset('--toast-inset-bottom', pickBottomInset(bottomRect(composer, vh), bottomRect(dock, vh), vh, 12));
+        syncResizeTargets?.([panel, composer, dock]);
+        return;
+      }
+      setInset('--toast-inset-end', 0);
+      if (view === 'team' || view === 'board' || view === 'ide') {
+        const scope = doc.getElementById(`${view}View`);
+        const sel = view === 'team' ? '.team-composer-root'
+          : (view === 'board' ? '.composer-wrap, .team-composer-root' : '.composer-wrap');
+        const queryRoot = scope || (view === 'team' ? doc : null);
+        const c = queryRoot ? topVisible([...queryRoot.querySelectorAll(sel)], vh) : { el: null, rect: null };
+        const d = queryRoot ? topVisible([...queryRoot.querySelectorAll('[data-approval-dock]:not([hidden])')], vh) : { el: null, rect: null };
+        const bar = view === 'ide' ? (scope || doc).querySelector('.ide-statusbar') : null;
+        const barRect = bottomRect(bar, vh);
+        const barInset = barRect ? Math.ceil(vh - barRect.top) + 10 : 0;
+        setInset('--toast-inset-bottom', Math.max(pickBottomInset(c.rect, d.rect, vh, 12), barInset));
+        syncResizeTargets?.([c.el, d.el, bar]);
+        return;
+      }
+      setInset('--toast-inset-bottom', 0);
+      syncResizeTargets?.([]);
     }
 
     function renderToastViewport() {
-      if (!toastViewport) {
-        return;
-      }
-      syncSplitOffset();
+      if (!toastViewport) return;
       const toasts = toastStore.getSnapshot();
+      setInsetTrackingActive?.(toasts.length > 0);
+      if (toasts.length > 0) syncToastInsets();
       pruneToastActionHandlers(toasts);
-
       const liveIds = new Set(toasts.map((toast) => toast.id));
       [...nodesById.keys()].forEach((toastId) => {
-        if (!liveIds.has(toastId)) {
-          beginNodeExit(toastId, nodesById.get(toastId));
-        }
+        if (!liveIds.has(toastId)) beginNodeExit(toastId, nodesById.get(toastId));
       });
-
-      let cursor = toastViewport.firstChild;
-      toasts.forEach((toast) => {
+      const overflowCount = getOverflowCount();
+      const canClearAll = toasts.length + overflowCount >= 2
+        && typeof toastStore.hasSticky === 'function' && toastStore.hasSticky();
+      renderOverflowLine(overflowCount, canClearAll);
+      // Visual top-to-bottom order matches Tab order: Clear all cap, then oldest to newest at bottom-right.
+      let cursor = overflowNode ? overflowNode.nextSibling : toastViewport.firstChild;
+      for (let index = toasts.length - 1; index >= 0; index -= 1) {
+        const toast = toasts[index];
         let node = nodesById.get(toast.id);
         if (!node) {
           node = buildToastNode(toast);
@@ -379,49 +397,30 @@
           node.dataset.renderKey = renderKey;
         }
         syncCountdown(node, toast);
-        if (cursor === node) {
-          cursor = node.nextSibling;
-          return;
-        }
+        if (cursor === node) { cursor = node.nextSibling; continue; }
         toastViewport.insertBefore(node, cursor);
-      });
-
-      const overflowCount = getOverflowCount();
-      const canClearAll = toasts.length + overflowCount >= 2
-        && typeof toastStore.hasSticky === 'function' && toastStore.hasSticky();
-      renderOverflowLine(overflowCount, canClearAll);
+      }
     }
 
     function dismissToast(ref, options = {}) {
-      // A toast id, or the dedupeKey it was shown with (the store dismisses by
-      // id only; ids are generated, keys are `source:...`, so they never clash).
-      // With options.shownBefore (a Date.now() value) a keyed toast shown or
-      // re-shown at or after that moment stays: a turn's completion clears the
-      // failure before it, never one a queued send raised meanwhile.
+      // Accepts toast id or dedupeKey; options.shownBefore keeps toasts shown at/after that timestamp.
       const keyed = toastIdsByDedupeKey.get(ref) || null;
       if (keyed && Number.isFinite(options.shownBefore) && keyed.shownAt >= options.shownBefore) return;
       const toastId = keyed ? keyed.id : ref;
-      // The store emits, the reconcile pass notices the departure, and
-      // beginNodeExit animates the node out.
       toastStore.dismiss(toastId);
-      toastIdsByDedupeKey.forEach((entry, key) => {
-        if (entry.id === toastId) toastIdsByDedupeKey.delete(key);
-      });
+      toastIdsByDedupeKey.forEach((entry, key) => { if (entry.id === toastId) toastIdsByDedupeKey.delete(key); });
       renderToastViewport();
     }
 
     function showToastMessage(message, options = {}) {
       const nextMessage = String(message || '').trim();
-      if (!nextMessage) {
-        return '';
-      }
+      if (!nextMessage) return '';
       const actions = (Array.isArray(options.actions) ? options.actions : []).map((action, index) => {
         const source = action && typeof action === 'object' ? action : {};
         const label = String(source.label || '').trim();
         return label ? {
           id: String(source.id || `toast_action_${index + 1}`).trim() || `toast_action_${index + 1}`,
-          label,
-          kind: String(source.kind || '').trim() === 'primary' ? 'primary' : 'secondary',
+          label, kind: String(source.kind || '').trim() === 'primary' ? 'primary' : 'secondary',
           onClick: typeof source.onClick === 'function' ? source.onClick : null,
           keepOpen: source.keepOpen === true,
         } : null;
@@ -434,27 +433,15 @@
         sessionId: String(options.sessionId || '').trim(),
         dedupeKey: String(options.dedupeKey || '').trim(),
         dismissible: !Object.prototype.hasOwnProperty.call(options, 'dismissible') || Boolean(options.dismissible),
-        actions: actions.map((action) => ({
-          id: action.id,
-          label: action.label,
-          kind: action.kind,
-        })),
+        actions: actions.map(({ id, label, kind }) => ({ id, label, kind })),
       };
-      // Forward these ONLY when the caller supplied them. Passing them
-      // unconditionally defeats the store's hasOwnProperty check and silently
-      // overrides every per-tone default.
-      if (Object.prototype.hasOwnProperty.call(options, 'sticky')) {
-        payload.sticky = Boolean(options.sticky);
-      }
-      if (Object.prototype.hasOwnProperty.call(options, 'durationMs')) {
-        payload.durationMs = options.durationMs;
-      }
+      // Forward only caller-supplied optional keys so store per-tone defaults stay intact.
+      if (Object.prototype.hasOwnProperty.call(options, 'sticky')) payload.sticky = Boolean(options.sticky);
+      if (Object.prototype.hasOwnProperty.call(options, 'durationMs')) payload.durationMs = options.durationMs;
       if (options.countdown === true) payload.countdown = true;
       if (typeof options.onExpire === 'function') payload.onExpire = options.onExpire;
       const toastId = enqueueToast(payload);
-      if (payload.dedupeKey) {
-        toastIdsByDedupeKey.set(payload.dedupeKey, { id: toastId, shownAt: Date.now() });
-      }
+      if (payload.dedupeKey) toastIdsByDedupeKey.set(payload.dedupeKey, { id: toastId, shownAt: Date.now() });
       registerToastActions(toastId, actions);
       return toastId;
     }
@@ -464,11 +451,8 @@
       const nextMessage = String(message || '').trim();
       return showToastMessage(nextMessage, {
         title: String(options.title || jt('toast.errors.actionFailedTitle', 'Action Failed')).trim(),
-        tone: 'danger',
-        sticky: true,
-        source,
-        // Scoped to the message, not just the source: a bare `${source}:error`
-        // key makes "Export failed" silently replace "Delete failed".
+        tone: 'danger', sticky: true, source,
+        // Scoped to the message, not just the source, so distinct errors never overwrite each other.
         dedupeKey: String(options.dedupeKey || `${source}:${hashMessage(nextMessage)}`).trim(),
       });
     }
@@ -482,8 +466,7 @@
       const message = toErrorMessage(error, jt('toast.errors.sessionActionFailed', 'Session action failed.'));
       return showShellErrorToast(message, {
         title: String(title || jt('toast.errors.sessionActionFailedTitle', 'Session Action Failed')).trim(),
-        source: TOAST_SOURCE.sessionAction,
-        dedupeKey: `${TOAST_SOURCE.sessionAction}:${hashMessage(message)}`,
+        source: TOAST_SOURCE.sessionAction, dedupeKey: `${TOAST_SOURCE.sessionAction}:${hashMessage(message)}`,
       });
     }
 
@@ -491,8 +474,7 @@
       const message = toErrorMessage(error, jt('toast.errors.composerActionFailed', 'Composer action failed.'));
       return showShellErrorToast(message, {
         title: String(title || jt('toast.errors.composerActionFailedTitle', 'Composer Action Failed')).trim(),
-        source: TOAST_SOURCE.composerAction,
-        dedupeKey: `${TOAST_SOURCE.composerAction}:${hashMessage(message)}`,
+        source: TOAST_SOURCE.composerAction, dedupeKey: `${TOAST_SOURCE.composerAction}:${hashMessage(message)}`,
       });
     }
 
@@ -537,15 +519,10 @@
       const pause = () => { toastStore.pauseAll?.(); };
       const resume = () => { toastStore.resumeAll?.(); };
       const onKeyDown = (event) => {
-        if (event.key !== 'Escape') {
-          return;
-        }
+        if (event.key !== 'Escape') return;
         const host = event.target && typeof event.target.closest === 'function'
-          ? event.target.closest('[data-toast-id]')
-          : null;
-        if (!host) {
-          return;
-        }
+          ? event.target.closest('[data-toast-id]') : null;
+        if (!host) return;
         event.preventDefault();
         event.stopPropagation();
         dismissToast(host.dataset.toastId);
@@ -555,23 +532,61 @@
         ['keydown', onKeyDown], ['click', onClick],
       ];
       listeners.forEach(([type, listener]) => toastViewport.addEventListener(type, listener));
+      const doc = toastViewport.ownerDocument;
+      const win = doc?.defaultView || (typeof globalThis !== 'undefined' ? globalThis.window : null);
+      const Observer = win?.MutationObserver || (typeof MutationObserver === 'function' ? MutationObserver : null);
+      const ResizeObs = win?.ResizeObserver || (typeof ResizeObserver === 'function' ? ResizeObserver : null);
+      const observedResize = new Set();
+      let active = false;
+      const syncIfVisible = () => { if (nodesById.size) syncToastInsets(); };
+      const onMutation = (records) => {
+        if (!nodesById.size) return;
+        const hit = records.some((r) => r.target === doc?.documentElement || isLayoutNode(r.target)
+          || [...r.addedNodes, ...r.removedNodes].some(isLayoutNode));
+        if (hit) syncToastInsets();
+      };
+      const attrObserver = Observer ? new Observer(onMutation) : null;
+      const resizeObserver = ResizeObs ? new ResizeObs(syncIfVisible) : null;
+      syncResizeTargets = (targets) => {
+        if (!resizeObserver) return;
+        const next = new Set(active ? targets.filter(Boolean) : []);
+        observedResize.forEach((el) => { if (!next.has(el)) { resizeObserver.unobserve(el); observedResize.delete(el); } });
+        next.forEach((el) => { if (!observedResize.has(el)) { resizeObserver.observe(el); observedResize.add(el); } });
+      };
+      setInsetTrackingActive = (on) => {
+        if (on === active) return;
+        active = on;
+        if (!on) { attrObserver?.disconnect(); syncResizeTargets([]); return; }
+        if (!attrObserver || !doc?.documentElement) return;
+        attrObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-active-view', 'dir'] });
+        const panel = doc.querySelector?.('.artifact-review-panel');
+        if (panel) attrObserver.observe(panel, { attributes: true, attributeFilter: ['class', 'hidden', 'data-artifact-review-mode'] });
+        const chatView = injectedChatView || doc.querySelector?.('#chatView');
+        if (chatView) attrObserver.observe(chatView, {
+          attributes: true, subtree: true, childList: true,
+          attributeFilter: ['class', 'hidden', 'data-pane-count', 'data-split-folded', 'data-send-lifecycle', 'data-pane-focused'],
+        });
+        ['teamView', 'ideView', 'boardView'].forEach((id) => {
+          const el = doc.getElementById?.(id);
+          if (el) attrObserver.observe(el, { attributes: true, subtree: true, childList: true, attributeFilter: ['class', 'hidden'] });
+        });
+      };
+      if (win && typeof win.addEventListener === 'function') win.addEventListener('resize', syncIfVisible);
       return function disposeToastViewportListeners() {
+        setInsetTrackingActive?.(false);
+        setInsetTrackingActive = null;
+        syncResizeTargets = null;
         listeners.forEach(([type, listener]) => toastViewport.removeEventListener(type, listener));
+        if (win && typeof win.removeEventListener === 'function') win.removeEventListener('resize', syncIfVisible);
+        attrObserver?.disconnect();
+        resizeObserver?.disconnect();
       };
     }
 
     return {
-      enqueueToast,
-      dismissToast,
-      clearAllToasts,
-      runToastAction,
-      renderToastViewport,
-      installToastViewportListeners,
-      showToastMessage,
-      showShellErrorToast,
-      toErrorMessage,
-      showSessionActionError,
-      showComposerActionError,
+      enqueueToast, dismissToast, clearAllToasts, runToastAction, renderToastViewport,
+      installToastViewportListeners, showToastMessage, showShellErrorToast, toErrorMessage,
+      showSessionActionError, showComposerActionError,
     };
   }
 

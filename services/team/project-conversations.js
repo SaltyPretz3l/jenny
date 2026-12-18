@@ -73,6 +73,7 @@ const WRITES = Object.freeze({ conversationSend: 'chat.send', conversationCancel
 // Row 223 Phase 1: plain host calls on a conversation (the validated payload, less the team id, is the params).
 const ROOM = Object.freeze({ conversationMessagePost: 'team.project.message.post', conversationMessageEdit: 'team.project.message.edit',
   conversationMessageDelete: 'team.project.message.delete', conversationMessageReact: 'team.project.message.react',
+  conversationMessageAskJenny: 'team.project.message.ask_jenny',
   conversationTyping: 'team.project.typing', conversationQueueEdit: 'team.project.queue.edit',
   conversationQueueRemove: 'team.project.queue.remove', conversationQueueReorder: 'team.project.queue.reorder',
   // Row 223 Phase 2: a side-thread on one row of the conversation (human talk the model never sees).
@@ -288,6 +289,7 @@ function createProjectConversations({
     const operation = ROOM[method];
     const { team_id: _team, ...params } = value;
     const answer = projectAnswer(operation, await command(value.session_id, operation, params));
+    if (method === 'conversationMessageAskJenny') noteRevision(open.get(value.session_id), answer);
     // A status answer names its conversation: another one is refused, as a snapshot of another conversation is.
     return method === 'conversationStatus' && answer.ok === true && answer.session_id !== value.session_id ? invalidRequest('team_answer_invalid') : answer;
   }

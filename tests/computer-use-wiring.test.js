@@ -78,12 +78,13 @@ test('history keeps a computer step as its one line; typed text never reaches st
   assert.equal(buildPersistedToolInputSnapshot({ action: 'key', chord: 'ctrl+s' }).input.chord, '[key not saved]');
 });
 
-test('a spawned child and a woken turn never get the Computer switch', () => {
+test('a spawned child never inherits Computer, while a woken turn keeps the schema stable for KV cache', () => {
   const store = { peekSession: () => ({ tool_category_overrides: { browser_use: true, computer_use: true } }) };
   assert.deepEqual(inheritedToolCategoryOverrides(store, 'parent'), { browser_use: true });
   const session = { tool_category_overrides: { computer_use: true } };
   assert.ok(!(requestToolPreferences(undefined, { session })?.disabled_tools || []).includes('computer'), 'a typed turn follows the chat');
-  assert.ok(requestToolPreferences(undefined, { session, applicationTurn: 'wake' }).disabled_tools.includes('computer'));
+  assert.ok(!(requestToolPreferences(undefined, { session, applicationTurn: 'wake' })?.disabled_tools || []).includes('computer'), 'wake keeps schema stable; computer-tool refuses unattended calls');
+  assert.ok(requestToolPreferences(undefined, { session, applicationTurn: 'scheduled_check' }).disabled_tools.includes('computer'), 'other unattended turns still drop computer');
 });
 
 test('the holder starts nothing until used and shares the Live tab helper', async () => {
@@ -116,4 +117,28 @@ test('Jenny names every one of its own processes and its program file', () => {
   assert.deepEqual(identity, { pids: [10, 11], programs: ['C:\\Jenny\\Jenny.exe'] });
   const lonely = readJennyIdentity({ app: { getAppMetrics() { throw new Error('x'); } }, processRef: { pid: 3, execPath: 'j.exe' } });
   assert.deepEqual(lonely.pids, [3]);
+});
+
+test('the lazy holder wires getMaxStepsPerTurn without starting early and honors it per turn', async () => {
+  const helper = { request: async () => ({ windows: [] }), on() {}, removeListener() {} };
+  let limit = 2;
+  let readCount = 0;
+  const holder = createLazyComputerUse({
+    getRunView: () => ({ helperHost: () => helper }),
+    getMaxStepsPerTurn: () => { readCount += 1; return limit; },
+    userDataPath: 'C:\\data', log: () => {},
+    electron: { app: { getAppMetrics: () => [] }, shell: { readShortcutLink: () => ({}), openPath: async () => '' } },
+    processRef: { pid: 1, execPath: 'C:\\Jenny\\Jenny.exe' },
+  });
+  assert.equal(holder.peek(), null);
+  assert.equal(readCount, 0, 'reading the limit stays lazy until first computer call');
+  const service = holder.get();
+  assert.equal((await service.execute({ action: 'windows' }, { sessionId: 's1', turnId: 't1', callId: 'c1' })).status, 'done');
+  assert.equal((await service.execute({ action: 'windows' }, { sessionId: 's1', turnId: 't1', callId: 'c2' })).status, 'done');
+  const over = await service.execute({ action: 'windows' }, { sessionId: 's1', turnId: 't1', callId: 'c3' });
+  assert.deepEqual([over.status, over.stepLimit], ['budget', 2]);
+  assert.equal(readCount, 1, 'limit is snapshotted once per turn');
+  limit = null;
+  assert.equal((await service.execute({ action: 'windows' }, { sessionId: 's1', turnId: 't2', callId: 'c4' })).status, 'done');
+  await holder.dispose();
 });

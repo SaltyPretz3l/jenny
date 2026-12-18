@@ -14,8 +14,9 @@
 // Resume fail and keep the runtime from ever retiring the turn's checkpoint.
 const { PARKED_APPROVAL_ERROR_CODES } = require('./error-codes');
 const { PARKED_DECISION_LIMITS, PARKED_STATUSES, ParkedDecisionStore, toParkedView } = require('../session-runtime/parked-decisions');
-const { guidedDenyTool, log, parkedApprovalsEnabled, runningWorkForStream, visibleInputDigest } = require('./parked-approval-gate');
+const { guidedDenyTool, log, parkedApprovalsEnabled, runningWorkForStream, sessionRootPath, visibleInputDigest } = require('./parked-approval-gate');
 const { buildExactApprovalPresentation } = require('./chat-stream-exact-approval');
+const { rebuildHiddenExactApproval } = require('../tools/sensitive-write-input');
 const { applicationTurnEventFields, isUnattendedApplicationTurn } = require('./application-turns');
 const { peekToolLookupMessages } = require('./chat-stream-tool-payload-utils');
 
@@ -219,16 +220,20 @@ function toolRowFor(service, record, rowsBySession = null) {
 }
 
 // A command or a file write is answered against its exact text. The waiting card gets that text rebuilt from
-// the stored tool row, and only while the row still holds the input the owner was asked about; otherwise the
-// view says `exact_approval: null` and the card offers no Allow.
+// the stored tool row, and only while the row still holds the input the owner was asked about (or, for a
+// hidden sensitive write, the stored real-input digest matches); otherwise the view says `exact_approval: null`.
 function listedView(service, record, rowsBySession) {
   const view = toParkedView(record);
   if (!buildExactApprovalPresentation(record.tool_name, {})) return view;
   let exact = null;
   try {
-    const input = toolRowFor(service, record, rowsBySession)?.tool_call?.input;
-    if (input && visibleInputDigest(input) === record.visible_input_sha256) {
-      const built = buildExactApprovalPresentation(record.tool_name, input);
+    const toolCall = toolRowFor(service, record, rowsBySession)?.tool_call;
+    const input = toolCall?.input;
+    const options = { rootPath: sessionRootPath(service, record.session_id), inputDigestFn: visibleInputDigest };
+    const hidden = rebuildHiddenExactApproval(record.tool_name, toolCall, record.visible_input_sha256, buildExactApprovalPresentation, options);
+    if (hidden) exact = hidden;
+    else if (input && visibleInputDigest(input) === record.visible_input_sha256) {
+      const built = buildExactApprovalPresentation(record.tool_name, input, options);
       exact = built?.sha256 ? built : null;
     }
   } catch (_error) { /* an unreadable row shows no Allow */ }

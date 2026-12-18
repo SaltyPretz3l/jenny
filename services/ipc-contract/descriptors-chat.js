@@ -65,4 +65,10 @@ module.exports = Object.freeze({
   // sketch.openFile: may a drawing's file node open this path? Checked against the session's own project root
   // (services/main/sketch-ipc-registration.js); resolves { ok, relativePath, line, projectId } or { ok: false, reason }.
   'sketch.openFile': invokeMethod('sketch:open-file'),
+  // Row 257 Wave 0: desktop-only per-attempt helper Stop and live messaging.
+  'subagentControl.listLive': invokeMethod('subagent-control:list-live'),
+  'subagentControl.stop': invokeMethod('subagent-control:stop'),
+  'subagentControl.sendMessage': invokeMethod('subagent-control:send-message'),
+  'subagentControl.listMessages': invokeMethod('subagent-control:list-messages'),
+  'subagentControl.onChanged': subscribeMethod('subagent-control:changed'),
 });

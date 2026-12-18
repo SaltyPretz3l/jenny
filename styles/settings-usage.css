@@ -198,7 +198,7 @@
   margin-inline-start: var(--space-2);
   padding: 0 var(--space-2);
   border: 1px solid color-mix(in srgb, var(--state-warning) 42%, transparent);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-xs);
   background: color-mix(in srgb, var(--state-warning) 10%, transparent);
   color: var(--state-warning);
   font-size: var(--font-size-caption);

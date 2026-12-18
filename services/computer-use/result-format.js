@@ -30,8 +30,8 @@ const HELPER_REFUSALS = Object.freeze({
   unidentified: { status: 'refused', message: 'Jenny cannot tell which program that window belongs to.' },
   wrong_program: { status: 'refused', message: 'That window belongs to a different program than the one granted.' },
   password_field: { status: 'refused', message: 'That is a password field; the owner fills it in.' },
-  focus_unknown: { status: 'refused', message: 'Windows could not say whether the focused field is a password field, so nothing was typed. Try again in a moment, or click into a field first.' },
-  focus_moved: { status: 'refused', message: 'Another window came to the front while the key was held, so it was let go.' },
+  focus_unknown: { status: 'refused', message: 'Windows could not say whether the focused field is a password field.' },
+  focus_moved: { status: 'refused', message: 'Another window came to the front while the input was held, so it was let go.' },
   refused_chord: { status: 'refused', message: 'That key combination is never sent.' },
   not_front: { status: 'refused', message: 'The window did not come to the front.' },
 });
@@ -51,6 +51,14 @@ function oneLine(text, maxChars) {
  * @returns {{ status: string, message: string, pause?: string, clearTarget?: boolean, watchLost?: boolean }}
  */
 function mapHelperError(error) {
+  const result = classifyHelperError(error);
+  if (Number.isInteger(error?.typed) && error.typed >= 0 && error.typed <= 2000) {
+    result.message += ` Sent ${error.typed} character(s). Check the field before continuing.`;
+  }
+  return result;
+}
+
+function classifyHelperError(error) {
   const code = error?.code;
   if (code === 'refused') {
     const known = Object.prototype.hasOwnProperty.call(HELPER_REFUSALS, error.reason);

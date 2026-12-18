@@ -32,6 +32,7 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
     || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
+  const teamModal = () => globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('./renderer-team-modal') : null);
 
   const MODES = Object.freeze(['off', 'copy', 'synced']);
   const HOST_STATES = Object.freeze(['disabled', 'unavailable', 'preparing', 'ready', 'recovery-required']);
@@ -122,6 +123,8 @@
     let again = false;
     let hostReading = null;
     let disposed = false;
+    let modalSig = '';
+    let inNotify = false;
 
     const said = (answer) => {
       const error2 = answer && answer.error ? answer.error : { reason: 'team_unavailable' };
@@ -143,7 +146,7 @@
         if (disposed) return;
         if (take(answer)) error = ''; else error = said(answer);
         if (again) { again = false; void read(); }
-        onChange();
+        notify();
       });
       return reading;
     }
@@ -161,14 +164,14 @@
       hostReading = Promise.resolve(call('executionStatus', { team_id: teamId })).catch(() => null).then((answer) => {
         hostReading = null;
         if (disposed) return;
-        if (setHost(answer && answer.ok === true ? shapeHost(answer.execution) : null) || !hostKnown) onChange();
+        if (setHost(answer && answer.ok === true ? shapeHost(answer.execution) : null) || !hostKnown) notify();
         hostKnown = true;
       });
       return hostReading;
     }
     function hear() {
       const next = shapeHost(feed && feed.read());
-      if (!disposed && next && setHost(next)) onChange();
+      if (!disposed && next && setHost(next)) notify();
     }
 
     // ---------------------------------------------------------------- what greys what
@@ -210,11 +213,12 @@
     }
 
     function html() {
+      prune();
+      if (!inNotify && modal.isOpen() && !confirming) Promise.resolve().then(() => { if (!disposed) syncModal(); });
       const heading = '<h4 class="team-sec-quiet">' + escapeHtml(jt('team.projects.commands.heading', 'Commands')) + '</h4>';
       if (!data) return error ? '<section data-team-project-section="commands">' + heading + notesOf() + '</section>' : '';
       const settingsRow = prim('settingsField', 'settings-field');
       const segmentedControl = prim('segmentedControl', 'segmented-control');
-      const project = column.clean(projectName());
       const base = outside();
       const off = !mayChange();
       const label = jt('team.projects.commands.label', 'Commands Jenny runs');
@@ -222,11 +226,6 @@
         options: MODES.map((mode) => ({ value: mode, label: modeWord(mode), tooltip: base || modeHelp(mode), disabled: off || (mode !== 'off' && Boolean(base)) })) });
       const modeRow = settingsRow({ variant: 'row', id: 'teamProjectCommandsRow', titleId: 'teamProjectCommandsTitle', helpId: ID.help, label, className: base ? 'settings-field--unavailable' : '',
         controlHtml: segmented, help: modeHelp(data.mode), reason: base });
-      const asking = confirming && widen();
-      const sure = asking ? column.confirmBlock(jt('team.projects.commands.syncedGo', 'Use Synced'),
-        jt('team.projects.commands.syncedConfirm', 'Let commands change {project}’s files? Jenny’s commands will then change real files in this project, after a person allows each command. Each changed file can be undone from Changes.', { project }),
-        column.button('commands-synced-go', jt('team.projects.commands.syncedGo', 'Use Synced'), { variant: 'primary', disabled: busy })
-        + column.button('commands-synced-cancel', jt('team.projects.cancel', 'Cancel'))) : '';
       const reason = depsReason(base);
       const d = data.deps;
       const label2 = d.state === 'running' ? jt('team.projects.commands.preparing', 'Preparing…') : d.state === 'failed' ? jt('team.projects.commands.tryAgain', 'Try again')
@@ -236,10 +235,58 @@
         controlHtml: button, reason, help: jt('team.projects.commands.depsHelp', 'Downloads the packages this project lists (package-lock.json, requirements.txt) to the team’s host, so tests can run without the internet. It reads those lists only, never the project’s code.') });
       return '<section data-team-project-section="commands">' + heading + '<p class="team-page__fact">'
         + escapeHtml(jt('team.projects.commands.fact', 'Jenny can run commands in this project, such as its tests, in a locked box on the team’s host PC with no internet. A person allows every command, every time.')) + '</p>'
-        + modeRow + sure + depsRow + (reason ? '' : depsLine(d)) + notesOf() + '</section>';
+        + modeRow + depsRow + (reason ? '' : depsLine(d)) + notesOf() + '</section>';
     }
 
     // ---------------------------------------------------------------- events
+
+    function prune() {
+      if (confirming && (disposed || !widen() || (data && data.mode === 'synced'))) confirming = false;
+    }
+    function syncSegmented(group) {
+      const sc = prim('segmentedControl', 'segmented-control');
+      if (sc && typeof sc.sync === 'function' && group && data) sc.sync(group, data.mode);
+    }
+    function restoreFocus() {
+      const doc = globalThis.document;
+      if (!doc || disposed) return null;
+      const saved = doc.querySelector(MODE_SELECTOR + '[data-value="' + (data ? data.mode : 'off') + '"]');
+      if (saved && !saved.disabled) return saved;
+      const heading = doc.querySelector('[data-team-project-section="commands"] > h4');
+      if (heading) heading.setAttribute('tabindex', '-1');
+      return heading;
+    }
+    const modal = teamModal().createModalHost({
+      id: 'team-project-commands-modal',
+      doc: () => globalThis.document,
+      canClose: () => !busy,
+      onAction: (id) => {
+        if (id === 'synced' && confirming && widen()) void setMode('synced');
+        else if (id === 'synced') notify();
+      },
+      onClose: () => { confirming = false; modalSig = ''; notify(); },
+      restoreFocus,
+    });
+    function syncModal() {
+      if (disposed) return;
+      prune();
+      if (!confirming) { modalSig = ''; if (modal.isOpen()) modal.sync(null); return; }
+      const project = column.clean(projectName());
+      const sig = ['synced', project, busy].join('\0');
+      if (modal.isOpen() && sig === modalSig) return;
+      modalSig = sig;
+      const go = jt('team.projects.commands.syncedGo', 'Use Synced');
+      modal.open({ key: 'synced', title: go, initialFocus: 'cancel',
+        summary: jt('team.projects.commands.syncedConfirm', 'Let commands change {project}’s files? Jenny’s commands will then change real files in this project, after a person allows each command. Each changed file can be undone from Changes.', { project }),
+        actions: [{ id: 'cancel', label: jt('team.projects.cancel', 'Cancel'), disabled: busy }, { id: 'synced', label: go, variant: 'primary', disabled: busy }] });
+    }
+    function notify() {
+      if (disposed) return;
+      prune();
+      inNotify = true;
+      try { onChange(); } finally { inNotify = false; }
+      syncModal();
+    }
 
     function focusMode(mode) {
       const control = globalThis.document ? globalThis.document.querySelector(MODE_SELECTOR + '[data-value="' + mode + '"]') : null;
@@ -250,7 +297,7 @@
       busy = true;
       confirming = false;
       note = '';
-      onChange();
+      notify();
       const answer = await call('projectExecutionSet', { ...ids, expected_rev: data.rev, mode });
       if (disposed) return;
       busy = false;
@@ -261,22 +308,22 @@
         const reason = answer && answer.error ? answer.error.reason : '';
         if (reason === 'team_settings_conflict') void read();
       }
-      onChange();
-      focusMode(data.mode);
+      notify();
+      if (!modal.isOpen()) focusMode(data.mode);
       void readHost();
     }
     async function prepare() {
       if (!mayChange() || outside() || depsReason('') || data.deps.state === 'running') return;
       busy = true;
       note = '';
-      onChange();
+      notify();
       const answer = await call('projectEnvPrepare', ids);
       if (disposed) return;
       busy = false;
       rd.invalidate(ids, ['settings']);
       if (answer && answer.ok === true && answer.deps && typeof answer.deps === 'object') take({ ok: true, settings: { rev: data.rev, execution_mode: data.mode, deps: answer.deps } });
       else { note = said(answer); void read(); }
-      onChange();
+      notify();
       const control = globalThis.document ? globalThis.document.querySelector('[data-project-action="commands-prepare"]') : null;
       if (control && !control.disabled) control.focus({ preventScroll: true });
       void readHost();
@@ -286,38 +333,27 @@
       if (mode !== 'off' && outside()) return;
       if (mode !== 'synced') { void setMode(mode); return; }
       confirming = true;
-      onChange();
-      const cancel = globalThis.document ? globalThis.document.querySelector('[data-project-action="commands-synced-cancel"]') : null;
-      if (cancel) cancel.focus({ preventScroll: true });
-    }
-    function closeConfirm() {
-      confirming = false;
-      onChange();
-      focusMode(data ? data.mode : 'off');
+      notify();
     }
 
     function onClick(event) {
       const target = event.target && event.target.closest ? event.target.closest(MODE_SELECTOR + ', [data-project-action^="commands-"]') : null;
       if (!target) return false;
       if (target.disabled) return true;
-      if (target.classList.contains('inv-segmented-option')) { choose(target.getAttribute('data-value')); return true; }
-      switch (target.dataset.projectAction) {
-        case 'commands-synced-go': if (confirming && widen()) void setMode('synced'); break;
-        case 'commands-synced-cancel': closeConfirm(); break;
-        case 'commands-prepare': void prepare(); break;
-        default: return false;
+      if (target.classList.contains('inv-segmented-option')) {
+        if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
+        const group = target.closest('.inv-segmented');
+        choose(target.getAttribute('data-value'));
+        syncSegmented(group);
+        return true;
       }
-      return true;
+      if (target.dataset.projectAction === 'commands-prepare') { void prepare(); return true; }
+      return false;
     }
 
     function onKeydown(event) {
       const target = event.target;
       if (!target || !target.closest) return false;
-      if ((event.key === 'Escape' || event.key === 'Esc') && confirming && target.closest('[data-team-project-section="commands"] .team-set-confirm')) {
-        event.preventDefault();
-        closeConfirm();
-        return true;
-      }
       // The arrow keys move through the three modes and choose, as the control does; it is answered here so that the choice is saved.
       const option = target.closest(MODE_SELECTOR);
       if (!option || option.disabled) return false;
@@ -335,10 +371,11 @@
     const first = shapeHost(feed && feed.read());
     if (first) setHost(first); else void readHost();
     const refresh = () => { if (own) rd.invalidate(ids, ['settings']); return read(); };
-    return { html, onClick, onKeydown, refresh, dispose() {
+    return { html, onClick, onKeydown, refresh, sync: syncModal, dispose() {
       disposed = true;
       if (typeof stopListening === 'function') stopListening();
-      data = null; host = null; error = ''; note = ''; confirming = false;
+      data = null; host = null; error = ''; note = ''; confirming = false; modalSig = '';
+      modal.dispose();
     } };
   }
 

@@ -31,6 +31,7 @@ from sidecar.ai.semantic.evidence import decode_evidence, root_key_for, with_ind
 from sidecar.ai.semantic.extract import (
     CatalogRootGuard,
     ExtractResult,
+    SensitiveWalkFilter,
     extract_document,
     iter_supported_files,
 )
@@ -555,7 +556,8 @@ class SemanticCatalog:
             except Exception as error:  # noqa: BLE001 - search must fail soft.
                 failure = _provider_error(error)["code"]
         admission = _Admission(admit)
-        statuses = self._coverage(keys, accept, admission)
+        effective_accept = _guard_accept(accept)
+        statuses = self._coverage(keys, effective_accept, admission)
         if statuses is None:
             return SearchResult(reason=CMP_CATALOG_INDEX_UNAVAILABLE)
         if query_vector is None:
@@ -564,7 +566,7 @@ class SemanticCatalog:
         try:
             admission.new_list()
             result = self._rank(query_vector, keys, max(1, min(int(limit), MAX_SEARCH_LIMIT)),
-                                lambda: self._clock() >= deadline, accept, admission)
+                                lambda: self._clock() >= deadline, effective_accept, admission)
             return SearchResult(result.hits, result.partial or admission.exhausted,
                                 result.reason, statuses)
         except Exception:  # noqa: BLE001 - search must fail soft.
@@ -731,6 +733,25 @@ class SemanticCatalog:
         for key in keys:
             self._walks.pop(key, None)
         return self._store.delete_roots(keys)
+
+
+def _guard_accept(
+    accept: Callable[[str, str], bool] | None,
+) -> Callable[[str, str], bool]:
+    """Always drop sensitive paths at query time, even on pre-existing catalog rows (row 214 S7)."""
+    filters: dict[str, tuple[Path, SensitiveWalkFilter]] = {}
+
+    def checked(root_path: str, rel_path: str) -> bool:
+        entry = filters.get(root_path)
+        if entry is None:
+            base = Path(root_path)
+            entry = filters[root_path] = (base, SensitiveWalkFilter(base, external=True))
+        base, walk_filter = entry
+        if not walk_filter.allows(base / PurePosixPath(rel_path)):
+            return False
+        return accept is None or accept(root_path, rel_path)
+
+    return checked
 
 
 def _accepts(

@@ -38,7 +38,7 @@
     }
   }
 
-  function summaryFor(status, reason) {
+  function summaryFor(status, reason, stepLimit) {
     switch (status) {
       case 'refused': return jt('chat.computerStep.refused', "Didn't work: {reason}", { reason: reasonText(reason) });
       case 'declined': return jt('chat.computerStep.declined', 'You denied it');
@@ -47,7 +47,9 @@
       case 'no_target': return jt('chat.computerStep.noTarget', "Didn't work: no window in front");
       case 'not_found': return jt('chat.computerStep.notFound', "Didn't work: no program by that name");
       case 'busy': return jt('chat.computerStep.busy', 'Waited: another chat has the mouse');
-      case 'budget': return jt('chat.computerStep.budget', 'Stopped at the step limit');
+      case 'budget': return Number.isInteger(stepLimit)
+        ? jt('chat.computerStep.budgetLimit', 'Stopped at the computer step limit ({limit} steps)', { limit: stepLimit })
+        : jt('chat.computerStep.budget', 'Stopped at the step limit');
       default: return jt('chat.computerStep.failed', "Didn't work");
     }
   }
@@ -55,7 +57,7 @@
   /** The dot tone and one-line reason for a computer step that did not work; null when it worked or is not one. */
   function computerStepDisplay(metadata) {
     if (!isComputer(metadata) || WORKED.has(metadata.status)) return null;
-    return { tone: 'warn', failureSummary: summaryFor(metadata.status, metadata.refusal_reason) };
+    return { tone: 'warn', failureSummary: summaryFor(metadata.status, metadata.refusal_reason, metadata.step_limit) };
   }
 
   /** The turn's computer steps from their saved result metadata. */

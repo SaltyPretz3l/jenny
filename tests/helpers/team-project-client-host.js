@@ -34,7 +34,7 @@ const PROJECT_METHODS = Object.freeze(['projectList', 'projectCreate', 'projectR
   'conversationCancel', 'conversationRename', 'conversationDelete', 'conversationDecide',
   'conversationAnswer', 'conversationDecline', 'uploadFolder', 'importPlan', 'importStart', 'projectLink', 'projectLinkStatus', 'projectUnlink', 'updatePlan', 'updateStart', 'uploadCancel', 'downloadProject', 'downloadCancel',
   'projectRules', 'projectRuleAdd', 'projectRuleRemove', 'projectRuleAnswer', 'conversationPreferences',
-  'conversationMessagePost', 'conversationMessageEdit', 'conversationMessageDelete', 'conversationMessageReact',
+  'conversationMessagePost', 'conversationMessageEdit', 'conversationMessageDelete', 'conversationMessageReact', 'conversationMessageAskJenny',
   'conversationTyping', 'conversationQueueEdit', 'conversationQueueRemove', 'conversationQueueReorder',
   'conversationThreadRead', 'conversationThreadPost', 'conversationThreadEdit', 'conversationThreadDelete', 'conversationThreadReact',
   'conversationAttach', 'conversationAttachCancel',

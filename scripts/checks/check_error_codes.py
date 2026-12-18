@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SIDECAR = ROOT / "sidecar"
 SERVICES = ROOT / "services"
+RENDERER = ROOT / "renderer"
 DOCS_REGISTRY = ROOT / "docs" / "operations" / "error-codes.md"
 
 CANONICAL_FILES = {
@@ -41,10 +42,29 @@ def _codes_in_text(text: str) -> set[str]:
     return {code for code in _CMP_CODE.findall(text) if _is_real_code(code)}
 
 
+def _renderer_files() -> list[Path]:
+    if not RENDERER.exists():
+        return []
+    return sorted(
+        RENDERER.rglob("*.js"),
+        key=lambda path: path.as_posix(),
+    )
+
+
+def renderer_error_codes() -> set[str]:
+    """Return CMP-* codes emitted or classified by quoted literals in renderer/."""
+    codes: set[str] = set()
+    for file_path in _renderer_files():
+        for _lineno, code in find_inline_codes(file_path):
+            codes.add(code)
+    return codes
+
+
 def source_error_codes() -> set[str]:
     codes: set[str] = set()
     for path in CANONICAL_FILES:
         codes.update(_codes_in_text(_read_text(path)))
+    codes.update(renderer_error_codes())
     return codes
 
 
@@ -97,9 +117,12 @@ def _strip_js_block_comments(line: str, *, in_block_comment: bool) -> tuple[str,
 def find_inline_codes(path: Path) -> list[tuple[int, str]]:
     hits: list[tuple[int, str]] = []
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return hits
+    if "CMP-" not in text:
+        return hits
+    lines = text.splitlines()
     is_js = path.suffix.lower() == ".js"
     quoted_literal_re = _JS_QUOTED_CMP_LITERAL if is_js else _PY_QUOTED_CMP_LITERAL
     in_block_comment = False

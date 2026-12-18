@@ -34,6 +34,7 @@ __all__ = (
     "checkpoint_phase_summary",
     "dropped_tool_call_error",
     "is_context_window_exhausted",
+    "is_repetition_checkpoint",
     "is_thinking_budget_checkpoint",
     "max_thinking_budget_checkpoints",
     "reasoning_only_stop_wind_down",
@@ -187,6 +188,13 @@ def is_context_window_exhausted(
         int(context_window) - _CONTEXT_WINDOW_MARGIN_TOKENS,
         1,
     )
+
+
+def is_repetition_checkpoint(result: Any) -> bool:
+    """True when a thinking-budget abort tripped specifically on reasoning repetition (row 258)."""
+    finish_reason = str(getattr(result, "finish_reason", None) or "").strip().lower()
+    guard_reason = str(getattr(result, "thinking_guard_reason", None) or "").strip().lower()
+    return finish_reason == "thinking_budget" and guard_reason == "repetition"
 
 
 def is_thinking_budget_checkpoint(
@@ -390,6 +398,11 @@ def _thinking_budget_fallback_response(result: Any, *, reason: str) -> str:
             "answer. Try sending the message again, a lower reasoning effort, or "
             "turning thinking off for this turn."
         )
+    if reason == "repetition_exhausted":
+        return (
+            "Jenny stopped this turn because reasoning entered a repetition loop and retrying "
+            f"at minimal effort did not break the loop. {remedy}"
+        )
     if reason == "no_progress":
         return (
             "The model kept repeating the same reasoning at each thinking-budget "
@@ -457,6 +470,26 @@ def reasoning_only_stop_wind_down(loop: Any, result: Any) -> Any:
     return thinking_budget_exhausted_wind_down(loop, result, reason="reasoning_only")
 
 
+_REPETITION_EXHAUSTED_WIND_DOWN = (
+    "System note, not a message from the user: Jenny stopped this turn because reasoning entered "
+    "a repetition loop and retrying at minimal effort did not resolve it. Do not think further "
+    "and do not call any tools. Explain clearly that the turn was stopped for a reasoning loop, "
+    "summarize only what you actually verified, and state what remains or blocked you. Do not "
+    "mention this note."
+)
+_REPETITION_STOP_PREFIX = "Stopped early: reasoning entered a repetition loop. "
+
+
+def _ensure_repetition_stop_explained(text: str) -> str:
+    body = str(text or "").strip()
+    if not body:
+        return body
+    lower = body.lower()
+    if any(token in lower for token in ("repetition", "loop", "stopped", "forced stop")):
+        return body
+    return f"{_REPETITION_STOP_PREFIX}{body}"
+
+
 def thinking_budget_exhausted_wind_down(loop: Any, result: Any, *, reason: str) -> Any:
     """Finish a thinking-budget turn whose continuation budget is spent.
 
@@ -471,6 +504,7 @@ def thinking_budget_exhausted_wind_down(loop: Any, result: Any, *, reason: str) 
     import sidecar.ai.routing.tool_loop as _tl_hub
     from sidecar.ai.routing.tool_loop_wind_down import (
         WindDownSpec,
+        _restream_response,
         wind_down_response,
     )
 
@@ -480,6 +514,8 @@ def thinking_budget_exhausted_wind_down(loop: Any, result: Any, *, reason: str) 
             system_message=(
                 _REASONING_ONLY_WIND_DOWN
                 if reason == "reasoning_only"
+                else _REPETITION_EXHAUSTED_WIND_DOWN
+                if reason == "repetition_exhausted"
                 else _THINKING_BUDGET_WIND_DOWN
             ),
             event=(
@@ -507,6 +543,11 @@ def thinking_budget_exhausted_wind_down(loop: Any, result: Any, *, reason: str) 
             reasoning_effort="none",
         ),
     )
+    if reason == "repetition_exhausted":
+        explained = _ensure_repetition_stop_explained(response_text)
+        if explained != response_text:
+            response_text = explained
+            _restream_response(loop, response_text)
     loop.runtime.audit(
         _tl_hub.KIND_TURN_COMPLETED,
         summary=(

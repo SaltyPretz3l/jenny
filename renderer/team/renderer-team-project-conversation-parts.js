@@ -39,6 +39,7 @@
   const PROJECT_CHEVRON = SVG('<path d="M6.5 4.5L10 8l-3.5 3.5"/>');
 
   const inv = () => globalThis.inventory || {};
+  const teamModal = () => globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('./renderer-team-modal') : null);
   const remember = (map, key, value, cap = REMEMBERED) => { map.delete(key); map.set(key, value); while (map.size > cap) map.delete(map.keys().next().value); };
   const noteLine = (text) => (text ? '<p class="team-note-line" role="status">' + escapeHtml(text) + '</p>' : '');
   // The team's GPU list as the team store has read it, or null while it is unread.
@@ -235,59 +236,89 @@
   // `head`: the region the head is drawn in; `named()`: the title as the host has it ('' when untitled); `shown()`: the
   // title to draw; `reason()`: why this member cannot rename now, or ''; `rename(title)`: conversationRename, null when
   // the view is gone; `renamed(title)` runs on success; `redraw()` draws the head again; `maxLength`: the title's;
-  // `idPrefix`: the conversation's, so two conversations in one document keep their own field id.
-  function createTitle({ head, named, shown, reason, rename, renamed, errorText, redraw, timers, maxLength, idPrefix = '' }) {
+  // `idPrefix`: the conversation's, so two conversations in one document keep their own field and modal ids.
+  function createTitle({ head, named, shown, reason, rename, renamed, errorText, redraw, maxLength, idPrefix = '' }) {
     let editing = null; // { value, busy, note }
+    let modal = null;
     const fieldId = idPrefix + RENAME_ID;
-    const field = () => head.querySelector('[id="' + fieldId + '"]');
-    const focus = (el) => { if (el) el.focus({ preventScroll: true }); };
-    function end() { editing = null; redraw(); focus(head.querySelector('[data-project-action="rename"]')); }
-    // Enter or leaving the field saves a changed name. The field is not redrawn while the call is out: it keeps the
-    // focus and what is typed.
+    const modalId = idPrefix + 'team-conversation-rename';
+    const renameButton = () => {
+      const el = head.querySelector('[data-project-action="rename"]');
+      return el && el.isConnected !== false && !el.disabled ? el : null;
+    };
+    function end(restore) {
+      editing = null;
+      if (modal && modal.isOpen()) modal.close({ restore, reason: 'done' });
+    }
+    function buildSpec() {
+      const r = editing;
+      const label = jt('team.projects.convNameLabel', 'Conversation name');
+      return {
+        id: modalId, key: 'title:' + fieldId, title: jt('team.conv.rename', 'Rename this conversation'),
+        bodyHtml: '<div class="team-modal-form">'
+          + globalThis.inventoryTextField({ id: fieldId, label, value: r.value, ariaLabel: label, maxLength, disabled: r.busy })
+          + (r.note ? '<p class="team-set-note" role="status">' + escapeHtml(r.note) + '</p>' : '') + '</div>',
+        selectText: true, submitAction: 'save', initialFocus: 'field', canClose: () => !editing || !editing.busy,
+        actions: [{ id: 'cancel', label: jt('team.projects.cancel', 'Cancel'), disabled: r.busy },
+          { id: 'save', label: jt('team.projects.save', 'Save'), variant: 'primary', disabled: r.busy }],
+      };
+    }
+    function syncModal() {
+      if (!editing) { end(false); return; }
+      if (!modal) {
+        const mod = teamModal();
+        if (!mod || !head || !head.ownerDocument) return;
+        modal = mod.createModalHost({
+          id: modalId, doc: () => head.ownerDocument,
+          onInput: (event) => { if (editing && event.target && event.target.id === fieldId) editing.value = event.target.value; },
+          onAction: (actionId) => { if (actionId === 'save') { void save(); return true; } },
+          onClose: () => { editing = null; },
+          restoreFocus: () => renameButton(),
+        });
+      }
+      modal.open(buildSpec());
+    }
     async function save() {
       const r = editing;
       if (!r || r.busy) return;
+      if (reason()) { end(false); return; }
       const next = r.value.trim();
-      if (!next || next === named()) { end(); return; }
+      if (!next || next === named()) { end(true); return; }
       r.busy = true;
+      r.note = '';
+      syncModal();
       const answer = await rename(next);
       if (!answer || editing !== r) return;
-      if (!answer.ok) { editing = { value: r.value, busy: false, note: errorText(answer.error) }; redraw(); focus(field()); return; }
+      if (!answer.ok) {
+        editing = { value: r.value, busy: false, note: errorText(answer.error) };
+        syncModal();
+        const el = modal && modal.mount() ? modal.mount().querySelector('[id="' + fieldId + '"]') : null;
+        if (el) el.focus({ preventScroll: true });
+        return;
+      }
       renamed(next);
-      end();
+      redraw();
+      end(true);
     }
     return {
-      // The title with its pen (greyed with its reason), or the field in its place.
+      // The title with its pen (greyed with its reason); stays in place while the rename modal is open.
       html() {
-        if (editing) {
-          return '<div class="team-inline-name team-head__title">' + globalThis.inventoryTextField({ id: fieldId, value: editing.value, ariaLabel: jt('team.projects.convNameLabel', 'Conversation name'),
-            maxLength }) + '</div>' + (editing.note ? '<span class="team-head__sub" role="status" dir="auto">' + escapeHtml(editing.note) + '</span>' : '');
-        }
         const why = reason();
+        if (editing && !editing.busy && why) end(false);
         const label = jt('team.conv.rename', 'Rename this conversation');
         return '<h2 class="team-head__name" dir="auto" title="' + escapeHtml(shown()) + '">' + escapeHtml(shown()) + '</h2>'
           + inv().actionButton({ plain: true, className: 'team-icon-btn team-head__rename', ariaLabel: label, title: why || label, disabled: Boolean(why), dataset: { 'project-action': 'rename' }, trustedHtml: PEN });
       },
       start() {
-        if (editing) return;
+        if (editing || reason()) return;
         editing = { value: named(), busy: false, note: '' };
-        redraw();
-        const el = field();
-        if (el) { focus(el); el.select(); }
+        syncModal();
       },
-      close() { editing = null; },
-      // The field's own events; true when the event was the field's. Escape puts the title back. Leaving the field
-      // saves, decided a moment later: a redraw of the head takes the field away too (the browser reports that as
-      // leaving it) and the focus is then put on the new one, which is not the person leaving.
-      handle(event) {
-        if (!editing || !event.target || event.target.id !== fieldId) return false;
-        const r = editing;
-        if (event.type === 'input') editing.value = event.target.value;
-        else if (event.type === 'focusout') timers.set(() => { if (editing === r && !r.busy && head.ownerDocument.activeElement !== field()) void save(); }, 0);
-        else if (event.type === 'keydown' && event.key === 'Enter' && !event.isComposing) { event.preventDefault(); void save(); }
-        else if (event.type === 'keydown' && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); end(); }
-        return true;
+      close() {
+        editing = null;
+        if (modal) { modal.dispose(); modal = null; }
       },
+      handle() { return false; },
     };
   }
 
@@ -318,22 +349,96 @@
     };
   }
 
-  // ------------------------------------------------------------ the paint loop
+  // ------------------------------------------------------------ the paint loop & text fast lane
 
-  // A stream event paints on the next animation frame; several in one frame paint once. The running turn's words are
-  // parsed again at most every `every` ms (`live` = { text, at }: what was parsed last and when), and so is a change of
-  // reasoning alone, which only the open popover shows: a timer paints what arrived after the last paint.
-  function createPainter({ s, live, timers, frames, clock, draw, every }) {
+  // Fast lane for pure streaming text deltas (C5): patches only changed Markdown units in `.team-msg__text`
+  // on a ~32 ms RAF cadence without rebuilding `regions.live` or calling full `draw()`. Structural transitions
+  // (first post-tool word, tools, resets, approvals, stream end) fall back cleanly to full `writeLive` / `draw()`.
+  function createLiveFastLane({ s, ch, live, regions, pop, follow, clock, timers, frames, liveMarkdown, every }) {
+    let api = typeof globalThis !== 'undefined' && globalThis.rendererTeamStreamMarkdown ? globalThis.rendererTeamStreamMarkdown : null;
+    if (!api && typeof require === 'function') { try { api = require('./renderer-team-stream-markdown'); } catch (_err) { api = null; } }
+    let popTimer = null;
+    const clearPop = () => { if (popTimer !== null) { timers.clear(popTimer); popTimer = null; } };
+    const md = api && typeof api.createStreamMarkdown === 'function'
+      ? api.createStreamMarkdown({ clock, frames, timers, fallbackRender: (t) => liveMarkdown(t), onPatch: () => { if (!s.disposed) follow(); } })
+      : null;
+
+    const streamKey = () => (md && s.stream && !s.stream.ended && s.stream.text ? String(s.stream.id || s.liveTurn || 'live') + ':' + (s.streamEpoch || 0) : '');
+    const liveFinalOf = (v) => {
+      if (!v.live || !s.stream || s.stream.ended || !s.stream.text || v.live.id !== s.liveTurn) return '';
+      if (Array.isArray(s.stream.tools) && s.stream.tools.some((t) => t && t.state === 'running')) return '';
+      const words = tl.liveWords(v.live.text, s.stream.text, v.live.messages);
+      if (v.live.leadIn && words === v.live.leadIn) return '';
+      if (v.live.leadIn && words.startsWith(v.live.leadIn + '\n\n')) return words.slice(v.live.leadIn.length + 2);
+      if (v.live.tools > 0 && v.live.text && words === v.live.text) return '';
+      if (v.live.tools > 0 && v.live.text && words.startsWith(v.live.text + '\n\n')) return words.slice(v.live.text.length + 2);
+      return words;
+    };
+    const targetEl = () => {
+      const sk = streamKey();
+      if (!sk || !regions.live) return null;
+      const want = 'stream:' + sk;
+      return Array.from(regions.live.querySelectorAll('.team-msg__text[data-keep]')).find((el) => el.getAttribute('data-keep') === want) || null;
+    };
+    const schedulePop = () => {
+      if (!s.popTurn || s.popTurn !== s.liveTurn || popTimer !== null || s.disposed) return;
+      popTimer = timers.set(() => { popTimer = null; if (!s.disposed && s.popTurn) pop.paint(ch.view()); }, every);
+    };
+    return {
+      key: streamKey,
+      syncAfterWrite(v) {
+        if (!md) return;
+        const sk = streamKey();
+        const finalText = sk ? liveFinalOf(v) : '';
+        const el = finalText ? targetEl() : null;
+        if (!el) { if (md.state().streamId) md.reset(); return; }
+        const hasUnits = Array.from(el.children || []).some((child) => child.hasAttribute && child.hasAttribute('data-stream-unit-index'));
+        if (!hasUnits || md.state().streamId !== sk || md.state().lastText !== finalText) md.patchNow(el, finalText, sk);
+      },
+      tryDelta() {
+        if (!md) return false;
+        const sk = streamKey();
+        const el = sk ? targetEl() : null;
+        if (!el) return false;
+        const finalText = liveFinalOf(ch.view());
+        if (!finalText) return false;
+        live.text = s.stream.text;
+        live.at = clock();
+        md.schedule(targetEl, finalText, sk);
+        schedulePop();
+        return true;
+      },
+      reset() { clearPop(); if (md) md.reset(); },
+      pending: () => Boolean((md && md.pending()) || popTimer !== null),
+      dispose() { clearPop(); if (md) md.dispose(); },
+    };
+  }
+
+  // A stream event paints on the next animation frame; several in one frame paint once. Pure text deltas on an active
+  // writing turn route through `fastLane` (~32 ms incremental unit patch); structural changes and reasoning-only updates
+  // keep the `every` ms cadence through `draw()`.
+  function createPainter({ s, live, timers, frames, clock, draw, every, fastLane = null }) {
     let frame = null;
     let timer = null;
     let seen = [];
     let paintedAt = -Infinity;
     const later = (wait) => { if (timer === null) timer = timers.set(() => { timer = null; soon(); }, wait); };
+    function tryFastText() {
+      if (!fastLane || frame !== null || timer !== null) return false;
+      const stream = s.stream;
+      if (!stream || stream.ended || !stream.text) return false;
+      const next = [stream.id, stream.text, stream.ended, stream.status, stream.tools, s.popTurn ? stream.reasoning : null];
+      if (seen.length !== next.length) return false;
+      for (let i = 0; i < next.length; i += 1) if (i !== 1 && next[i] !== seen[i]) return false;
+      if (!fastLane.tryDelta()) return false;
+      seen = next;
+      return true;
+    }
     function paint() {
       const stream = s.stream;
       const now = clock();
       const wait = live.at + every - now;
-      if (stream && stream.text && stream.text !== live.text && wait > 0) { later(wait); return; }
+      if (stream && stream.text && live.text && stream.text !== live.text && wait > 0) { later(wait); return; }
       // An event that changes nothing drawn (a reasoning delta while the popover is closed) paints nothing.
       const next = stream ? [stream.id, stream.text, stream.ended, stream.status, stream.tools, s.popTurn ? stream.reasoning : null] : [];
       if (next.length === seen.length && next.every((k, i) => k === seen[i])) return;
@@ -352,7 +457,7 @@
       timer = null;
       frame = null;
     }
-    return { soon, stop, pending: () => frame !== null || timer !== null };
+    return { soon, tryFastText, stop, pending: () => frame !== null || timer !== null || Boolean(fastLane && fastLane.pending()) };
   }
 
   // ------------------------------------------------------------ the head
@@ -377,8 +482,9 @@
           trustedHtml: '<span dir="auto">' + escapeHtml(projectName) + '</span>' + PROJECT_CHEVRON,
         })
       : (sub ? '<span class="team-head__sub" dir="auto">' + escapeHtml(sub) + '</span>' : '');
+    const actsHtml = acts ? '<div class="team-head__actions">' + acts + '</div>' : '';
     return '<header class="team-head"' + (find.open ? ' data-find-open' : '') + '>' + lead + subHtml
-      + acts + files + (board ? '<span class="team-head__sub" data-standing="true" dir="auto">' + escapeHtml(standing) + '</span>' : find.html) + '</header>';
+      + actsHtml + files + (board ? '<span class="team-head__sub" data-standing="true" dir="auto">' + escapeHtml(standing) + '</span>' : find.html) + '</header>';
   }
 
   // The parts of the box written as text or state, not markup (C4, C5): the footer rule (`rule`: '' on the Board, which has none) and the
@@ -390,5 +496,5 @@
     if (made.asking) { if (shell.dataset.askingJenny !== 'true') shell.dataset.askingJenny = 'true'; } else if (shell.hasAttribute('data-asking-jenny')) shell.removeAttribute('data-asking-jenny');
   }
 
-  return { RENAME_ID, remember, noteLine, sendAgainWhy, paintRule, poolNodes, poolRead, oneModel, teamModel, channelShellHtml, createHistory, createQuestions, createTitle, createCopy, createPainter, headHtml };
+  return { RENAME_ID, remember, noteLine, sendAgainWhy, paintRule, poolNodes, poolRead, oneModel, teamModel, channelShellHtml, createHistory, createQuestions, createTitle, createCopy, createLiveFastLane, createPainter, headHtml };
 });

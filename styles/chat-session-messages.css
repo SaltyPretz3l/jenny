@@ -36,7 +36,7 @@
   padding-block: var(--space-1);
   padding-inline: var(--space-5);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-xs);
   background: var(--bg-surface-2);
   color: var(--text-secondary);
   font: inherit;

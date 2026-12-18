@@ -199,9 +199,9 @@ test('renderApprovalBlock without a reason or purpose renders the derived card e
     + '<div class="tool-approval-prompt">Allow Write file?</div></div>'
     + '<ul class="tool-approval-facts"><li class="tool-approval-fact" data-approval-fact="scope">Workspace files</li>'
     + '<li class="tool-approval-fact" data-approval-fact="consequence">May change data in this scope.</li></ul>'
-    + '<div class="tool-approval-actions"><button type="button" class="tool-approve-btn" data-action="approve" aria-label="Allow Write file once" title="Allow this tool call" data-approval-scope="once" data-tool-call-id="call_no_reason" data-call-id="call_no_reason" data-approval-id="approval_no_reason">Allow once</button>'
-    + '<button type="button" class="tool-approve-btn tool-approve-always-btn" data-action="approve" aria-label="Always allow Write file" title="Allow this tool call and stop asking for Write file" data-approval-scope="always" data-tool-call-id="call_no_reason" data-call-id="call_no_reason" data-approval-id="approval_no_reason">Always allow</button>'
-    + '<button type="button" class="tool-deny-btn" data-action="deny" aria-label="Deny Write file" title="Deny this tool call" data-tool-call-id="call_no_reason" data-call-id="call_no_reason" data-approval-id="approval_no_reason">Deny</button></div></div>';
+    + '<div class="tool-approval-actions"><button type="button" class="btn btn--primary btn--sm tool-approve-btn" data-action="approve" aria-label="Allow Write file once" title="Allow this tool call" data-approval-scope="once" data-tool-call-id="call_no_reason" data-call-id="call_no_reason" data-approval-id="approval_no_reason">Allow once</button>'
+    + '<button type="button" class="btn btn--sm tool-approve-btn tool-approve-always-btn" data-action="approve" aria-label="Always allow Write file" title="Allow this tool call and stop asking for Write file" data-approval-scope="always" data-tool-call-id="call_no_reason" data-call-id="call_no_reason" data-approval-id="approval_no_reason">Always allow</button>'
+    + '<button type="button" class="btn btn--sm tool-deny-btn" data-action="deny" aria-label="Deny Write file" title="Deny this tool call" data-tool-call-id="call_no_reason" data-call-id="call_no_reason" data-approval-id="approval_no_reason">Deny</button></div></div>';
 
   assert.equal(html, expectedMarkup);
 });

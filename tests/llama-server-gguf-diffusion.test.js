@@ -130,6 +130,10 @@ test('mixed discovery picks the first chat main and diffusion rows are unique, s
   assert.equal(diffusion[0].file, 'flat-image.gguf');
   assert.deepEqual(diffusion.slice(1).map(({ file }) => file),
     Array.from({ length: 63 }, (_, index) => `image-${String(index).padStart(2, '0')}.gguf`));
+  // Repeat scan with unchanged files reuses the bounded architecture header cache (0 extra header reads).
+  assert.equal(reads.size, 0);
+  const forced = await registered.listLocalDiffusionGgufs({ force: true });
+  assert.equal(forced.length, 64);
   assert.equal(reads.size, 72);
   assert.equal([...reads.values()].every((count) => count === 1), true);
 });

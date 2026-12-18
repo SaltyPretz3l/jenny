@@ -109,12 +109,21 @@ test('malformed actions answer invalid and reach no helper', async () => {
   assert.equal(s.world.calls.length, 0);
 });
 
+test('an interrupted type reports partial progress without advising a blind retry', async () => {
+  const s = setup();
+  await focused(s);
+  s.world.errors['input.type'] = Object.assign(helperError('refused', 'focus_unknown'), { typed: 1 });
+  const result = await s.run({ action: 'type', text: 'hello' });
+  assert.match(result.message, /Sent 1 character/);
+  assert.doesNotMatch(result.message, /nothing was typed/);
+});
+
 test('each helper refusal maps to its status and a plain sentence', async () => {
   const expected = {
     no_watch: /watch/i, secure_desktop: /security|locked/i, outside_window: /outside the window's picture\. Points are pixels in the latest picture, not a 0 to 1,000 scale/, denied: /cannot be used/,
     elevated: /administrator/, unidentified: /which program/, wrong_program: /different program/, password_field: 'That is a password field; the owner fills it in.',
     refused_chord: 'That key combination is never sent.', not_front: /front/,
-    focus_unknown: /could not say whether the focused field is a password field/, focus_moved: /came to the front while the key was held/,
+    focus_unknown: /could not say whether the focused field is a password field/, focus_moved: /came to the front while the input was held/,
   };
   for (const [reason, message] of Object.entries(expected)) {
     const s = setup();
@@ -295,13 +304,16 @@ test('the mouse lock answers busy to a second chat and frees on onTurnEnd', asyn
   assert.deepEqual([lock.acquire('a'), lock.acquire('b'), lock.release('b'), lock.release('a')], [true, false, false, true]);
 });
 
-test('the 61st step of a turn answers budget, and a new turn starts again', async () => {
-  const s = setup();
-  await focused(s);
-  for (let step = 2; step <= 60; step += 1) assert.equal((await s.run({ action: 'screenshot' })).status, 'done', `step ${step}`);
-  const over = await s.run({ action: 'screenshot' });
-  assert.deepEqual([over.status, over.message], ['budget', 'This turn has used its 60 computer steps. Stop and tell the owner what is left; they can say continue.']);
-  assert.deepEqual([(await s.run(CLICK)).status, (await s.run({ action: 'screenshot' }, { turnId: 'turn-2' })).status], ['budget', 'done']);
+test('by default computer steps continue past 60; an explicit limit stops at N+1 and resets on a new turn', async () => {
+  const unlimited = setup();
+  await focused(unlimited);
+  for (let step = 2; step <= 62; step += 1) assert.equal((await unlimited.run({ action: 'screenshot' })).status, 'done', `step ${step}`);
+  const capped = setup({ options: { stepBudget: 60 } });
+  await focused(capped);
+  for (let step = 2; step <= 60; step += 1) assert.equal((await capped.run({ action: 'screenshot' })).status, 'done', `step ${step}`);
+  const over = await capped.run({ action: 'screenshot' });
+  assert.deepEqual([over.status, over.stepLimit], ['budget', 60]);
+  assert.deepEqual([(await capped.run(CLICK)).status, (await capped.run({ action: 'screenshot' }, { turnId: 'turn-2' })).status], ['budget', 'done']);
 });
 
 test('the watch starts and resumes on the first input action of a turn, and stops at the turn\'s end', async () => {

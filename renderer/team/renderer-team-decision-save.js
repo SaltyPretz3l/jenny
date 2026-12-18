@@ -7,8 +7,9 @@
  *   renderer-team-project-data.js, kept until a `brain` push of the store says the decisions changed, never read on a menu open).
  * - `open` fills the form: the title is the first non-empty line of the message's plain text (cut to 120 code points), the
  *   body its plain text (cut to 1000). `plainText` is the displayed text: mentions as names, link tokens gone, never raw wire tokens.
- * - One form is open at a time per view. Its markup (`html`) and a draw signature without the typed text (`sig`) go in the
- *   message's row; typing never redraws it. Esc and Cancel close it without a call and give the focus back to the row.
+ * - One form is open at a time per view, mounted in the shared centered Team modal (`renderer-team-modal.js`) so the row
+ *   behind it never shifts. `html` and `sig` remain empty strings for caller compatibility; typing updates the Save button
+ *   in place without redrawing. Esc and Cancel close it without a call and give the focus back to the row.
  * - Save reads the brief's rev (`projectDecisionsList`), then `projectDecisionAdd` with it and the message's `source_ref`.
  *   A `team_brain_conflict` reads again and sends once more; a second one, or any refusal, keeps the form and its text and
  *   says the reason under it. Success closes the form and says so in the caller's toast.
@@ -31,6 +32,7 @@
   const NO_ANSWER = { code: '', reason: 'team_chat_answer_invalid' };
 
   const { load, isolate } = common;
+  const teamModal = () => globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('./renderer-team-modal') : null);
   const dataModule = load('rendererTeamProjectData', './renderer-team-project-data');
   const { TITLE_MAX, BODY_MAX, DECISIONS_MAX } = dataModule.BOUNDS;
   // The project store's `subscribe`, when the caller names none: the pushes that outdate the count.
@@ -58,25 +60,43 @@
     }).replace(LINK_TOKEN, '').replace(/[ \t]+$/gmu, '').trim();
   }
 
-  // `root`: where the form is drawn and its events heard. `call(method, payload)`: the team's call (adds the team id).
-  // `errorText(error)`: a refusal's sentence. `redraw()`: draws the form's row again (synchronously). `say(text)`: the toast.
-  // `focusRow(key)`: the focus back to the message's row. `listen(fn) -> unsubscribe`: the project store's `subscribe` (default: the app's).
-  function createDecisionSave({ root, call, errorText, redraw, say, focusRow, listen = storeListen() }) {
-    let form = null; // { key, project: { id, name }, ref, title, body, busy, error }
+  function findRow(root, key) {
+    if (!root || !key) return null;
+    const isTurn = key.startsWith('turn:');
+    const isMsg = key.startsWith('msg:');
+    const id = isTurn ? key.slice(5) : isMsg ? key.slice(4) : key;
+    for (const el of root.querySelectorAll('[data-message-id], [data-turn-id], [data-key]')) {
+      if (isTurn ? el.dataset.turnId === id : isMsg ? el.dataset.messageId === id : (el.dataset.messageId === id || el.dataset.key === id)) return el;
+    }
+    return null;
+  }
+
+  // `root`: the view element that owns the target rows. `call(method, payload)`: the team's call (adds the team id).
+  // `errorText(error)`: a refusal's sentence. `say(text)`: the toast. `focusRow(key)`: restores focus to the message's row.
+  // `listen(fn) -> unsubscribe`: the project store's `subscribe` (default: the app's).
+  function createDecisionSave({ root, call, errorText, say, focusRow, listen = storeListen(), hasTarget = null }) {
+    let form = null; // { seq, key, tracked, project: { id, name }, ref, title, body, busy, error }
+    let seq = 0;
     let count = null; // { projectId, n }: the decisions the last read counted, until a brain push drops it
     let disposed = false;
     const reader = dataModule.createReader({ call });
+    const targetGone = (f) => !root || root.isConnected === false || (typeof hasTarget === 'function' && !hasTarget(f.key)) || (f.tracked && !findRow(root, f.key));
+    const modalApi = teamModal();
+    const modal = modalApi ? modalApi.createModalHost({
+      id: 'team-decision-save',
+      doc: () => root.ownerDocument,
+      onAction: (id) => { if (id === 'save') void save(); },
+      onClose: () => { form = null; },
+      onInput,
+      canClose: () => !(form && form.busy),
+    }) : null;
     const unlisten = typeof listen === 'function' ? listen((change) => {
       reader.hear(change);
       if (change && change.type === 'brain' && count && count.projectId === change.project_id) count = null;
+      if (form && !form.busy && targetGone(form)) close(false);
     }) : null;
-    const q = (selector) => root.querySelector(selector);
 
     const fieldHtml = (options) => { const field = load('inventoryTextField', '../inventory/text-field'); return field ? field(options) : ''; };
-    const buttonHtml = (options) => {
-      const make = (globalThis.inventory && globalThis.inventory.actionButton) || load('inventoryActionButton', '../inventory/action-button');
-      return make ? make(options) : '';
-    };
 
     const fullWords = () => errorText({ code: '', reason: 'team_brain_full' });
     // The decisions held at the last read of this project, until a brain push; null when unknown.
@@ -103,37 +123,44 @@
     // ---------------------------------------------------------------- the form
 
     const saveOff = (f) => f.busy || !f.title.trim();
-    function html(key) {
+    const html = () => '';
+    const sig = () => '';
+
+    function modalSpec() {
       const f = form;
-      if (!f || f.key !== key) return '';
-      return '<div class="team-promote" role="group" data-decision-form aria-label="' + escapeHtml(jt('team.decision.group', 'Save as decision')) + '">'
-        + fieldHtml({ dataset: { 'decision-field': 'title' }, spellcheck: false, value: f.title, disabled: f.busy, label: jt('team.decision.title', 'Decision title') })
-        + fieldHtml({ dataset: { 'decision-field': 'body' }, multiline: true, rows: 3, value: f.body, disabled: f.busy, label: jt('team.decision.body', 'What was agreed'),
+      if (!f || disposed) return null;
+      const bodyHtml = '<div class="team-modal-form" data-decision-form>'
+        + fieldHtml({ id: 'team-decision-title', dataset: { 'decision-field': 'title' }, spellcheck: false, value: f.title, disabled: f.busy, label: jt('team.decision.title', 'Decision title') })
+        + fieldHtml({ id: 'team-decision-body', dataset: { 'decision-field': 'body' }, multiline: true, rows: 3, spellcheck: true, value: f.body, disabled: f.busy, label: jt('team.decision.body', 'What was agreed'),
           hint: jt('team.decision.hint', 'Saved to {project}’s decisions with a link to this message. Jenny reads it from the next turn.', { project: isolate(f.project.name) }) })
         + (f.error ? '<p class="team-promote__error team-set-note" role="alert">' + escapeHtml(f.error) + '</p>' : '')
-        + '<div class="team-newchan__bar">' + buttonHtml({ label: jt('team.decision.submit', 'Save decision'), variant: 'primary', size: 'sm', disabled: saveOff(f), ariaBusy: f.busy, dataset: { 'decision-act': 'save' } })
-        + buttonHtml({ label: jt('team.decision.cancel', 'Cancel'), size: 'sm', disabled: f.busy, dataset: { 'decision-act': 'cancel' } }) + '</div></div>';
+        + '</div>';
+      return {
+        key: 'decision:' + f.seq,
+        title: jt('team.decision.group', 'Save as decision'),
+        bodyHtml,
+        actions: [
+          { id: 'cancel', label: jt('team.decision.cancel', 'Cancel'), disabled: f.busy },
+          { id: 'save', label: jt('team.decision.submit', 'Save decision'), variant: 'primary', disabled: saveOff(f) },
+        ],
+        initialFocus: 'field',
+        submitAction: 'save',
+        canClose: () => !(form && form.busy),
+        restoreFocus: () => { if (!disposed && f.key && typeof focusRow === 'function') focusRow(f.key); },
+      };
     }
-    // What the row's own signature takes from the form: its state, never the typed words.
-    const sig = (key) => (form && form.key === key ? 'decision:' + form.busy + ':' + form.error : '');
+
+    function syncModal() { if (modal) modal.sync(modalSpec()); }
 
     function focusField(name) {
-      const el = q('[data-decision-form] [data-decision-field="' + name + '"]');
+      const mount = modal && modal.mount();
+      const el = mount && mount.querySelector('[data-decision-form] [data-decision-field="' + name + '"]');
       if (el && !el.disabled) el.focus();
-    }
-    // The form drawn again; the field that had the focus gets it back.
-    function redrawKeeping() {
-      const active = root.ownerDocument.activeElement;
-      const name = active && active.closest && active.closest('[data-decision-form]') ? active.dataset.decisionField || '' : '';
-      redraw();
-      if (name) focusField(name);
     }
 
     function close(refocus) {
-      const key = form && form.key;
       form = null;
-      redraw();
-      if (refocus && key && !disposed) focusRow(key);
+      if (modal) modal.close({ restore: Boolean(refocus) });
     }
 
     // Reads the project's decisions once for the count; a form already full says so at once.
@@ -141,7 +168,8 @@
       const answer = await reader.read('decisions', { project_id: f.project.id });
       if (disposed) return;
       noteList(f.project.id, answer);
-      if (form === f && !f.busy && !f.error && knownCount(f.project.id) >= DECISIONS_MAX) { f.error = fullWords(); redrawKeeping(); }
+      if (form === f && !f.busy && targetGone(f)) { close(false); return; }
+      if (form === f && !f.busy && !f.error && knownCount(f.project.id) >= DECISIONS_MAX) { f.error = fullWords(); syncModal(); }
     }
 
     // `key`: the row's key in the caller's view; `project`: { id, name }; `ref`: the `source_ref`; `text`: the message's text as sent;
@@ -149,10 +177,9 @@
     function open({ key, project, ref, text, nameOf }) {
       if (disposed || !project || !project.id) return false;
       const plain = plainText(text, nameOf);
-      const f = { key, project: { id: project.id, name: project.name }, ref, title: cut(firstLine(plain), TITLE_MAX), body: cut(plain, BODY_MAX), busy: false, error: '' };
+      const f = { seq: (seq += 1), key, tracked: Boolean(findRow(root, key)), project: { id: project.id, name: project.name }, ref, title: cut(firstLine(plain), TITLE_MAX), body: cut(plain, BODY_MAX), busy: false, error: '' };
       form = f;
-      redraw();
-      focusField('title');
+      syncModal();
       void readCount(f);
       return true;
     }
@@ -172,9 +199,10 @@
     async function save() {
       const f = form;
       if (!f || f.busy || !f.title.trim()) return;
+      if (targetGone(f)) { close(false); return; }
       f.busy = true;
       f.error = '';
-      redraw();
+      syncModal();
       let answer = await attempt(f);
       if (answer && answer.ok === false && answer.error && answer.error.reason === 'team_brain_conflict' && !disposed) answer = await attempt(f);
       if (disposed || form !== f) return;
@@ -186,51 +214,29 @@
         return;
       }
       f.error = errorText((answer && answer.error) || NO_ANSWER);
-      redraw();
+      syncModal();
       focusField('title');
     }
 
-    function onClick(event) {
-      const target = event.target && event.target.closest ? event.target.closest('[data-decision-act]') : null;
-      if (!form || !target || target.disabled || !root.contains(target)) return;
-      if (target.dataset.decisionAct === 'save') void save(); else if (!form.busy) close(true);
-    }
-    function onInput(event) {
+    function onInput(event, mountRoot) {
       const field = event.target && event.target.dataset ? event.target.dataset.decisionField : '';
-      if (!form || !field || !event.target.closest('[data-decision-form]')) return;
+      if (!form || !field) return;
       if (field === 'title') form.title = cut(event.target.value, TITLE_MAX); else form.body = cut(event.target.value, BODY_MAX);
-      const button = q('[data-decision-form] [data-decision-act="save"]');
+      const button = mountRoot && mountRoot.querySelector('[data-step-modal-action="save"]');
       if (button) button.disabled = saveOff(form);
     }
-    function onKeydown(event) {
-      const target = event.target;
-      if (!form || !target || !target.closest || !target.closest('[data-decision-form]')) return;
-      const composing = event.isComposing || event.keyCode === 229;
-      if (event.key === 'Escape' && !event.defaultPrevented && !composing) {
-        event.preventDefault();
-        event.stopPropagation();
-        if (!form.busy) close(true);
-      } else if (event.key === 'Enter' && !event.shiftKey && !composing && target.dataset && target.dataset.decisionField === 'title') {
-        event.preventDefault();
-        void save();
-      }
-    }
-    root.addEventListener('click', onClick);
-    root.addEventListener('input', onInput);
-    root.addEventListener('keydown', onKeydown);
 
     return {
       menuItem, open, html, sig,
+      close: () => close(false),
       isOpen: () => Boolean(form),
       key: () => (form ? form.key : ''),
       dispose() {
         disposed = true;
         form = null;
+        if (modal) modal.dispose();
         if (typeof unlisten === 'function') unlisten();
         reader.dispose();
-        root.removeEventListener('click', onClick);
-        root.removeEventListener('input', onInput);
-        root.removeEventListener('keydown', onKeydown);
       },
     };
   }

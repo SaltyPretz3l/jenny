@@ -29,22 +29,22 @@ Always on: a short, stable memory can be marked Always on so it rides in every p
 
 Each turn, Jenny recalls the memories that look relevant to what you asked and adds them as background data, never as instructions. Memory text cannot grant approval, change permissions or override your request. If a small model never calls the tool, /remember still works.
 
-Settings > Context has Approved memories (let Jenny recall memories) and Personality and notes switches. Settings > Memory has Use memory in chats, which hides memory from every chat when off (you can still ask Jenny to look something up).
+Settings > App > Chat > This chat has per-chat switches for Personality and notes, Use memory in this chat (recall memories for this chat), and Don't remember this chat. Settings > Jenny > Memory has Use memory in chats, which hides memory from every chat when off (you can still ask Jenny to look something up).
 
 ## The Memory page
 
-Settings > Context and memory > Memory (not a top-level tab).
+Settings > Jenny > Memory (not a top-level tab).
 
 - Tabs: General first, then each project with memories. Rows show the memory text, then kind, origin (You, Jenny, or Jenny's note) and date, and a "This chat only" label for chat notes. Why did Jenny remember this? opens the source chat and scrolls to the message.
 - Filters: search and a kind filter.
 - Always on switch per row, and a meter of how much of the always-on budget is used.
 - Row menu: Edit (inline; saving marks the row protected, shown as "Edited by you", so Jenny cannot change or forget it later), Forget and Erase now.
 - Forget archives the memory at once with an Undo toast. It also tells Jenny not to resave it. Erase now asks first and cannot be undone.
-- Forgotten fold: archived rows with Restore (or Restore to a project, if its project was deleted) and Erase now, plus Clear forgotten list. A restore can be refused if the memory is already remembered, memory is full, or its chat or project was deleted.
+- Forgotten fold: archived rows with Restore (or Restore to a project, if its project was deleted) and Erase now, plus Clear forgotten list. Forgotten memories are permanently erased after 30 days. A restore can be refused if the memory is already remembered, memory is full, or its chat or project was deleted.
 - History fold: the last 50 changes with Undo where possible.
 - Export as Markdown, and Open USER.md and Open MEMORY.md under Your notes files.
 - How Jenny remembers (four switches): Jenny takes notes automatically; Ask before Jenny saves (new memories wait under "Waiting for your OK" with Save and Dismiss); Pause saving (nothing new is saved; /remember still works); Use memory in chats.
-- Per chat: Don't remember this chat keeps Jenny from taking notes from that chat. /remember still works there.
+- Per chat: Settings > App > Chat > This chat > Don't remember this chat keeps Jenny from taking notes from that chat. /remember still works there.
 
 Deleting a project archives that project's memories with it, restorable. Deleting a chat removes its chat notes.
 
@@ -54,7 +54,7 @@ Jenny can look back through earlier chats in the same project: conversations_rec
 
 ## Personality
 
-Settings > Personality has one Save for:
+Settings > Jenny > Personality has one Save for:
 
 - Name: what Jenny calls itself.
 - Voice: Balanced, Concise, Creative or Mentor. These are templates that fill the note below with a starting point, not runtime modes; the control shows Custom once your note no longer matches one.
@@ -65,6 +65,6 @@ Counters under each box show use against its budget: 1,500 characters for the pe
 
 The files live in personality/default-workspace in Jenny's data folder: PERSONALITY.md (the note), USER.md (About you) and MEMORY.md (long-term notes). Open folder reveals them. Long-term notes in MEMORY.md are the older, hand-written notes; they are sent only in General-project chats, while Voice and About you are shared across projects.
 
-The Personality and notes switch in Settings > Context omits the whole block from chats; the assistant name still reaches the model. Personality shapes tone, not facts: the current request and the runtime, workspace and tool rules outrank it. A custom name or voice never overrides the fact that Jenny is software.
+The Personality and notes switch in Settings > App > Chat > This chat omits the whole block from that chat; the assistant name still reaches the model. Personality shapes tone, not facts: the current request and the runtime, workspace and tool rules outrank it. A custom name or voice never overrides the fact that Jenny is software.
 
 Jenny's voice is model-bound. If the persona suddenly feels different, check which model is active before editing the personality files.

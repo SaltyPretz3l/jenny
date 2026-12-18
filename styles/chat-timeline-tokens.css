@@ -33,7 +33,7 @@
   /* --- Radii --- */
   --tl-radius-panel: var(--radius-base);
   --tl-radius-control: var(--radius-sm);
-  --tl-radius-chip: var(--radius-pill);
+  --tl-radius-chip: var(--radius-xs);
   --tl-radius-bubble: var(--radius-md); /* user bubble and recap card */
 
   /* --- Surfaces (palette-safe: text/bg mixes, no literals) --- */

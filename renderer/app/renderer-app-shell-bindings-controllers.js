@@ -435,9 +435,20 @@
       });
     }
 
-    // App-level shortcuts (nav overhaul W10): Ctrl+1-7 views, Ctrl+N new chat,
-    // Ctrl+B panel toggle (the Boards list on the Board), Ctrl+Shift+Space scratchpad capture, Ctrl+Shift+\ split toggle,
-    // Ctrl+Alt+W Wide transcript, Ctrl+\ fold the Chat right stack.
+    // Team view helpers for Ctrl+B (toggle left list rail) and Ctrl+N (new Project Chat or DM).
+    const toggleTeamList = () => {
+      const shell = ctx.documentRef?.querySelector?.('#teamView .team-shell');
+      const btn = shell?.querySelector?.(`[data-team-tab-action="${shell?.dataset?.list === 'hidden' ? 'list-show' : 'list-hide'}"]`);
+      if (!btn || btn.disabled) return false;
+      btn.click();
+      return true;
+    };
+    const clickTeamNew = () => {
+      const teamEl = ctx.documentRef?.getElementById?.('teamView');
+      const activeProj = teamEl?.querySelector?.('.team-proj[data-current="true"]') || teamEl?.querySelector?.('.team-proj [aria-current="true"]')?.closest?.('.team-proj');
+      (activeProj?.querySelector?.('[data-team-tab-action="conv-new"]:not([disabled])')
+        || teamEl?.querySelector?.('[data-project-action="conv-new"]:not([disabled]), [data-team-tab-action="dm-new"]:not([disabled])'))?.click?.();
+    };
     const globalShortcutsController = (root.rendererGlobalShortcuts || {}).createGlobalShortcutsController?.({
       windowRef,
       // The startup curtain owns the keyboard until it is removed, like a modal.
@@ -448,11 +459,12 @@
       captureYieldingOverlayIds: [(root.rendererCommandPaletteUtils || {}).COMMAND_PALETTE_OVERLAY_ID],
       callbacks: {
         setActiveView: (...a) => setActiveView(...a),
-        newChat: () => { try { dom.newChatButton?.click?.(); } catch (_err) { /* noop */ } },
-        // Ctrl+B: the Workspace's Files side (row 40 W3), Chat's Chats stack (row 190), or the Board's Boards list.
+        newChat: () => { try { if (state?.ui?.activeView === 'team') clickTeamNew(); else dom.newChatButton?.click?.(); } catch (_err) { /* noop */ } },
+        // Ctrl+B: Workspace Files (row 40 W3), Chat's Chats stack (row 190), Board's list, or Team's list rail.
         togglePanel: () => (state?.ui?.activeView === 'ide' && root.rendererIdeWorkbenchWiring?.getActive?.()?.togglePrimarySide?.() === true)
           || (state?.ui?.activeView === 'chat' && root.rendererChatWorkbenchController?.toggle?.('chats') === true)
-          || (state?.ui?.activeView === 'board' && root.rendererBoardPage?.toggleBoardsList?.() === true),
+          || (state?.ui?.activeView === 'board' && root.rendererBoardPage?.toggleBoardsList?.() === true)
+          || (state?.ui?.activeView === 'team' && toggleTeamList()),
         togglePaneSplit: () => root.rendererAppPaneComposition?.getPaneComposition?.()?.toggleSplit?.() === true,
         toggleChatWidth: () => chatWidthToggle?.toggle('shortcut'),
         // Ctrl+\: the Chat workbench folds and reopens its right stack (row 190).
@@ -470,61 +482,40 @@
     }) || null;
     // The Team tab's buttons that manage a team open Settings > Team (row 123, slice 1g-2).
     root.rendererTopNavShellController?.setTeamTabActions?.({ openSettings: (...a) => openSettingsSection?.(...a) });
-    if (globalShortcutsController) {
-      globalShortcutsController.bind();
-      registerCleanup(() => globalShortcutsController.dispose?.());
-    }
+    if (globalShortcutsController) { globalShortcutsController.bind(); registerCleanup(() => globalShortcutsController.dispose?.()); }
 
-    const textFieldContextMenuController = root.rendererChatEventInteractiveBindings
-      ?.bindTextFieldContextMenu?.({
-        delegateRoot: ctx.documentRef,
-        addCleanup: registerCleanup,
-        spellcheckApi: windowRef?.jennyShell?.spellcheck || null,
-        appendClientLog: (...a) => appendClientLog(...a),
-        showActionError: showSessionActionError,
-        isEnabled: () => state?.features?.featureFlags?.text_spellcheck !== false,
-      }) || null;
-    if (textFieldContextMenuController) {
-      registerCleanup(() => textFieldContextMenuController.dispose?.());
-    }
+    const textFieldContextMenuController = root.rendererChatEventInteractiveBindings?.bindTextFieldContextMenu?.({
+      delegateRoot: ctx.documentRef, addCleanup: registerCleanup,
+      spellcheckApi: windowRef?.jennyShell?.spellcheck || null,
+      appendClientLog: (...a) => appendClientLog(...a), showActionError: showSessionActionError,
+      isEnabled: () => state?.features?.featureFlags?.text_spellcheck !== false,
+    }) || null;
+    if (textFieldContextMenuController) registerCleanup(() => textFieldContextMenuController.dispose?.());
 
     // Push-to-talk dictation (row 84): the mic beside Send and the Ctrl+Space hold.
     const dictationController = (root.rendererDictationController || {}).createDictationController?.({
-      windowRef,
-      documentRef: ctx.documentRef,
-      state,
+      windowRef, documentRef: ctx.documentRef, state,
       appendClientLog: (...a) => appendClientLog(...a),
       getPrimaryComposerInput: () => dom.chatInput || null,
       getPaneComposition: () => root.rendererAppPaneComposition?.getPaneComposition?.() || null,
-      isOverlayOpen: () => Boolean(ctx.documentRef?.getElementById?.('startupOverlay'))
-        || (controllers.overlayManager?.getDepth?.() || 0) > 0,
+      isOverlayOpen: () => Boolean(ctx.documentRef?.getElementById?.('startupOverlay')) || (controllers.overlayManager?.getDepth?.() || 0) > 0,
       openSettingsSection: (...a) => openSettingsSection?.(...a),
     }) || null;
     if (dictationController) {
       dictationController.bind();
       root.rendererDictationLive = dictationController;
-      registerCleanup(() => {
-        dictationController.dispose();
-        if (root.rendererDictationLive === dictationController) root.rendererDictationLive = null;
-      });
+      registerCleanup(() => { dictationController.dispose(); if (root.rendererDictationLive === dictationController) root.rendererDictationLive = null; });
     }
 
     // Settings > Your data (row 95): sizes, folder links and the guarded clear flow.
     const dataStorageController = (root.rendererDataStorage || {}).createDataStorageController?.({
-      windowRef,
-      documentRef: ctx.documentRef,
-      state,
-      appendClientLog: (...a) => appendClientLog(...a),
-      openSettingsSection: (...a) => openSettingsSection?.(...a),
+      windowRef, documentRef: ctx.documentRef, state,
+      appendClientLog: (...a) => appendClientLog(...a), openSettingsSection: (...a) => openSettingsSection?.(...a),
       // The reload also opens the chat that took the open one's place.
       refreshSessions: createDeleteAllRefresh({ state, loadSessions: (...a) => loadSessions?.(...a), teardown: () => root.rendererSessionTeardown }),
       overlayManager: controllers.overlayManager || null,
     }) || null;
-    if (dataStorageController) {
-      dataStorageController.bind();
-      registerCleanup(() => dataStorageController.dispose());
-    }
-
+    if (dataStorageController) { dataStorageController.bind(); registerCleanup(() => dataStorageController.dispose()); }
   }
 
   function bindAttachments(ctx) {

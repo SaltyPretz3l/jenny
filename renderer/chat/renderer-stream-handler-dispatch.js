@@ -400,7 +400,12 @@
           const coalesce = Object.prototype.hasOwnProperty.call(callOptions, 'coalesce')
             ? callOptions.coalesce !== false
             : callOptions.allowBuffer !== false;
-          streamClientMetrics?.noteDelta(payload.streamId, payload.sessionId);
+          const activeSessionId = normalizeId(state.currentSessionId);
+          const payloadSessionId = normalizeId(payload.sessionId);
+          const isBackground = Boolean(
+            activeSessionId && payloadSessionId && activeSessionId !== payloadSessionId,
+          );
+          streamClientMetrics?.noteDelta(payload.streamId, payload.sessionId, { isBackground });
           const result = await handlers.handleDelta(payload, { coalesce });
           notifyPresence(payload);
           return result;

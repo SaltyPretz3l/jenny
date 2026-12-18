@@ -107,6 +107,7 @@ function readDurableBytes(filePath, {
   fsImpl = fs,
   maxBytes = 8 * 1024 * 1024,
   verifyPathIdentity = false,
+  skipRealpath = false,
   invalidFileError = 'invalid_metadata_file',
   changedError = 'metadata_changed_during_read',
 } = {}) {
@@ -114,9 +115,12 @@ function readDurableBytes(filePath, {
   try {
     let beforePath = null;
     let resolvedPath = null;
+    const realpath = (target) => (typeof fsImpl.realpathSync?.native === 'function'
+      ? fsImpl.realpathSync.native(target)
+      : fsImpl.realpathSync(target));
     if (verifyPathIdentity) {
       beforePath = fsImpl.lstatSync(filePath);
-      resolvedPath = fsImpl.realpathSync(filePath);
+      if (!skipRealpath) resolvedPath = realpath(filePath);
       if (!beforePath.isFile() || beforePath.isSymbolicLink() || beforePath.nlink !== 1) {
         throw new Error(invalidFileError);
       }
@@ -158,7 +162,7 @@ function readDurableBytes(filePath, {
         || !afterPath.isFile()
         || afterPath.nlink !== 1
         || !sameFileIdentity(after, afterPath)
-        || fsImpl.realpathSync(filePath) !== resolvedPath
+        || (!skipRealpath && realpath(filePath) !== resolvedPath)
       ) {
         throw new Error(changedError);
       }

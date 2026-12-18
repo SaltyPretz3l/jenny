@@ -12,10 +12,9 @@
  *
  * Reads: one reader (renderer-team-project-data.js) holds the project's settings, brief and decisions for every part; the store's
  * `settings` and `brain` changes drop it before any part reads again. Redraws: the frame and its scroller are built once; each part
- * is written only when its own markup changed, so a transfer push writes Home alone and the scroll stays where it is. A field someone is
- * typing in (the rename, the rule form's folder and reason) is never replaced: column.writeKeeping keeps its node. A click that replaces
- * its own button moves the focus into what replaced it. The members are read on open and when this project's own row changes (single
- * flight); Activity is read again on this project's rules, requests or a finished transfer. `dispose` leaves no timer or listener.
+ * is written only when its own markup changed, so a transfer push writes Home alone and the scroll stays where it is. Rename,
+ * remove, leave and delete open in the shared centered modal host (renderer-team-modal.js). The members are read on open and when this
+ * project's own row changes (single flight); Activity is read again on this project's rules, requests or a finished transfer. `dispose` leaves no timer or listener.
  *
  * `createProjectPage({ root, teamId, projectId, store, ctx(), onShow(page), onClose(), renders })` -> { update(change), open(options),
  * dispose(), focusTarget(), resources() }. `open({ view: 'home' | 'settings', section, decisionId })` shows a place: a `section` (or a
@@ -37,12 +36,13 @@
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, Object.assign({ count }, params || {})); };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
     || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
+  const teamModal = () => globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('./renderer-team-modal') : null);
   const SVG = (paths) => '<svg viewBox="0 0 16 16" aria-hidden="true">' + paths + '</svg>';
   const BACK = SVG('<path d="M9.5 3.5L5 8l4.5 4.5"/>');
   const PEN = SVG('<path d="M10.5 3.5l2 2L6 12H4v-2z"/>');
   const ROLES = Object.freeze(['admin', 'writer', 'reader']);
   const RENAME_ID = 'teamProjectRename';
-  const KEEP = Object.freeze([RENAME_ID, 'teamRuleFolder', 'teamRuleReason', 'teamReviewPath']);
+  const ADD_REASON_ID = 'teamMembersAddReason';
   const OUTSIDE = Object.freeze(['header', 'notes']);
   const INSIDE = Object.freeze(['lede', 'home', 'groups', ...groups.partNames(), 'join']); // the group wrappers sit between `groups` and `join`
   const views = new Map(); // `team|project` -> 'home' | 'settings': the view each project was left on while the app runs
@@ -62,9 +62,11 @@
 
   function createProjectPage({ root, teamId, projectId, store, ctx, onShow, onClose, renders = { page: 0 } }) {
     const ids = { team_id: teamId, project_id: projectId };
-    const live = { members: null, membersError: '', reading: false, again: false, rename: null, confirmDelete: false, confirm: null, addWho: '', addRole: 'writer',
+    const live = { members: null, membersError: '', reading: false, again: false, dialog: null, addWho: '', addRole: 'writer',
       notes: {}, busy: new Set(), disposed: false, rowKey: '', transferState: '' };
     const last = {};
+    let modalSig = '';
+    let lastModal = null;
     let rules = null; let activity = null; let review = null; // row 223 Phase 5: Review and Jenny’s model
     let pulse = null; // row 223 Phase 3: the milestone pulse setting
     let commands = null; // row 145 C4: Commands and Dependencies
@@ -85,6 +87,15 @@
     const name = () => column.clean((row() || unjoined() || {}).name) || jt('team.projects.unnamed', 'A project');
     const conversationTitle = (sessionId) => { const r = ((state() || {}).conversations || []).find((c) => c.session_id === sessionId); return r ? r.title : ''; };
     const personOf = (memberId) => (ctx().roster || []).find((m) => m.member_id === memberId) || null;
+    const onlyAdmin = () => {
+      const r = row();
+      const admins = (live.members || []).filter((m) => m.role === 'admin');
+      return Boolean(r) && (r.role === 'admin' || r.role === 'owner') && admins.length === 1 && admins[0].member_id === ctx().team.member_id;
+    };
+    const canRename = () => Boolean(row()) && isAdmin() && !(state() || { deleting: new Set() }).deleting.has(projectId);
+    const canDelete = () => { const r = row(); return r ? r.role === 'admin' || r.role === 'owner' || isOwner() : Boolean(unjoined()) && isOwner(); };
+    const canRemove = (memberId, inRoster) => Boolean(row()) && isAdmin() && Boolean(memberId) && memberId !== ctx().team.member_id
+      && Boolean(live.members && live.members.some((m) => m.member_id === memberId)) && (!inRoster || Boolean(personOf(memberId)));
 
     function readMembers() {
       if (live.disposed || !row()) return;
@@ -149,11 +160,6 @@
     function header(sub, switcher = false) {
       const back = jt('team.chat.back', 'Back to the list');
       const backButton = inv().actionButton({ plain: true, className: 'team-icon-btn team-back', ariaLabel: back, title: back, dataset: { 'team-tab-action': 'back' }, trustedHtml: BACK }) + (ctx().showList || '');
-      if (live.rename) {
-        const label = jt('team.projects.renameLabel', 'Project name');
-        return '<header class="team-head">' + backButton + '<div class="team-inline-name">' + globalThis.inventoryTextField({ id: RENAME_ID, value: live.rename.value, ariaLabel: label, maxLength: 80, dataset: { 'project-input': 'rename' } })
-          + button('rename-save', jt('team.projects.save', 'Save'), { variant: 'primary', disabled: live.busy.has('rename') }) + button('rename-cancel', jt('team.projects.cancel', 'Cancel')) + '</div></header>';
-      }
       const rename = jt('team.projects.rename', 'Rename {project}', { project: name() });
       const pen = isAdmin() && !(state() || { deleting: new Set() }).deleting.has(projectId)
         ? inv().actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: rename, title: rename, dataset: { 'project-action': 'rename' }, trustedHtml: PEN }) : '';
@@ -178,23 +184,15 @@
       const capped = person && person.role === 'read_only';
       const fact = capped ? jt('team.projects.readOnlyHere', 'read-only in the team, so Reader here') : '';
       let acts = '<span class="team-set-person__fact">' + escapeHtml(roleWord(member.role)) + '</span>';
-      let sure = ''; // H21.1: Remove asks first; the confirm stands in the row where the button was
-      const asking = admin && !me && live.confirm && live.confirm.kind === 'remove' && live.confirm.memberId === member.member_id;
       if (admin && !me) {
         const roleLabel = jt('team.projects.roleFor', 'Role for {name}', { name: shown });
         acts = inv().selectField({ id: 'teamProjectRole-' + member.member_id, ariaLabel: roleLabel, tooltip: capped ? fact : roleLabel, value: member.role, disabled: capped || live.busy.has('role:' + member.member_id),
           options: ROLES.map((role) => ({ value: role, label: roleWord(role) })), dataset: { 'project-input': 'member-role', 'member-id': member.member_id } })
-          + (asking ? '' : button('member-remove', jt('team.projects.remove', 'Remove'), { variant: 'ghost', title: jt('team.projects.removeTitle', 'Remove {name} from the project', { name: shown }),
-            disabled: live.busy.has('remove:' + member.member_id), dataset: { 'member-id': member.member_id } }));
-        if (asking) {
-          const params = { name: shown, project: name() };
-          sure = column.confirmBlock(jt('team.projects.removeGo', 'Remove {name}', params), jt('team.projects.removeConfirm', 'Remove {name} from {project}? They no longer see its conversations, its channel or its files. You can add them back.', params),
-            button('member-remove-go', jt('team.projects.removeGo', 'Remove {name}', params), { variant: 'danger', disabled: live.busy.has('remove:' + member.member_id), dataset: { 'member-id': member.member_id } })
-            + button('member-cancel', jt('team.projects.cancel', 'Cancel'), { dataset: { 'member-id': member.member_id } }));
-        }
+          + button('member-remove', jt('team.projects.remove', 'Remove'), { variant: 'ghost', title: jt('team.projects.removeTitle', 'Remove {name} from the project', { name: shown }),
+            disabled: live.busy.has('remove:' + member.member_id), dataset: { 'member-id': member.member_id } });
       }
       return '<li class="team-set-person"><div class="team-set-person__who"><span class="team-set-person__name" dir="auto">' + escapeHtml(label) + '</span>'
-        + (fact ? '<span class="team-set-person__fact">' + escapeHtml(fact) + '</span>' : '') + '</div><div class="team-set-person__acts">' + acts + '</div>' + sure + '</li>';
+        + (fact ? '<span class="team-set-person__fact">' + escapeHtml(fact) + '</span>' : '') + '</div><div class="team-set-person__acts">' + acts + '</div></li>';
     }
 
     // Add someone: a person who is read-only in the team joins as a reader (the role is fixed and says why).
@@ -208,59 +206,44 @@
       if (admin) {
         const inside = new Set(members.map((m) => m.member_id));
         const choices = (ctx().roster || []).filter((m) => !inside.has(m.member_id));
-        if (choices.length) {
-          if (!choices.some((m) => m.member_id === live.addWho)) live.addWho = choices[0].member_id;
-          const capped = (personOf(live.addWho) || {}).role === 'read_only';
-          const roleTip = capped ? jt('team.projects.readOnlyHere', 'read-only in the team, so Reader here') : jt('team.projects.addRole', 'Role');
-          add = '<div class="team-page__acts">' + inv().selectField({ id: 'teamProjectAddWho', ariaLabel: jt('team.projects.addWho', 'Add someone'), tooltip: jt('team.projects.addWho', 'Add someone'), value: live.addWho,
-            options: choices.map((m) => ({ value: m.member_id, label: column.clean(m.display_name) })), dataset: { 'project-input': 'add-who' } })
-            + inv().selectField({ id: 'teamProjectAddRole', ariaLabel: jt('team.projects.addRole', 'Role'), tooltip: roleTip, value: addRoleOf(), disabled: capped,
-              options: ROLES.map((r) => ({ value: r, label: roleWord(r) })), dataset: { 'project-input': 'add-role' } })
-            + button('member-add', jt('team.projects.add', 'Add'), { title: jt('team.projects.addTitle', 'Add this person to the project'), disabled: live.busy.has('add') }) + '</div>';
-        }
+        const full = choices.length === 0;
+        if (!full && !choices.some((m) => m.member_id === live.addWho)) live.addWho = choices[0].member_id;
+        const fullReason = jt('team.projects.addEveryoneInReason', 'Everyone on the team is already in this project.');
+        const describedBy = full ? ADD_REASON_ID : '';
+        const capped = !full && (personOf(live.addWho) || {}).role === 'read_only';
+        const roleTip = full ? fullReason : capped ? jt('team.projects.readOnlyHere', 'read-only in the team, so Reader here') : jt('team.projects.addRole', 'Role');
+        const whoOptions = full ? [{ value: '', label: jt('team.projects.addEveryoneIn', 'Everyone is in this project') }]
+          : choices.map((m) => ({ value: m.member_id, label: column.clean(m.display_name) }));
+        add = '<div class="team-members-add">'
+          + inv().selectField({ id: 'teamProjectAddWho', ariaLabel: jt('team.projects.addWho', 'Add someone'), tooltip: full ? fullReason : jt('team.projects.addWho', 'Add someone'),
+            value: full ? '' : live.addWho, disabled: full, describedBy, options: whoOptions, dataset: { 'project-input': 'add-who' } })
+          + inv().selectField({ id: 'teamProjectAddRole', ariaLabel: jt('team.projects.addRole', 'Role'), tooltip: roleTip,
+            value: full ? live.addRole : addRoleOf(), disabled: full || capped, describedBy, options: ROLES.map((r) => ({ value: r, label: roleWord(r) })), dataset: { 'project-input': 'add-role' } })
+          + inv().actionButton({ label: jt('team.projects.add', 'Add'), variant: 'secondary', size: 'sm', title: full ? fullReason : jt('team.projects.addTitle', 'Add this person to the project'),
+            disabled: full || live.busy.has('add'), dataset: { 'project-action': 'member-add' }, ...(full ? { attrs: { 'aria-describedby': ADD_REASON_ID } } : {}) })
+          + '</div><p class="team-set-reason" id="' + ADD_REASON_ID + '">' + (full ? escapeHtml(fullReason) : '') + '</p>';
       }
-      return section('members', jt('team.projects.members', 'Members'), (rows ? '<ul class="team-set-list">' + rows + '</ul>' : '') + note(live.membersError) + add + note(live.notes.members),
+      return section('members', jt('team.projects.members', 'Members'), add + (rows ? '<ul class="team-set-list team-members-list">' + rows + '</ul>' : '') + note(live.membersError) + note(live.notes.members),
         live.members ? number(members.length) : '', true);
     }
 
-    // Leave, a row of the last group (C20: a project always has an admin, so the only admin's is greyed and its reason is the row's help); its confirm and a refusal's note follow it.
-    function leaveSection(role) {
-      const admins = (live.members || []).filter((m) => m.role === 'admin');
-      const only = role === 'admin' && admins.length === 1 && admins[0].member_id === ctx().team.member_id;
+    // Leave, a row of the last group (C20: a project always has an admin, so the only admin's is greyed and its reason is the row's help); a refusal's note follows it.
+    function leaveSection() {
+      const only = onlyAdmin();
       const label = jt('team.projects.leave', 'Leave this project');
-      const row = inv().settingsField({ variant: 'row', id: 'teamProjectLeave', label, className: only ? 'settings-field--unavailable' : '', help: jt('team.projects.leaveHelp', 'You stop seeing its conversations, its channel and its files until a project admin adds you back.'),
+      const r = inv().settingsField({ variant: 'row', id: 'teamProjectLeave', label, className: only ? 'settings-field--unavailable' : '', help: jt('team.projects.leaveHelp', 'You stop seeing its conversations, its channel and its files until a project admin adds you back.'),
         reason: only ? jt('team.projects.leaveOnlyAdminReason', 'A project always has an admin. Make someone else its admin first.') : '',
         controlHtml: button('leave', label, { title: only ? jt('team.projects.leaveOnlyAdmin', 'A project always has an admin.') : jt('team.projects.leaveTitle', 'Stop being a member of {project}', { project: name() }), disabled: only || live.busy.has('leave') }) });
-      const sure = live.confirm && live.confirm.kind === 'leave' ? column.confirmBlock(label, jt('team.projects.leaveConfirm', 'Leave {project}? You stop seeing its conversations, its channel and its files until a project admin adds you back.', { project: name() }),
-        button('leave-go', jt('team.projects.leaveGo', 'Leave {project}', { project: name() }), { variant: 'danger', disabled: live.busy.has('leave') }) + button('leave-cancel', jt('team.projects.cancel', 'Cancel'))) : '';
-      return '<section data-team-project-section="leave">' + row + sure + note(live.notes.leave) + '</section>';
+      return '<section data-team-project-section="leave">' + r + note(live.notes.leave) + '</section>';
     }
 
     const deleteFact = () => jt('team.projects.deleteFact', 'Deletes its conversations and archives its channel. Its files go to the host’s trash for 7 days.');
-    // `conversations`: the count this client knows, or null (the owner's page for a project they are not in).
-    function deleteConfirm(conversations) {
-      const params = { project: name() };
-      const sentence = conversations === null
-        ? jt('team.projects.deleteConfirmNoCount', 'Delete {project}? Its conversations are deleted and its channel is archived for everyone. Its files stay in the host’s trash for 7 days, where only the host’s owner can get them back.', params)
-        : jtn('team.projects.deleteConfirm', conversations, params, 'Delete {project}? Its {count} conversation is deleted and its channel is archived for everyone. Its files stay in the host’s trash for 7 days, where only the host’s owner can get them back.',
-          'Delete {project}? Its {count} conversations are deleted and its channel is archived for everyone. Its files stay in the host’s trash for 7 days, where only the host’s owner can get them back.');
-      return column.confirmBlock(jt('team.projects.deleteGo', 'Delete {project}', params), sentence,
-        button('delete-go', jt('team.projects.deleteGo', 'Delete {project}', params), { variant: 'danger', disabled: live.busy.has('delete') }) + button('delete-cancel', jt('team.projects.cancel', 'Cancel')));
-    }
-
-    // Delete, a row of the last group (a project's admin, or the team owner); its confirm and a refusal's note follow it.
-    function deleteRow(conversations) {
+    // Delete, a row of the last group (a project's admin, or the team owner); a refusal's note follows it when the modal is closed.
+    function deleteRow() {
       const heading = jt('team.projects.deleteHeading', 'Delete this project');
-      const row = inv().settingsField({ variant: 'row', id: 'teamProjectDelete', label: heading, help: deleteFact(),
+      const r = inv().settingsField({ variant: 'row', id: 'teamProjectDelete', label: heading, help: deleteFact(),
         controlHtml: button('delete', jt('team.projects.delete', 'Delete project…'), { title: jt('team.projects.deleteTitle', 'Delete {project} for everyone', { project: name() }) }) });
-      // The row's title is the group's only naming of it (as the leave row's is): no second heading for the same words.
-      return '<section data-team-project-section="delete">' + row + (live.confirmDelete ? deleteConfirm(conversations) : '') + note(live.notes.delete) + '</section>';
-    }
-
-    // The owner's page for a project they are not in (its confirm stands where its button was).
-    function deleteSection() {
-      return section('delete', jt('team.projects.deleteHeading', 'Delete this project'), '<p class="team-page__fact">' + escapeHtml(deleteFact()) + '</p>'
-        + deleteConfirm(null) + note(live.notes.delete));
+      return '<section data-team-project-section="delete">' + r + (live.dialog && live.dialog.kind === 'delete' ? '' : note(live.notes.delete)) + '</section>';
     }
 
     // D2, C4: members, approvals (the review mode and the rules) and the latest activity in one line, each fact a link to its group; only when all are known.
@@ -291,12 +274,11 @@
       const r = row();
       const s = state();
       const role = r.role === 'owner' ? 'admin' : r.role;
-      const conversations = s.conversations.filter((c) => c.project_id === projectId).length;
       const deleting = s.deleting.has(projectId) ? '<p class="team-note-line" role="status">' + escapeHtml(jt('team.projects.deleting', 'This project is being deleted. Nothing in it can change; the delete finishes when the team’s host next starts.')) + '</p>' : '';
       const lede = jt('team.projects.settingsLedeGroups', 'What Jenny knows here, who works in {project}, and what Jenny may do here without asking.', { project: name() });
       const admin = role === 'admin';
       const mayDelete = admin || isOwner();
-      const header0 = { header: header(subLine(role), true), notes: note(live.notes.header) + deleting };
+      const header0 = { header: header(subLine(role), true), notes: note(live.dialog && live.dialog.kind === 'rename' ? '' : live.notes.header) + deleting };
       if (view() === 'home') return { ...header0, home: home ? home.html() : '' };
       const shown = shownGroups();
       const waiting = admin && rules ? rules.waiting() : 0;
@@ -304,15 +286,15 @@
         groups: groups.stripHtml({ value: groups.choice(viewKey, shown), groups: shown, waiting }), ...Object.fromEntries(shown.map((g) => ['head-' + g.id, groups.headHtml(g)])),
         brain: brain ? brain.html() : '', members: membersSection(role), rules: rules ? rules.html() : '', review: review ? review.html() : '', model: review ? review.modelHtml() : '',
         pulse: pulse ? pulse.html() : '', files: review && review.filesHtml ? review.filesHtml() : '', commands: commands ? commands.html() : '', activity: activity ? activity.html() : '',
-        leave: leaveSection(role), delete: mayDelete ? deleteRow(conversations) : '' };
+        leave: leaveSection(), delete: mayDelete ? deleteRow() : '' };
     }
 
     function notMemberParts() {
       const lede = jt('team.projects.notMemberLede', 'You are not in this project, so its conversations, channel and files are not shown to you. As the team’s owner you can add yourself; that is written to the team’s activity log.');
       return { header: header(''), lede: '<p class="team-page__lede">' + escapeHtml(lede) + '</p>',
         join: '<div class="team-page__acts">' + button('join', jt('team.projects.addMyself', 'Add myself'), { variant: 'primary', title: jt('team.projects.addMyselfTitle', 'Join {project} as an admin', { project: name() }), disabled: live.busy.has('join') })
-          + (live.confirmDelete ? '' : button('delete', jt('team.projects.delete', 'Delete project…'), { title: jt('team.projects.deleteTitle', 'Delete {project} for everyone', { project: name() }) })) + '</div>'
-          + note(live.notes.join) + (live.confirmDelete ? deleteSection() : note(live.notes.delete)) };
+          + button('delete', jt('team.projects.delete', 'Delete project…'), { title: jt('team.projects.deleteTitle', 'Delete {project} for everyone', { project: name() }) }) + '</div>'
+          + note(live.notes.join) + (live.dialog && live.dialog.kind === 'delete' ? '' : note(live.notes.delete)) };
     }
 
     // ------------------------------------------------------------ drawing
@@ -330,32 +312,142 @@
       const radio = active.closest('.team-page-switch, .team-group-tabs') ? active.dataset.value : '';
       return { id: active.id, action: active.dataset ? active.dataset.projectAction || active.dataset.teamTabAction || '' : '', seq: dataKey(active), part: part ? part.dataset.pagePart : '', radio };
     }
-    // The control again; else, in the part it was in, a confirm's first field or its Cancel; else the part's first
-    // button; else the back button.
+    const busyKey = (d) => (d.kind === 'remove' ? 'remove:' + d.memberId : d.kind);
+    const dialogValid = (d) => (d.kind === 'rename' ? canRename() : d.kind === 'remove' ? canRemove(d.memberId, d.inRoster) : d.kind === 'leave' ? Boolean(row()) && !onlyAdmin() : canDelete());
+    function pruneModal() {
+      if (live.dialog && !live.busy.has(busyKey(live.dialog)) && !dialogValid(live.dialog)) live.dialog = null;
+    }
+
+    function modalEntry() {
+      const d = live.dialog;
+      if (!d) return null;
+      const busy = live.busy.has(busyKey(d));
+      const cancel = jt('team.projects.cancel', 'Cancel');
+      const danger = (key, title, summary, label, bodyHtml = '') => ({ key, tone: 'danger', title, summary, bodyHtml,
+        actions: [{ id: 'cancel', label: cancel, disabled: busy }, { id: d.kind, label, variant: 'primary', disabled: busy }] });
+      if (d.kind === 'rename') {
+        const label = jt('team.projects.renameLabel', 'Project name');
+        return { sig: ['rename', name(), busy, live.notes.header].join('\0'), meta: { kind: 'rename' }, spec: { key: 'rename',
+          title: jt('team.projects.rename', 'Rename {project}', { project: name() }),
+          bodyHtml: '<div class="team-modal-form">' + globalThis.inventoryTextField({ id: RENAME_ID, label, value: d.value, maxLength: 80, disabled: busy, dataset: { 'project-input': 'rename' } }) + note(live.notes.header) + '</div>',
+          initialFocus: '#' + RENAME_ID, selectText: true, submitAction: 'save',
+          actions: [{ id: 'cancel', label: cancel, disabled: busy }, { id: 'save', label: jt('team.projects.save', 'Save'), variant: 'primary', disabled: busy }] } };
+      }
+      if (d.kind === 'remove') {
+        const shown = ctx().nameOf(d.memberId);
+        const params = { name: shown, project: name() };
+        const go = jt('team.projects.removeGo', 'Remove {name}', params);
+        return { sig: ['remove', d.memberId, shown, name(), busy].join('\0'), meta: { kind: 'remove', memberId: d.memberId, index: d.index },
+          spec: danger('remove:' + d.memberId, go, jt('team.projects.removeConfirm', 'Remove {name} from {project}? They no longer see its conversations, its channel or its files. You can add them back.', params), go) };
+      }
+      if (d.kind === 'leave') {
+        return { sig: ['leave', name(), busy].join('\0'), meta: { kind: 'leave' },
+          spec: danger('leave', jt('team.projects.leave', 'Leave this project'), jt('team.projects.leaveConfirm', 'Leave {project}? You stop seeing its conversations, its channel and its files until a project admin adds you back.', { project: name() }), jt('team.projects.leaveGo', 'Leave {project}', { project: name() })) };
+      }
+      const s = state();
+      const conversations = row() ? (s ? s.conversations.filter((c) => c.project_id === projectId).length : 0) : null;
+      const params = { project: name() };
+      const go = jt('team.projects.deleteGo', 'Delete {project}', params);
+      const sentence = conversations === null
+        ? jt('team.projects.deleteConfirmNoCount', 'Delete {project}? Its conversations are deleted and its channel is archived for everyone. Its files stay in the host’s trash for 7 days, where only the host’s owner can get them back.', params)
+        : jtn('team.projects.deleteConfirm', conversations, params, 'Delete {project}? Its {count} conversation is deleted and its channel is archived for everyone. Its files stay in the host’s trash for 7 days, where only the host’s owner can get them back.',
+          'Delete {project}? Its {count} conversations are deleted and its channel is archived for everyone. Its files stay in the host’s trash for 7 days, where only the host’s owner can get them back.');
+      return { sig: ['delete', name(), conversations, busy, live.notes.delete].join('\0'), meta: { kind: 'delete' }, spec: danger('delete', go, sentence, go, note(live.notes.delete)) };
+    }
+
+    const controlOf = (action, memberId) => {
+      const el = [...root.querySelectorAll('[data-project-action="' + action + '"]')].find((b) => !memberId || b.dataset.memberId === memberId);
+      return el && !el.disabled ? el : null;
+    };
+    function restoreFocus() {
+      const prev = lastModal;
+      lastModal = null;
+      if (!prev || live.disposed) return null;
+      if (prev.kind !== 'remove') return controlOf(prev.kind) || root.querySelector('.team-back');
+      const keep = (el) => !el.disabled && (!prev.removed || el.dataset.memberId !== prev.memberId);
+      const list = [...root.querySelectorAll('[data-project-action="member-remove"]')].filter(keep);
+      const role = [...root.querySelectorAll('select[data-project-input="member-role"]')].find(keep);
+      const pick = (!prev.removed && controlOf('member-remove', prev.memberId)) || list[Math.min(Math.max(0, prev.index || 0), list.length - 1)] || role || root.querySelector('#teamProjectAddWho:not([disabled])');
+      if (pick) return pick;
+      const heading = root.querySelector('[data-team-project-section="members"] > h4');
+      if (heading) { heading.setAttribute('tabindex', '-1'); return heading; }
+      return root.querySelector('.team-back');
+    }
+
+    const modal = teamModal().createModalHost({
+      id: 'team-project-page-modal',
+      doc: () => root.ownerDocument,
+      canClose: () => !live.dialog || !live.busy.has(busyKey(live.dialog)),
+      onAction(actionId) {
+        const d = live.dialog;
+        if (!d || actionId !== (d.kind === 'rename' ? 'save' : d.kind)) return;
+        if (!dialogValid(d)) { live.dialog = null; draw(); return; }
+        if (d.kind === 'rename') {
+          const checked = column.checkName(d.value);
+          if (!checked.ok) { live.notes.header = ctx().errorText({ reason: checked.reason }); draw(); return; }
+          void run('rename', 'header', 'projectRename', { name: checked.name }, () => { live.dialog = null; store.reread(teamId); });
+        } else if (d.kind === 'remove') {
+          void confirmed('remove', d.memberId, 'projectRemoveMember', { member_id: d.memberId }, () => { if (lastModal && lastModal.memberId === d.memberId) lastModal.removed = true; readMembers(); });
+        } else if (d.kind === 'leave') {
+          void confirmed('leave', '', 'projectLeave', {}, () => { store.reread(teamId); onClose(); });
+        } else {
+          void run('delete', 'delete', 'projectDelete', {}, () => { live.dialog = null; store.reread(teamId); onClose(); });
+        }
+      },
+      onClose() {
+        if (live.dialog && live.dialog.kind === 'rename') live.notes.header = '';
+        if (live.dialog && live.dialog.kind === 'delete') live.notes.delete = '';
+        live.dialog = null;
+        modalSig = '';
+        draw();
+      },
+      onInput: ({ target }) => {
+        if (target && target.dataset && target.dataset.projectInput === 'rename' && live.dialog && live.dialog.kind === 'rename') live.dialog.value = target.value;
+      },
+      restoreFocus,
+    });
+
+    function syncModal() {
+      if (live.disposed) return;
+      pruneModal();
+      const entry = modalEntry();
+      if (!entry) { modalSig = ''; if (modal.isOpen()) modal.sync(null); return; }
+      if (modal.isOpen() && entry.sig === modalSig) return;
+      const removed = lastModal && lastModal.kind === entry.meta.kind && lastModal.memberId === entry.meta.memberId && lastModal.removed;
+      lastModal = removed ? { ...entry.meta, removed: true } : entry.meta;
+      modalSig = entry.sig;
+      modal.open(entry.spec);
+    }
+
+    // The control again; else the part's first enabled button; else the back button.
     function refocus(key) {
       const doc = root.ownerDocument;
       if (!key || (doc.activeElement && doc.activeElement !== doc.body && root.contains(doc.activeElement))) return;
       const part = partsEl[key.part] || root;
       const same = (key.radio && part.querySelector('.inv-segmented [data-value="' + key.radio + '"]')) || (key.id && doc.getElementById(key.id)) || [...root.querySelectorAll('[data-project-action], [data-team-tab-action]')]
         .find((el) => (el.dataset.projectAction || el.dataset.teamTabAction) === key.action && dataKey(el) === key.seq);
-      const confirm = part.querySelector('.team-set-confirm');
-      const next = (same && !same.disabled && same)
-        || (confirm && (confirm.querySelector('input, select, textarea') || [...confirm.querySelectorAll('button:not([disabled])')].pop()))
-        || part.querySelector('button:not([disabled])') || root.querySelector('.team-back');
+      const next = (same && !same.disabled && same) || part.querySelector('button:not([disabled])') || root.querySelector('.team-back');
       if (next && typeof next.focus === 'function') next.focus({ preventScroll: true });
     }
 
     function draw() {
       if (live.disposed) return;
       // Not listed: a page just created waits for its row; any other was left, removed or deleted.
-      if (!state() || (!row() && !(unjoined() && isOwner()))) { if (!(ctx().fresh && ctx().fresh())) onClose(); return; }
+      if (!state() || (!row() && !(unjoined() && isOwner()))) {
+        live.dialog = null;
+        modalSig = '';
+        modal.close({ restore: false, reason: 'gone' });
+        if (!(ctx().fresh && ctx().fresh())) onClose();
+        return;
+      }
       syncParts();
+      pruneModal();
       const next = row() ? memberParts() : notMemberParts();
       const key = focused();
       for (const [part, el] of Object.entries(partsEl)) {
         const html = next[part] || '';
         if (last[part] === html) continue;
-        column.writeKeeping(el, html, KEEP);
+        el.innerHTML = html;
         last[part] = html;
         renders.page += 1;
         renders[part] = (renders[part] || 0) + 1;
@@ -363,36 +455,19 @@
       // Only the chosen group of a member's Settings shows (the others are drawn all the same).
       const shownGroup = row() && view() === 'settings' ? groups.choice(viewKey, shownGroups()) : '';
       for (const [id, el] of wrappers) { const hide = id !== shownGroup; if (el.hidden !== hide) el.hidden = hide; }
-      refocus(key);
+      const active = root.ownerDocument.activeElement;
+      if (!modal.isOpen() && !(active && active.closest && active.closest('[data-step-modal]'))) refocus(key);
+      syncModal();
+      for (const part of [rules, review, brain, commands]) if (part && part.sync) part.sync();
     }
 
     // ------------------------------------------------------------ actions
 
-    // H21.1: Remove and Leave ask first. The confirm's Cancel takes the focus; Cancel, Escape and the answer close it and give the focus back.
-    function focusControl(action, memberId) {
-      const el = Array.from(root.querySelectorAll('[data-project-action="' + action + '"]')).find((b) => !memberId || b.dataset.memberId === memberId);
-      if (el && !el.disabled) el.focus({ preventScroll: true });
-    }
-    // The part that holds the open confirm: Leave's own, or Members (Remove).
-    const confirmPart = (kind) => (kind === 'leave' ? partsEl.leave : partsEl.members);
-    function ask(kind, memberId = '') {
-      live.confirm = { kind, memberId };
-      draw();
-      const cancel = confirmPart(kind).querySelector('.team-set-confirm [data-project-action$="-cancel"]');
-      if (cancel) cancel.focus({ preventScroll: true });
-    }
-    function closeConfirm() {
-      const c = live.confirm;
-      live.confirm = null;
-      draw();
-      if (c) focusControl(c.kind === 'leave' ? 'leave' : 'member-remove', c.memberId);
-    }
     async function confirmed(kind, memberId, method, payload, after) {
       await run(kind === 'leave' ? 'leave' : 'remove:' + memberId, kind === 'leave' ? 'leave' : 'members', method, payload, after);
       if (live.disposed) return;
-      live.confirm = null;
+      live.dialog = null;
       draw();
-      focusControl(kind === 'leave' ? 'leave' : 'member-remove', memberId);
     }
 
     function onClick(event) {
@@ -407,36 +482,21 @@
       if (home && home.onClick(target, event)) return;
       const memberId = target.dataset.memberId;
       switch (target.dataset.projectAction) {
-        case 'rename': live.rename = { value: (row() || {}).name || '' }; draw(); { const field = root.querySelector('#' + RENAME_ID); if (field) field.focus(); } return;
-        case 'rename-cancel': live.rename = null; draw(); return;
-        case 'rename-save': {
-          const checked = column.checkName(live.rename ? live.rename.value : '');
-          if (!checked.ok) { live.notes.header = ctx().errorText({ reason: checked.reason }); draw(); return; }
-          void run('rename', 'header', 'projectRename', { name: checked.name }, () => { live.rename = null; store.reread(teamId); });
+        case 'rename': if (canRename()) { live.notes.header = ''; live.dialog = { kind: 'rename', value: (row() || {}).name || '' }; draw(); } return;
+        case 'member-remove': {
+          if (!canRemove(memberId, false)) return;
+          const index = [...root.querySelectorAll('[data-project-action="member-remove"]')].findIndex((b) => b.dataset.memberId === memberId);
+          live.dialog = { kind: 'remove', memberId, index: Math.max(0, index), inRoster: Boolean(personOf(memberId)) };
+          draw();
           return;
         }
-        case 'member-remove': ask('remove', memberId); return;
-        case 'member-remove-go': void confirmed('remove', memberId, 'projectRemoveMember', { member_id: memberId }, () => readMembers()); return;
-        case 'member-cancel': case 'leave-cancel': closeConfirm(); return;
-        case 'member-add': void run('add', 'members', 'projectAddMember', { member_id: live.addWho, role: addRoleOf() }, () => readMembers()); return;
-        case 'leave': ask('leave'); return;
-        case 'leave-go': void confirmed('leave', '', 'projectLeave', {}, () => { store.reread(teamId); onClose(); }); return;
-        case 'delete': live.confirmDelete = true; draw(); { const cancel = root.querySelector('[data-project-action="delete-cancel"]'); if (cancel) cancel.focus({ preventScroll: true }); } return;
-        case 'delete-cancel': live.confirmDelete = false; draw(); focusControl('delete'); return;
-        case 'delete-go': void run('delete', 'delete', 'projectDelete', {}, () => { store.reread(teamId); onClose(); }); return;
+        case 'member-add': if (live.addWho && !(live.members || []).some((m) => m.member_id === live.addWho)) void run('add', 'members', 'projectAddMember', { member_id: live.addWho, role: addRoleOf() }, () => readMembers()); return;
+        case 'leave': if (row() && !onlyAdmin()) { live.dialog = { kind: 'leave' }; draw(); } return;
+        case 'delete': if (canDelete()) { live.notes.delete = ''; live.dialog = { kind: 'delete' }; draw(); } return;
         case 'join': void run('join', 'join', 'projectJoin', { role: 'admin' }, () => store.reread(teamId)); return;
         case 'summary-jump': event.preventDefault(); openAt({ view: 'settings', section: target.dataset.jump }); return;
         default:
       }
-    }
-
-    function onInput(event) {
-      const target = event.target;
-      if (!target || !target.dataset) return;
-      if (rules && rules.onInput(target)) return;
-      if (brain && brain.onInput(target)) return;
-      if (review && review.onInput(event)) return;
-      if (target.dataset.projectInput === 'rename' && live.rename) live.rename.value = target.value;
     }
 
     function setView(next) {
@@ -461,7 +521,6 @@
       if (!target || !target.dataset) return;
       if (pulse && pulse.onChange(event)) return;
       if (review && review.onChange(event)) return;
-      if (rules && rules.onSelect(target)) return;
       const key = target.dataset.projectInput;
       if (key === 'add-who') { live.addWho = target.value; draw(); } else if (key === 'add-role') live.addRole = target.value;
       else if (key === 'member-role') {
@@ -474,28 +533,13 @@
     const onToggle = (event) => { if (brain) brain.onToggle(event); };
 
     function onKeydown(event) {
-      if (brain && brain.onKeydown(event)) return;
       if (review && review.onKeydown(event)) return;
       if (commands && commands.onKeydown(event)) return;
       const link = event.key === ' ' && event.target && event.target.closest ? event.target.closest('[data-project-action="summary-jump"]') : null;
-      if (link) { event.preventDefault(); link.click(); return; } // Space presses a link like a button
-      if ((event.key === 'Escape' || event.key === 'Esc') && live.confirm && event.target && event.target.closest && event.target.closest('.team-set-confirm') && confirmPart(live.confirm.kind).contains(event.target)) {
-        event.preventDefault();
-        closeConfirm();
-        return;
-      }
-      if ((event.key === 'Escape' || event.key === 'Esc') && live.confirmDelete && event.target && event.target.closest && event.target.closest('.team-set-confirm')) {
-        event.preventDefault();
-        onClick({ target: root.querySelector('[data-project-action="delete-cancel"]') });
-        return;
-      }
-      if (event.target && event.target.id === RENAME_ID) {
-        if (event.key === 'Enter') { event.preventDefault(); onClick({ target: root.querySelector('[data-project-action="rename-save"]') }); }
-        else if (event.key === 'Escape') { event.preventDefault(); live.rename = null; draw(); }
-      }
+      if (link) { event.preventDefault(); link.click(); } // Space presses a link like a button
     }
 
-    const listeners = [['click', onClick], ['input', onInput], ['change', onChange], ['keydown', onKeydown], ['toggle', onToggle, true], ['inv-segmented-change', onSegment]];
+    const listeners = [['click', onClick], ['change', onChange], ['keydown', onKeydown], ['toggle', onToggle, true], ['inv-segmented-change', onSegment]];
     for (const [type, handler, capture] of listeners) root.addEventListener(type, handler, capture);
     if (inv().segmentedControl && inv().segmentedControl.initSegmentedHandlers) inv().segmentedControl.initSegmentedHandlers(root);
     live.rowKey = JSON.stringify(row());
@@ -535,6 +579,8 @@
       dispose() {
         if (live.disposed) return;
         live.disposed = true;
+        modalSig = '';
+        modal.dispose();
         for (const [type, handler, capture] of listeners) root.removeEventListener(type, handler, capture);
         for (const part of [rules, activity, pulse, brain, review, commands, home]) if (part) part.dispose();
         rules = activity = pulse = brain = review = commands = home = null;

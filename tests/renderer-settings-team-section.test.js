@@ -266,8 +266,9 @@ for (const [reason, sentence] of Object.entries(REPAIR_SENTENCES)) {
     h.click(`[data-team-action="remove-team"][data-team-id="${teamId}"]`);
     await flush();
     assert.equal(h.sent('removeTeam').length, 0, 'Remove asks first');
-    assert.match(h.text(), /Remove team_RepairAA… from this PC\?/);
-    h.click('[data-team-action="confirm-remove-team"]');
+    assert.equal(h.q('.team-set-confirm'), null);
+    assert.match(h.modal('[role="dialog"]').textContent, /Remove team_RepairAA… from this PC\?/);
+    h.modal('[data-step-modal-action="confirm-remove-team"]').click();
     await flush();
     assert.deepEqual(h.sent('removeTeam').map((call) => call.payload), [{ team_id: teamId }]);
   });
@@ -281,10 +282,10 @@ test('the Remove confirm goes when the row heals, and a stale confirm click send
   await flush();
   h.click(`[data-team-action="remove-team"][data-team-id="${teamId}"]`);
   await flush();
-  assert.ok(h.q('[data-team-action="confirm-remove-team"]'), 'the confirm is open');
+  assert.ok(h.modal('[data-step-modal-action="confirm-remove-team"]'), 'the confirm is open');
   h.listeners.state({ teams: [snapshot({ team_id: teamId, team_name: 'Healed', role: 'member' })] });
   await flush();
-  assert.equal(h.q('[data-team-action="confirm-remove-team"]'), null, 'no confirm for a healed team');
+  assert.equal(h.modal(), null, 'no confirm for a healed team');
   const stale = h.window.document.createElement('button');
   stale.dataset.teamAction = 'confirm-remove-team';
   stale.dataset.teamId = teamId;
@@ -395,7 +396,8 @@ test('A2: switching the app view away from Settings leaves the page: code, paste
   assert.equal(h.section._live.drafts.invite, '');
   assert.equal(h.listeners.state, null);
   assert.equal(h.listeners.host, null);
-  assert.equal(h.container.innerHTML.includes('jteam1_'), false);
+  assert.equal(h.modal(), null);
+  assert.equal(h.window.document.body.innerHTML.includes('jteam1_'), false);
 });
 
 function loaderWindow(document, { succeed }) {

@@ -14,12 +14,12 @@
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-settings-team-strings'), require('./renderer-settings-team-view'),
       require('./renderer-settings-team-owner-view'), require('../team/renderer-team-store'), require('./renderer-settings-team-gpu'),
-      require('./renderer-settings-team-network'), require('./renderer-settings-team-lifecycle'), require('./renderer-settings-team-models'), require('../team/renderer-team-server'), require('./renderer-settings-team-execution'), require('./renderer-settings-team-pairing'));
+      require('./renderer-settings-team-network'), require('./renderer-settings-team-lifecycle'), require('./renderer-settings-team-models'), require('../team/renderer-team-server'), require('./renderer-settings-team-execution'), require('./renderer-settings-team-pairing'), require('./renderer-settings-team-modals'));
     return;
   }
   root.rendererSettingsTeamSection = factory(root.rendererSettingsTeamStrings, root.rendererSettingsTeamView, root.rendererSettingsTeamOwnerView,
-    root.rendererTeamStore, root.rendererSettingsTeamGpu, root.rendererSettingsTeamNetwork, root.rendererSettingsTeamLifecycle, root.rendererSettingsTeamModels, root.rendererTeamServer, root.rendererSettingsTeamExecution, root.rendererSettingsTeamPairing);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, view, ownerView, teamStore, gpu, network, lifecycle, models, serverRows, projectGroups, pairing) {
+    root.rendererTeamStore, root.rendererSettingsTeamGpu, root.rendererSettingsTeamNetwork, root.rendererSettingsTeamLifecycle, root.rendererSettingsTeamModels, root.rendererTeamServer, root.rendererSettingsTeamExecution, root.rendererSettingsTeamPairing, root.rendererSettingsTeamModals);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, view, ownerView, teamStore, gpu, network, lifecycle, models, serverRows, projectGroups, pairing, modals) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -40,6 +40,7 @@
   // Module state for the one Settings page. The container, listeners and timer stay outside `live`.
   let live = freshLive();
   let container = null;
+  let modal = null;
   let lastHtml = null;
   let copyTimer = null;
   let unsubscribers = [];
@@ -59,12 +60,13 @@
   let exportPhase = '';
   function onExport(s) {
     const phase = s.origin + ':' + s.phase;
-    const line = phase === exportPhase && body() ? body().querySelector('[data-team-export-line]') : null;
+    const line = phase === exportPhase ? find('[data-team-export-line]') : null;
     exportPhase = phase;
     if (line && globalThis.rendererTeamExport) { line.textContent = globalThis.rendererTeamExport.lineText(s); return; }
     render();
   }
   function body() { return container ? (container.querySelector('#teamSettingsBody') || container) : null; }
+  function find(sel) { return (modal && modal.mount() && modal.mount().querySelector(sel)) || (body() && body().querySelector(sel)) || null; }
   function okText(value) { return typeof value === 'string' && value.trim().length >= 1 && value.trim().length <= 40; }
   function alive(s) { return s === live && container !== null; }
 
@@ -113,10 +115,6 @@
     const reuse = reusedNames();
     const draft = live.drafts;
     const kept = reuse.displayName || reuse.label ? reuse : keptNames(); // kept names only when no team supplies either
-    // The Remove confirm of a needs_repair row lasts only while that row still needs repair.
-    if (live.confirm.startsWith('remove-team:')
-      && !teams.some((team) => live.confirm === 'remove-team:' + team.team_id && team.state === 'needs_repair')) live.confirm = '';
-    if (live.confirm === 'share-off' && !(data().sharing && data().sharing.state === 'serving')) live.confirm = ''; // nothing is serving to stop
     return {
       host, hosting, online, revokedHostedId, status: lifecycle.hostStatus(host, online && lists.roster ? lists.roster.length : null, teamStore.MAX_MEMBERS), forceLocal: store().forceLocal(),
       hosted: hosting ? { team: hosted, owner: online && hosted.role === 'owner', roster: lists.roster || null, invites: lists.invites,
@@ -134,14 +132,13 @@
       isBusy: (key) => live.busy.has(key),
       leaveExport: exporter() && exporter().state().origin === 'leave' ? exporter().state() : null, exportBusy: Boolean(exporter() && exporter().running()),
       exportLineText: globalThis.rendererTeamExport ? globalThis.rendererTeamExport.lineText : null,
-      memberRow: network.memberRow, codeEntry: network.codeEntry, inviteLine: network.inviteLine(host), pair: pairing,
+      memberRow: network.memberRow, inviteLine: network.inviteLine(host), pair: pairing,
     };
   }
 
   // ---------------------------------------------------------------- render
 
   function pageHtml(vm) {
-    const reveal = (teamId) => (live.reveal && live.reveal.kind === 'device' && live.reveal.teamId === teamId ? view.codeBlock(vm, live.reveal) : '');
     // Slice 4e: Share this PC's GPU sits after Your devices on the owner's page, else after the joined teams.
     // Slice 5-6: Network goes first in that place; the lost-key group replaces People; Delete is the last group.
     const shareGpu = gpu.shareGroup(vm, data());
@@ -152,7 +149,7 @@
     // when the person opened it or something in it must be seen: a confirm, a note, a running export.
     // It is forced open only on the redraw where that first shows; after that it follows the person's toggle.
     const isOpen = (id, groupHtml) => {
-      const needs = /team-set-confirm|team-set-note/.test(groupHtml) || ((id === 'ownership' || id === 'delete') && vm.isBusy('export'));
+      const needs = /team-set-note/.test(groupHtml) || ((id === 'ownership' || id === 'delete') && vm.isBusy('export'));
       if (!needs) live.forced.delete(id);
       else if (!live.forced.has(id)) { live.forced.add(id); live.folds.add(id); }
       return live.folds.has(id);
@@ -174,7 +171,7 @@
     }
     vm.restoreHtml = vm.showHost ? lifecycle.restoreRow(vm, data()) : '';
     vm.exportRowHtml = owner ? lifecycle.exportRow(vm, data()) : '';
-    html += view.joinedGroup(vm, reveal);
+    html += view.joinedGroup(vm);
     if (!(vm.hosting && vm.online)) html += share;
     const joinHtml = fold('join', view.joinGroup(vm));
     html += vm.teamCount === 0 && vm.showHost ? view.hostGroup(vm) + joinHtml : joinHtml + (vm.showHost ? view.hostGroup(vm) : '');
@@ -187,7 +184,8 @@
   function render() {
     const target = body();
     if (!target) return;
-    const html = pageHtml(viewModel());
+    const vm = viewModel();
+    const html = pageHtml(vm);
     gpu.after(gpuContext);
     models.after(gpuContext); projectGroups.after(gpuContext); // Project files and Project commands (renderer-settings-team-execution.js)
     server.ensure(render);
@@ -201,9 +199,11 @@
       lastHtml = html;
       refocus();
     }
+    vm.confirm = live.confirm;
+    modals.sync(modal, vm, data(), gpuContext);
     const landed = view.landOnRestore(target); // the Team tab's Restore / picture link opens the page on that button
     if (landed) live.folds.add(landed); // a fold it opened stays open across redraws
-    pairing.after(gpuContext); // a code to fetch, the countdown's timer: after the page is written
+    pairing.after(gpuContext); // a code to fetch, the countdown's timer: after the page and modal are written
   }
 
   // ----------------------------------------------------------------- reads
@@ -391,29 +391,12 @@
       ] });
   }
 
-  // A removed device cannot be brought back from here (it needs a new code), so every removal asks first.
-  function revokeDevice(deviceId) {
-    live.confirm = 'device:' + deviceId;
-    live.opener = '[data-team-action="device-revoke"][data-device-id="' + deviceId + '"]';
-    render();
-  }
-
-  // Cancel or Escape: the strip closes and focus goes back to the button that opened it.
-  function cancelConfirm() {
-    stopLeaveExport(); live.confirm = ''; render();
-    const opener = live.opener && body().querySelector(live.opener);
-    live.opener = '';
-    if (opener) opener.focus({ preventScroll: true });
-  }
-  // Enter presses a form's own button; Escape closes the export form, else the confirm strip it is in.
-  function onKeydown(event) {
-    if (view.submitOnEnter(event)) return;
-    if (event.key !== 'Escape' || !event.target.closest) return;
-    if (lifecycle.onEscape(event, gpuContext) || projectGroups.onEscape(event, gpuContext)) { event.stopPropagation(); return; }
-    if (!live.confirm || !event.target.closest('.team-set-confirm')) return;
-    event.stopPropagation();
-    cancelConfirm();
-  }
+  function revokeDevice(deviceId) { live.confirm = 'device:' + deviceId; render(); }
+  function clearStaleConfirm() { stopLeaveExport(); live.confirm = ''; }
+  function cancelConfirm() { clearStaleConfirm(); render(); }
+  function clearStaleReveal() { clearTimeout(copyTimer); copyTimer = null; live.reveal = null; live.copied = false; }
+  function closeReveal() { clearStaleReveal(); render(); }
+  function onKeydown(event) { view.submitOnEnter(event); }
 
   function copyCode() {
     const s = live;
@@ -432,12 +415,13 @@
   // What the GPU groups (renderer-settings-team-gpu.js) may use of this page.
   const gpuContext = {
     data, call, run, hostedTeam: () => store().hostedTeam(), confirm: () => live.confirm, body, drafts: () => live.drafts, reveal: () => live.reveal,
+    modalMount: () => (modal ? modal.mount() : null), cancelConfirm, clearStaleConfirm, closeReveal, clearStaleReveal, act,
     setConfirm: (value) => { live.confirm = value; },
     render: (force = false) => { if (force) lastHtml = null; render(); },
     // Slice 5-6 (network and lifecycle): a secret is read from its field when used, never kept in `live`.
     seed: (value) => store().seed(value), refreshAll, names,
-    secret: (id) => { const el = body() && body().querySelector('#' + id); return el ? String(el.value || '') : ''; },
-    clearSecret: (id) => { const el = body() && body().querySelector('#' + id); if (el) el.value = ''; },
+    secret: (id) => { const el = find('#' + id); return el ? String(el.value || '') : ''; },
+    clearSecret: (id) => { const el = find('#' + id); if (el) el.value = ''; },
     setNote: (group, text) => { live.errors[group] = text; },
   };
 
@@ -458,53 +442,60 @@
     if (segment) { live.drafts.inviteRole = segment.getAttribute('data-value') === 'read_only' ? 'read_only' : 'member'; render(); return; }
     const button = event.target.closest && event.target.closest('[data-team-action]');
     if (!button || button.disabled) return;
-    const { teamAction: action, teamId, memberId, deviceId, inviteId } = button.dataset;
+    act(button.dataset.teamAction, button.dataset, button);
+  }
+
+  function act(action, ids = {}, button = null) {
+    const { teamId, memberId, deviceId, inviteId } = ids;
     if (server.action(action, { render, target: button })) return;
+    const snap = data();
     const hosted = store().hostedTeam();
     const hostedId = hosted && hosted.team_id;
-    const done = (_answer, s) => { s.confirm = ''; s.opener = ''; };
+    const roster = (hostedId && snap.lists[hostedId]?.roster) || [];
+    const done = (_answer, s) => { s.confirm = ''; };
     switch (action) {
       case 'deploy':
         if (!okText(live.drafts.teamName)) { live.errors.host = words.errorText({ reason: 'team_name_invalid' }); render(); return; }
         void deploy(live.drafts.teamName.trim(), 'deploy', 'host'); return;
-      case 'start': void deploy(data().host && data().host.team_name, 'start', 'status'); return;
+      case 'start': void deploy(snap.host && snap.host.team_name, 'start', 'status'); return;
       case 'stop':
-        if (othersActive()) { live.confirm = 'stop:' + (button.closest('[data-team-group="ownership"]') ? 'ownership' : 'status'); render(); return; }
+        if (othersActive()) { live.confirm = 'stop:' + (button && button.closest('[data-team-group="ownership"]') ? 'ownership' : 'status'); render(); return; }
         stopHost(); return;
-      case 'confirm-stop': stopHost(); return;
+      case 'confirm-stop': if (snap.host && snap.host.state === 'running') stopHost(); else cancelConfirm(); return;
       case 'join': void join(); return;
       case 'rename': {
         const name = live.drafts.rename ?? (hosted && hosted.team_name);
         if (!okText(name)) { live.errors.rename = words.errorText({ reason: 'team_name_invalid' }); render(); return; }
-        void command('rename', 'rename', 'rename', { team_id: hostedId, name: name.trim() }, { after: (_a, s) => { s.drafts.rename = undefined; }, refresh: 'all' }); return; // the name is in the team row and the host status
+        void command('rename', 'rename', 'rename', { team_id: hostedId, name: name.trim() }, { after: (_a, s) => { s.drafts.rename = undefined; }, refresh: 'all' }); return;
       }
       case 'invite-create': if (hosted) void createInvite(hosted); return;
       case 'invite-revoke': void command('invite-revoke:' + inviteId, 'invite', 'inviteRevoke', { team_id: hostedId, invite_id: inviteId }); return;
       case 'admit': void command('admit:' + memberId, 'people', 'memberAdmit', { team_id: hostedId, member_id: memberId }); return;
       case 'decline': live.confirm = 'decline:' + memberId; render(); return;
-      case 'confirm-decline': if (live.confirm === 'decline:' + memberId) void command('decline:' + memberId, 'people', 'memberRevoke', { team_id: hostedId, member_id: memberId }, { after: done }); return;
+      case 'confirm-decline': if (live.confirm === 'decline:' + memberId && roster.some((m) => m.member_id === memberId && m.state === 'pending')) void command('decline:' + memberId, 'people', 'memberRevoke', { team_id: hostedId, member_id: memberId }, { after: done }); else cancelConfirm(); return;
       case 'more': openMore(button, memberId); return;
       case 'confirm-cancel': cancelConfirm(); return;
-      case 'confirm-remove': void command('remove:' + memberId, 'people', 'memberRevoke', { team_id: hostedId, member_id: memberId }, { after: done }); return;
-      case 'confirm-owner': void command('owner:' + memberId, 'people', 'ownerTransfer', { team_id: hostedId, member_id: memberId }, { after: done }); return;
+      case 'confirm-remove': if (live.confirm === 'remove:' + memberId && roster.some((m) => m.member_id === memberId && m.state === 'active' && m.role !== 'owner')) void command('remove:' + memberId, 'people', 'memberRevoke', { team_id: hostedId, member_id: memberId }, { after: done }); else cancelConfirm(); return;
+      case 'confirm-owner': if (live.confirm === 'owner:' + memberId && roster.some((m) => m.member_id === memberId && m.state === 'active' && m.role !== 'owner')) void command('owner:' + memberId, 'people', 'ownerTransfer', { team_id: hostedId, member_id: memberId }, { after: done }); else cancelConfirm(); return;
       case 'device-invite': void deviceInvite(teamId, teamId === hostedId ? 'devices' : 'joined'); return;
       case 'device-revoke': revokeDevice(deviceId); return;
-      case 'confirm-device': void command('device-revoke:' + deviceId, 'devices', 'deviceRevoke', { team_id: teamId, device_id: deviceId }, { after: done }); return;
+      case 'confirm-device': if (live.confirm === 'device:' + deviceId && hosted && teamId === hostedId && view.ownDevicesOf(hosted, snap.lists[hostedId]?.devices).some((d) => d.device_id === deviceId)) void command('device-revoke:' + deviceId, 'devices', 'deviceRevoke', { team_id: teamId, device_id: deviceId }, { after: done }); else cancelConfirm(); return;
       case 'leave': live.confirm = 'leave:' + teamId; render(); return;
       case 'leave-export': if (exporter()) void exporter().start({ teamId, scope: 'all', origin: 'leave' }); return;
       case 'leave-export-cancel': if (exporter()) exporter().cancel(); return;
-      case 'confirm-leave': void command('leave:' + teamId, 'joined', 'leave', { team_id: teamId }, { after: done, refresh: 'all' }); return;
+      case 'confirm-leave': if (live.confirm === 'leave:' + teamId && snap.teams.some((t) => t.team_id === teamId && !['pending', 'deleted', 'revoked', 'needs_repair'].includes(t.state))) void command('leave:' + teamId, 'joined', 'leave', { team_id: teamId }, { after: done, refresh: 'all' }); else cancelConfirm(); return;
       case 'cancel-request': void command('leave:' + teamId, 'joined', 'leave', { team_id: teamId }, { refresh: 'all' }); return;
       case 'remove-team':
         // A needs_repair row deletes this PC's saved file and key: it asks first.
-        if ((data().teams.find((team) => team.team_id === teamId) || {}).state === 'needs_repair') { live.confirm = 'remove-team:' + teamId; render(); return; }
+        if ((snap.teams.find((team) => team.team_id === teamId) || {}).state === 'needs_repair') { live.confirm = 'remove-team:' + teamId; render(); return; }
         void command('remove:' + teamId, 'joined', 'removeTeam', { team_id: teamId }, { refresh: 'all' }); return;
       case 'confirm-remove-team':
         // Acted on only while the row still needs repair; a team that healed meanwhile keeps its file.
-        if ((data().teams.find((team) => team.team_id === teamId) || {}).state !== 'needs_repair') { live.confirm = ''; render(); return; }
+        if ((snap.teams.find((team) => team.team_id === teamId) || {}).state !== 'needs_repair') { live.confirm = ''; render(); return; }
         void command('remove:' + teamId, 'joined', 'removeTeam', { team_id: teamId }, { after: done, refresh: 'all' }); return;
       case 'recover': live.confirm = 'recover'; render(); return;
       case 'confirm-recover': {
+        if (live.confirm !== 'recover' || !viewModel().reclaim) { cancelConfirm(); return; }
         const who = names('reclaim');
         if (!who) return;
         void command('confirm-recover', 'reclaim', 'hostRecover', who,
@@ -559,6 +550,7 @@
     if (next === container) return;
     if (container) leaveTeamSection();
     container = next;
+    modal = modals.createHost(next.ownerDocument, gpuContext, { onClick, onInput, onChange, onKeydown });
     lastHtml = null;
     for (const [type, handler, capture] of [['click', onClick], ['input', onInput], ['change', onChange], ['keydown', onKeydown], ['toggle', onToggle, true], ['paste', onFile], ['dragover', onFile], ['drop', onFile]]) {
       container.addEventListener(type, handler, capture === true);
@@ -576,6 +568,7 @@
   // Leaving drops everything the section held: any shown code, drafts, confirms and lists.
   function leaveTeamSection() {
     stopLeaveExport();
+    if (modal) { modal.dispose(); modal = null; }
     unsubscribers.splice(0).forEach((fn) => { try { fn(); } catch (_error) { /* best effort */ } });
     removeListeners.splice(0).forEach((fn) => fn());
     clearTimeout(copyTimer);

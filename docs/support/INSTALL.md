@@ -13,7 +13,7 @@ Download **[Jenny-Setup-x64.exe](https://github.com/SaltyPretz3l/jenny/releases/
 
 ### First launch
 
-Choose a local model route—**Use Ollama on this computer** or **Connect an existing server** (Ollama, `llama-server`, vLLM, Strata, or OpenAI-compatible)—and pick a workspace folder whenever you're ready for file/shell tools (tools stay fail-closed until a project root is bound). You can re-run setup any time from **Settings → Profile, data & updates**.
+Choose a local model route—**Use Ollama on this computer** or **Connect an existing server** (Ollama, `llama-server`, vLLM, Strata, or OpenAI-compatible)—and pick a workspace folder whenever you're ready for file/shell tools (tools stay fail-closed until a project root is bound). You can re-run setup any time from **Settings → Readiness → Setup** (**Open setup** / **Resume setup**).
 
 <details>
 <summary><strong>Linux (experimental x64 <code>.deb</code> &amp; AppImage)</strong></summary>
@@ -110,6 +110,6 @@ npm run dev
 npm run test:dist
 ```
 
-**Removing Jenny:** Use **Settings → Profile, data & updates → Data & removal** in the app, or `npm run uninstall` from a source clone. You can create a verified encrypted or plain backup archive, remove only the app while keeping chats, or purge Jenny data without ever touching shared models or ordinary project files. See [UNINSTALL_AND_DATA_RECOVERY.md](../operations/UNINSTALL_AND_DATA_RECOVERY.md).
+**Removing Jenny:** Use **Settings → System → Data & privacy → Remove Jenny** in the app, or `npm run uninstall` from a source clone. You can create a verified encrypted or plain backup archive, remove only the app while keeping chats, or purge Jenny data without ever touching shared models or ordinary project files. See [UNINSTALL_AND_DATA_RECOVERY.md](../operations/UNINSTALL_AND_DATA_RECOVERY.md).
 
 </details>

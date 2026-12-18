@@ -14,6 +14,9 @@ function makeService() {
   const events = [];
   return {
     events,
+    startedEvents() {
+      return events.filter((event) => event.name === 'background-job-started');
+    },
     emit(name, payload) {
       events.push({ name, payload });
     },
@@ -31,7 +34,7 @@ test('a tool result carrying metadata.background_job_id emits background-job-sta
     metadata: { background_job_id: 'abc123def456', background_job_pid: 777 },
   });
   assert.equal(claimed, true);
-  assert.deepEqual(service.events, [{
+  assert.deepEqual(service.startedEvents(), [{
     name: 'background-job-started',
     payload: {
       jobId: 'abc123def456',
@@ -48,7 +51,7 @@ test('a tool result carrying metadata.background_job_id emits background-job-sta
 test('MON-05: the turn execution root rides the registration event', () => {
   const service = makeService();
   noteBackgroundJobFromToolResult(service, CTX, backgroundResult(), 'project-root');
-  assert.equal(service.events[0].payload.workspaceRoot, 'project-root');
+  assert.equal(service.startedEvents()[0].payload.workspaceRoot, 'project-root');
 });
 
 test('a missing or malformed background_job_pid forwards as null, never a guess', () => {
@@ -59,7 +62,7 @@ test('a missing or malformed background_job_pid forwards as null, never a guess'
       metadata: { background_job_id: 'abc123def456', background_job_pid: badPid },
     }));
     assert.equal(claimed, true);
-    assert.equal(service.events[0].payload.pid, null, `pid ${String(badPid)} must forward as null`);
+    assert.equal(service.startedEvents()[0].payload.pid, null, `pid ${String(badPid)} must forward as null`);
   }
 });
 
@@ -91,7 +94,7 @@ test('results without a valid job id are ignored', () => {
     noteBackgroundJobFromToolResult(service, CTX, backgroundResult({ metadata: ['not-an-object'] })),
     false
   );
-  assert.equal(service.events.length, 0);
+  assert.equal(service.startedEvents().length, 0);
 });
 
 test('only canonical background run_command results register', () => {
@@ -115,7 +118,7 @@ test('only canonical background run_command results register', () => {
     false,
     'a malformed tool_input cannot prove run_in_background'
   );
-  assert.equal(service.events.length, 0);
+  assert.equal(service.startedEvents().length, 0);
 });
 
 test('a status read that reports the job settled emits background-job-read', () => {
@@ -156,7 +159,7 @@ test('a job started after a mid-turn worktree switch registers under the new roo
   noteBackgroundJobFromToolResult(service, CTX, backgroundResult({
     metadata: { background_job_id: 'fedcba987654' },
   }), toolContext?.workspaceRoot);
-  assert.deepEqual(service.events.map((event) => event.payload.workspaceRoot), ['primary-root', 'worktree-root']);
+  assert.deepEqual(service.startedEvents().map((event) => event.payload.workspaceRoot), ['primary-root', 'worktree-root']);
   current = null; // the authority closed: the last readable root stays
   assert.equal(toolContext.workspaceRoot, 'worktree-root');
 });

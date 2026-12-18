@@ -468,7 +468,113 @@
       + use.rows.map((row) => `<div class="session-rail-perf-use-row" title="${escapeHtml(row.tip)}"><span class="session-rail-perf-use-name">${escapeHtml(row.name)}</span><span class="session-rail-perf-use-share">${escapeHtml(row.share)}</span></div>`).join('') + '</div>';
   }
 
-  const performanceGpu = Object.freeze({ formatGigabytes, describeModels, describeGpuUse, modelHtml, useHtml });
+  function formatCountTokens(tokens) {
+    if (!finite(tokens) || tokens < 0) return '0';
+    if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
+    if (tokens >= 1000) return `${(tokens / 1000).toFixed(1)}k`;
+    return String(Math.round(tokens));
+  }
+
+  function formatRateText(value, jt = fallbackJt) {
+    if (!finite(value) || value < 0) return '';
+    const shown = value >= 1000 ? `${(value / 1000).toFixed(1)}k` : (value >= 10 ? String(Math.round(value)) : value.toFixed(1));
+    return jt('chat.sessionRail.performance.rate', '{value} tok/s', { value: shown });
+  }
+
+  // D1 A: live combined throughput strip, shown only while 2+ chats stream concurrently.
+  function describeAggregate(raw, jt = fallbackJt) {
+    if (!isObject(raw) || !finite(raw.active_count) || raw.active_count < 2) return null;
+    const count = Math.trunc(raw.active_count);
+    const slots = finite(raw.slots) && raw.slots > 1 ? Math.trunc(raw.slots) : 0;
+    const model = typeof raw.model_name === 'string' ? raw.model_name.trim() : '';
+    const meta = [model, slots ? jt('chat.sessionRail.performance.slotsCount', '{slots} slots', { slots }) : ''].filter(Boolean).join(' \u00b7 ');
+    const writeRate = finite(raw.decode_tps) && raw.decode_tps > 0 ? formatRateText(raw.decode_tps, jt) : '';
+    const readRate = finite(raw.prefill_tps) && raw.prefill_tps > 0 ? formatRateText(raw.prefill_tps, jt) : '';
+    const header = writeRate
+      ? jt('chat.sessionRail.performance.headerConcurrent', '{rate} \u00b7 {count} chats', { rate: writeRate, count })
+      : jt('chat.sessionRail.performance.headerConcurrentWarming', '{count} chats running', { count });
+    return {
+      count,
+      title: jt('chat.sessionRail.performance.aggregateTitle', 'All chats \u00b7 {count} running', { count }),
+      meta,
+      writeText: writeRate
+        ? jt('chat.sessionRail.performance.aggregateWriting', '{rate} writing', { rate: writeRate })
+        : jt('chat.sessionRail.performance.measuring', 'Measuring\u2026'),
+      readText: readRate ? jt('chat.sessionRail.performance.aggregateReading', '{rate} reading', { rate: readRate }) : '',
+      header,
+    };
+  }
+
+  // D2 A: closed disclosure beneath the 2x2 grid for cumulative chat (+ spawned) totals.
+  function describeRollup(raw, jt = fallbackJt) {
+    if (!isObject(raw) || !finite(raw.turn_count) || raw.turn_count < 1) return null;
+    const turns = Math.trunc(raw.turn_count);
+    const spawned = finite(raw.spawned_count) && raw.spawned_count > 0 ? Math.trunc(raw.spawned_count) : 0;
+    const written = formatCountTokens(finite(raw.generated_tokens) ? raw.generated_tokens : 0);
+    const turnWord = turns === 1
+      ? jt('chat.sessionRail.performance.rollupTurnOne', '1 turn')
+      : jt('chat.sessionRail.performance.rollupTurnMany', '{count} turns', { count: turns });
+    const summary = spawned > 0
+      ? jt('chat.sessionRail.performance.rollupSummarySpawned', 'This chat & spawned \u00b7 {turns} \u00b7 {written} written', { turns: turnWord, written })
+      : jt('chat.sessionRail.performance.rollupSummary', 'This chat \u00b7 {turns} \u00b7 {written} written', { turns: turnWord, written });
+    const rows = [];
+    if (finite(raw.avg_decode_tps) && raw.avg_decode_tps > 0) {
+      const avg = formatRateText(raw.avg_decode_tps, jt);
+      const peak = finite(raw.peak_combined_decode_tps) && raw.peak_combined_decode_tps > 0
+        ? formatRateText(raw.peak_combined_decode_tps, jt) : '';
+      rows.push({
+        label: jt('chat.sessionRail.performance.rollupAvgWriting', 'Average writing'),
+        value: peak ? jt('chat.sessionRail.performance.rollupAvgWithPeak', '{avg} (peak {peak})', { avg, peak }) : avg,
+      });
+    } else if (finite(raw.peak_combined_decode_tps) && raw.peak_combined_decode_tps > 0) {
+      rows.push({
+        label: jt('chat.sessionRail.performance.rollupPeakCombined', 'Peak combined'),
+        value: formatRateText(raw.peak_combined_decode_tps, jt),
+      });
+    }
+    if (finite(raw.prompt_tokens) && raw.prompt_tokens > 0) {
+      const total = formatCountTokens(raw.prompt_tokens);
+      const cached = finite(raw.cached_prompt_tokens) && raw.cached_prompt_tokens >= 0
+        ? Math.round(Math.min(raw.cached_prompt_tokens / raw.prompt_tokens, 1) * 100) : null;
+      rows.push({
+        label: jt('chat.sessionRail.performance.rollupPromptTokens', 'Prompt tokens'),
+        value: cached !== null ? jt('chat.sessionRail.performance.rollupPromptCached', '{total} ({pct}% cached)', { total, pct: cached }) : total,
+      });
+    }
+    if (spawned > 0) {
+      const titles = Array.isArray(raw.spawned_titles) ? raw.spawned_titles.filter((item) => typeof item === 'string' && item.trim()) : [];
+      rows.push({
+        label: jt('chat.sessionRail.performance.rollupSpawnedChats', 'Spawned chats'),
+        value: titles.length ? titles.join(', ') : String(spawned),
+      });
+    }
+    return { key: 'rollup', summary, rows };
+  }
+
+  function aggregateHtml(aggregate) {
+    if (!aggregate) return '';
+    const meta = aggregate.meta ? `<span class="session-rail-perf-agg-meta">${escapeHtml(aggregate.meta)}</span>` : '';
+    const read = aggregate.readText ? `<span class="session-rail-perf-agg-sub"> \u00b7 ${escapeHtml(aggregate.readText)}</span>` : '';
+    return '<div class="session-rail-perf-aggregate" data-rail-perf-aggregate="true">'
+      + `<div class="session-rail-perf-agg-head"><span class="session-rail-perf-agg-title"><span class="session-rail-perf-live-dot" aria-hidden="true"></span>${escapeHtml(aggregate.title)}</span>${meta}</div>`
+      + `<div class="session-rail-perf-agg-values"><span class="session-rail-perf-agg-rate">${escapeHtml(aggregate.writeText)}</span>${read}</div>`
+      + '</div>';
+  }
+
+  function rollupHtml(rollup, openDetails) {
+    if (!rollup) return '';
+    const open = openDetails && openDetails.has(rollup.key) ? ' open' : '';
+    const inner = rollup.rows.length
+      ? `<div class="session-rail-perf-split">${rollup.rows.map((row) => `<div class="session-rail-perf-split-row"><span>${escapeHtml(row.label)}</span><span class="session-rail-perf-split-value">${escapeHtml(row.value)}</span></div>`).join('')}</div>`
+      : '';
+    return `<details class="session-rail-perf-details inv-disclosure session-rail-perf-rollup" data-rail-perf-details="${escapeHtml(rollup.key)}"${open}>`
+      + `<summary>${escapeHtml(rollup.summary)}</summary>${inner}</details>`;
+  }
+
+  const performanceGpu = Object.freeze({
+    formatGigabytes, describeModels, describeGpuUse, modelHtml, useHtml,
+    describeAggregate, describeRollup, aggregateHtml, rollupHtml,
+  });
 
   return { ICONS, CHEVRON, valueHtml, bodyHtml, headHtml, sectionHtml, performanceGpu };
 });

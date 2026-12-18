@@ -1405,8 +1405,21 @@ def test_python_result_reader_refuses_oversize_before_json_decode(
         sandbox_module._read_result_payload(result_path)
 
 
+def _simulate_start_ticket(argv: list[str], fault: str | None) -> None:
+    ticket = Path(argv[-4])
+    scratch = Path(argv[-1])
+    assert ticket.is_file() and ticket.parent != scratch
+    if fault != "before":
+        ticket.unlink()
+    if fault:
+        for child in scratch.iterdir():
+            child.unlink()
+
+
 @_windows_layout
+@pytest.mark.parametrize("fault", [None, "before", "cleared"])
 def test_windows_sandbox_starts_process_suspended_before_job_assignment(
+    fault: str | None,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1441,6 +1454,7 @@ def test_windows_sandbox_starts_process_suspended_before_job_assignment(
                 ),
                 encoding="utf-8",
             )
+            _simulate_start_ticket(argv, fault)
             processes.append(self)
 
         def poll(self) -> int:
@@ -1478,7 +1492,7 @@ def test_windows_sandbox_starts_process_suspended_before_job_assignment(
     monkeypatch.setattr(sandbox_module, "JobObject", _FakeJobObject)
 
     scratch_root = sandbox_module.create_scratch_dir()
-    result = sandbox_module.execute_sandboxed(
+    options = dict(
         code="print(1)",
         venv_python=tmp_path / "python.exe",
         timeout_seconds=5,
@@ -1486,6 +1500,12 @@ def test_windows_sandbox_starts_process_suspended_before_job_assignment(
         working_directory=scratch_root,
         work_dir=scratch_root,
     )
+    if fault:
+        with pytest.raises(RuntimeError, match="did not produce") as caught:
+            sandbox_module.execute_sandboxed(**options)
+        assert interpreter_module.is_runtime_wrapper_fault(caught.value) == (fault == "before")
+        return
+    result = sandbox_module.execute_sandboxed(**options)
     work_dir = result.work_dir
     try:
         assert result.returncode == 0

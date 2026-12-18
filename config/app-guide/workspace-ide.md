@@ -7,8 +7,8 @@ The Workspace (Ctrl+3) is Jenny's built-in IDE. It works on the Workspace folder
 - Explorer: the file tree. You can rename, move, create and delete files (deletes go to the recycle bin with an Undo), use Find in Folder, and Open in Terminal on a folder.
 - Editor: a Monaco editor with a Git gutter, tabs (pin, close others, compare with saved, reopen the last closed tab), a Problems list for open TypeScript, JavaScript, JSON and CSS files, bookmarks, Quick Open by file name, go to line or symbol, and find and replace across the workspace with an undo.
 - Editor groups: you can split the editor into several groups. A group can be bound to a chat: files Jenny opens from that chat land in the bound group, and runs started there use the bound chats.
-- Bottom panel: Terminal and Problems. Ctrl+` toggles it.
-- Status bar: line and column, indentation, line ending, the Git branch (click to switch branch), and problem counts.
+- Bottom panel: Terminal, Problems and Debug. Ctrl+` toggles it.
+- Status bar: line and column, indentation, line ending, the Git branch (click to switch branch), language server status, build/run Target picker, project environment/dev container location, and problem counts.
 - Jenny dock: Jenny sits beside the editor. It is the same session as the Chat view, so the conversation carries over. A switch lets the dock show Chat or Changes.
 
 Editor preferences (font size, tab size, rulers, word wrap, minimap, line numbers, format on save, trim trailing whitespace, final newline, auto-save) are in Settings > Editor.
@@ -33,15 +33,19 @@ Open Preview from a file's right-click menu, or open one in the editor and switc
 
 ## Git: Source Control, branches and Changes
 
-- Source Control lists changed files in a Changed group; a file Jenny changed carries a Jenny marker that opens the change in Changes. Stage, Unstage or Stage All, type a commit message (or press Write message to have your configured model draft one from the staged changes, as a one-shot request kept out of the chat), and Commit. Discard restores the last committed version and cannot be undone, so it asks first. A folder that is not a Git repository says so.
+- Source Control lists changed files in a Changed group; a file Jenny changed carries a Jenny marker that opens the change in Changes. Stage, Unstage or Stage All, type a commit message (or press Write message to have your configured model draft one from the staged changes, as a one-shot request kept out of the chat), and Commit. Discard restores the last committed version and cannot be undone, so it asks first. Source Control also tracks live Git operations, including merge-in-progress state and conflict counts before committing. A folder that is not a Git repository says so.
 - Branches: switch or create a branch from the status bar or the command palette. If you have uncommitted work, Jenny offers to shelve changes first and later Restore shelved changes. Undo last commit keeps your changes in the working files.
 - History shows recent commits; selecting one shows its changes.
 - Changes: the chat dock's Changes view collects Jenny's suggested changes (in Propose mode) and a History of changes already made, with Undo and Redo. See run-modes-and-approvals. The Working tree is the live Git state and may include edits Jenny did not make.
 - Worktrees: Jenny can create and switch isolated Git worktrees when Settings > Tools > Worktree tools is on. The session summary names the worktree a chat is in.
 
-## Run and test
+## Run, targets, debugging and environments
 
+- Build, run and test targets: click the Target item in the status bar to pick from discovered Configure, Build, Run and Test targets (npm scripts, Cargo, pyproject, justfile, CMake presets, VS Code tasks). Ctrl+Shift+B builds the active target, and Run Active Target builds and runs it.
 - Run this file and Run npm script start a task in the workspace. Output appears in a task footer with the exit code and duration, a Run again button, and Ask Jenny to fix when the task failed.
+- Debugger: the Debug tab in the bottom panel shows step controls, call stack, variables, watch expressions and a debug console. F5 builds and starts debugging for supported C, C++ and Rust run targets.
+- Language servers (LSP): click the language item in the status bar to allow language tools in a project (asked once per project), inspect active servers, restart a stopped server or set server paths. This provides editor diagnostics, symbols, definitions and references, and powers Jenny's lsp tool.
+- Dev containers and project environment: the status bar's location item (This PC or Container) lets you open or rebuild a project's devcontainer.json after reviewing and confirming what it runs. The environment item shows which .env or setup script provides project variables (variable names only, with a trust prompt before running a setup script).
 - Test configurations: you can save test configurations in the Test Runner. Jenny's verify tool can run only the configurations you saved, and each run is labeled "by you" or "by Jenny". Test running can be turned off.
 - Only one task runs at a time. Stop kills the process tree.
 

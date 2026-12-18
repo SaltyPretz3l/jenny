@@ -47,9 +47,6 @@ const EXPECTED_TRUE_SPELLCHECK_IDENTITIES = Object.freeze({
     "textField:id:'calFormTitle'",
     "textField:id:'calFormNotes'",
   ],
-  'renderer/features/renderer-dashboard-widgets-core.js': [
-    "textField:id:'homeAskPill'",
-  ],
   'renderer/features/renderer-dashboard-widgets-scratchpad.js': [
     "textField:id:'homeScratchpadRename'",
   ],
@@ -80,13 +77,33 @@ const EXPECTED_TRUE_SPELLCHECK_IDENTITIES = Object.freeze({
     // The suggestion bar's comment and reject-reason note (row 35 Plan Plus): prose.
     'markup:data-inline-note',
   ],
-  // Team conversation prompt box (rows 171-172): the member writes a prose prompt, same as #chatInput.
-  'renderer/team/renderer-team-project-box.js': [
-    'markup:data-project-input',
-  ],
   // Row 223 Phase 5: Deny with guidance, the reviewer's prose note to Jenny.
   'renderer/team/renderer-team-approval-review.js': [
     "textField:className:'team-approval-guidance__field'",
+  ],
+  // Row 259 C2: Team prose composers and inline editors opt into delegated spellcheck.
+  'renderer/team/renderer-team-composer.js': [
+    'markup:data-composer-image-paste',
+  ],
+  'renderer/team/renderer-team-decision-save.js': [
+    "textField:id:'team-decision-body'",
+  ],
+  'renderer/team/renderer-team-message-actions.js': [
+    'markup:class:team-edit__input',
+  ],
+  'renderer/team/renderer-team-project-actions.js': [
+    'markup:class:team-edit__input',
+  ],
+  // Team conversation prompt box (rows 171-172): the member writes a prose prompt, same as #chatInput.
+  'renderer/team/renderer-team-project-box.js': [
+    'markup:data-composer-image-paste',
+  ],
+  'renderer/team/renderer-team-project-queue.js': [
+    'markup:data-queue-edit',
+  ],
+  'renderer/team/renderer-team-thread-parts.js': [
+    'markup:class:team-edit__input',
+    'markup:data-composer-image-paste',
   ],
 });
 
@@ -178,16 +195,17 @@ function propertyValue(objectSource, propertyName) {
 
 function textFieldRecords(source) {
   const records = [];
-  const pattern = /\b(?:[A-Za-z_$][\w$]*\.)?(?:textField|renderTextField|field|textInput)\s*\(\s*\{(?:[^{}]|\{[^{}]*\})*\}\s*\)/g;
+  const pattern = /\b(?:[A-Za-z_$][\w$]*\.)?(?:textField|renderTextField|fieldHtml|field|textInput)\s*\(\s*\{(?:[^{}]|\{[^{}]*\})*\}\s*\)/g;
   for (const match of source.matchAll(pattern)) {
     if (!/\bspellcheck\s*:\s*true\b/.test(match[0])) continue;
     const isTextInput = /\btextInput\s*\(/.test(match[0]);
     const dataAttr = isTextInput ? /['"](data-[a-z0-9_-]+)['"]\s*:/i.exec(match[0])?.[1] : null;
     const id = propertyValue(match[0], 'id');
     const className = propertyValue(match[0], 'className');
+    const datasetEntry = !id && !className ? /dataset\s*:\s*\{\s*(['"][^'"]+['"]\s*:\s*['"][^'"]+['"])/.exec(match[0])?.[1] : null;
     const identity = dataAttr
       ? `markup:${dataAttr}`
-      : (id ? `textField:id:${id}` : `textField:className:${className || '<missing>'}`);
+      : (id ? `textField:id:${id}` : (className ? `textField:className:${className}` : (datasetEntry ? `textField:dataset:${compactExpression(datasetEntry)}` : 'textField:className:<missing>')));
     records.push({
       identity,
       start: match.index,

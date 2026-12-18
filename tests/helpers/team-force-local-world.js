@@ -7,6 +7,8 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const { saveClientFile } = require('../../services/team/client-file');
 const { saveSharing } = require('../../services/team/node/sharing-file');
@@ -69,6 +71,11 @@ function fakePorts() {
 // `dir` and `records` reuse a profile (a second launch); `hostRelease` replaces the stand-in host's release.
 function world(t, { mode = 'disabled', teams = 2, sharingOn = true, reader = true, dir = null, records = null, hostRelease = null } = {}) {
   const profile = dir || tempProfile(t, 'jenny-force-local-');
+  if (!dir) {
+    const hostDir = path.join(profile, 'team-host');
+    fs.mkdirSync(hostDir, { recursive: true });
+    fs.writeFileSync(path.join(hostDir, 'host-config.json'), '{}');
+  }
   const saved = records || Array.from({ length: teams }, () => savedRecord());
   if (!records) for (const record of saved) assert.equal(saveClientFile(profile, record).ok, true);
   if (!records && sharingOn && saved[0]) assert.equal(saveSharing(profile, saved[0].team_id, { on: true, claim_seq: 7 }).ok, true);

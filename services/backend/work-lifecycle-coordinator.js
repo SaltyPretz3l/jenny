@@ -110,6 +110,18 @@ function normalizeAgentStatusEvent(value = {}) {
   if (childTaskId || childAgentId) {
     event.childTerminal = source.childTerminal === true || source.child_terminal === true;
     event.childSuccess = source.childSuccess === true || source.child_success === true;
+    const attemptId = normalizeString(source.attemptId || source.childAttemptId || source.child_attempt_id || source.attempt_id).slice(0, 120);
+    if (attemptId) event.attemptId = attemptId;
+    const helperId = normalizeString(source.helperId || source.childHelperId || source.child_helper_id || source.helper_id).slice(0, 120);
+    if (helperId) event.helperId = helperId;
+    const childMode = normalizeString(source.childMode || source.child_mode).toLowerCase();
+    if (childMode === 'read' || childMode === 'write') event.childMode = childMode;
+    const rawBound = source.routeBound ?? source.route_bound;
+    if (typeof rawBound === 'boolean') event.routeBound = rawBound;
+    if (typeof source.controlRef === 'string' && source.controlRef) event.controlRef = source.controlRef;
+    if (typeof source.canStop === 'boolean') event.canStop = source.canStop;
+    if (typeof source.canMessage === 'boolean') event.canMessage = source.canMessage;
+    if (typeof source.uncertain === 'boolean') event.uncertain = source.uncertain;
   }
   if (model) event.model = model;
   if (provider) event.provider = provider;
@@ -160,6 +172,10 @@ function normalizeAgentProgressNotification(params = {}, {
     childLabel: params.child_label || params.childLabel,
     childTerminal: params.child_terminal === true || params.childTerminal === true,
     childSuccess: params.child_success === true || params.childSuccess === true,
+    attemptId: params.child_attempt_id || params.attempt_id,
+    helperId: params.child_helper_id || params.helper_id,
+    childMode: params.child_mode,
+    routeBound: typeof params.route_bound === 'boolean' ? params.route_bound : undefined,
     model: params.model,
     provider: params.provider,
     usage: params.usage,

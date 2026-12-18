@@ -190,13 +190,21 @@ returns a `streamId`, the pending attachment and chip are cleared. Queued sends
 capture their own attachment so a later composer selection cannot replace it.
 
 The sidecar inserts the selected body as a request-time section headed
-`## Invoked Skill: <name>`. Cloud engines get it as a system message. Local
-template engines carry it in the trailing `## Turn Context` row before the
-user's message, so a skill use does not invalidate the cached conversation
-prefix (`JENNY_ENABLE_TRAILING_TURN_CONTEXT=0` restores the system message).
-The model sees the message, then and in later turns, as `/<command> <text>`.
-This direct route is independent of whether the automatic skill index is
-visible for the current engine.
+`## Invoked Skill: <name>`. Local template engines (`ollama`, `vllm`,
+`openai-compatible`), all API-key provider transports
+(`anthropic_messages_v1`, `openai_chat_completions_v1` including
+OpenAI/Gemini/OpenRouter, and `openai_responses_v1`), and the ChatGPT
+subscription lane carry it in the trailing `## Turn Context` row placed
+immediately before the user's message (demoted to user text on the wire) so a
+skill use does not invalidate the cached leading system prefix
+(`sidecar/ai/context/turn_context.py`, `sidecar/ai/routing/system_messages.py`).
+`codex-cli` and `mock` keep it as a leading system message, and kill switches
+restore the leading system message (`JENNY_ENABLE_TRAILING_TURN_CONTEXT=0`
+globally, `JENNY_ENABLE_API_TRAILING_TURN_CONTEXT=0` for API-key transports,
+and `JENNY_ENABLE_CHATGPT_TRAILING_TURN_CONTEXT=0` for ChatGPT). The model sees
+the message, then and in later turns, as `/<command> <text>`. This direct route
+is independent of whether the automatic skill index is visible for the current
+engine.
 
 A command named mid-message ("please /po-review the composer") applies the
 same way when the request carries no explicit invocation (2026-11-01). The
@@ -323,8 +331,12 @@ compiles the three personality files into `### Voice`, `### About the user`, and
 The personality block is one request-time system message on a non-minimal turn.
 Its own precedence sentence states that personality shapes tone, while the
 current request and runtime, workspace, and tool instructions take precedence.
-Invoked skills and any automatic skills overlay are separate request-time system
-guidance; they do not rewrite the cache-stable base prompt.
+The automatic skills overlay is separate request-time system guidance, and
+invoked skills ride in the trailing `## Turn Context` row on engines with
+trailing turn context enabled (local template engines, API-key provider
+transports, and ChatGPT) or as a leading system message otherwise (`codex-cli`,
+`mock`, or with trailing turn context disabled); neither rewrites the
+cache-stable base prompt.
 
 ## Troubleshooting
 
@@ -364,11 +376,18 @@ Invalid skill command; using '<derived-command>' from the directory name.
 If both the explicit and derived values are invalid, the command is empty and no
 slash entry is registered.
 
-The built-ins `help`, `context`, `compact`, and `note` reserve their command
-names. A skill that collides with one is skipped. When enabled skills share a
-command, the first entry encountered is retained and later entries are skipped.
-The snapshot is traversed by scope in bundled, user, project order; entries
-within each scope are path-sorted by the Electron skill service.
+Built-in composer slash commands reserve their command names—both the static
+`BUILT_INS` guard (`help`, `context`, `compact`, `note`, `remember`, `forget`,
+`memory`, `image`) in
+[`renderer/chat/renderer-skill-slash-commands.js`](../renderer/chat/renderer-skill-slash-commands.js)
+and every non-`attach` command registered in
+[`renderer/shell/renderer-slash-command-registry.js`](../renderer/shell/renderer-slash-command-registry.js)
+(`registerBuiltInSlashCommands`, which currently also registers `linked`,
+`handoff`, `activity`, `reset`, and `forget-chat`). A skill that collides with
+any reserved name is skipped. When enabled skills share a command, the first
+entry encountered is retained and later entries are skipped. The snapshot is
+traversed by scope in bundled, user, project order; entries within each scope
+are path-sorted by the Electron skill service.
 
 Each collision logs `slash.skill_command_collision` at `WARN` with `command`,
 `firstId`, and `secondId`. A built-in winner is identified as, for example,

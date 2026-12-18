@@ -96,6 +96,7 @@ const ROOM_CASES = [
   ['conversationMessageEdit', 'team.project.message.edit', { message_id: 'msg_1', text: 'edited' }, { message_id: 'msg_1', revision: 'boot:3' }, 'revision'],
   ['conversationMessageDelete', 'team.project.message.delete', { message_id: 'msg_1' }, { message_id: 'msg_1', revision: 'boot:4' }, 'message_id'],
   ['conversationMessageReact', 'team.project.message.react', { message_id: 'msg_1', key: 'thumbs_up', on: true }, { message_id: 'msg_1', revision: 'boot:5' }, 'revision'],
+  ['conversationMessageAskJenny', 'team.project.message.ask_jenny', { message_id: 'msg_1' }, { revision: 'boot:5', turn_id: 'turn_1', queued: false, removed: true }, 'revision'],
   ['conversationTyping', 'team.project.typing', {}, {}, null],
   ['conversationQueueEdit', 'team.project.queue.edit', { queue_id: QUEUE_ID, prompt: 'later' }, { queue_id: QUEUE_ID, size: 2, revision: 'boot:6' }, 'size'],
   ['conversationQueueRemove', 'team.project.queue.remove', { queue_id: QUEUE_ID }, { queue_id: QUEUE_ID, size: 1, revision: 'boot:7' }, 'queue_id'],

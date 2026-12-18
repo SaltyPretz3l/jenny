@@ -388,8 +388,8 @@
   const isSpoken = (m) => Boolean(m && m.role === 'assistant' && !TOOL_KINDS.has(m.kind) && typeof m.content === 'string' && m.content.trim());
   const spokenOf = (messages) => (Array.isArray(messages) ? messages : []).filter(isSpoken);
   const SEGMENT_GAP = '\n\n';
-  /** Splits pre-tool lead-in commentary from the post-tool answer only when a tool sits between spoken segments. */
-  function spokenSegments(messages) {
+  /** Splits pre-tool lead-in commentary from the post-tool answer; while running, pre-tool text classifies as leadIn as soon as a tool exists. */
+  function spokenSegments(messages, { running = false } = {}) {
     const list = Array.isArray(messages) ? messages : [];
     let lastTool = -1;
     for (let i = list.length - 1; i >= 0; i -= 1) {
@@ -398,7 +398,7 @@
     if (lastTool >= 0) {
       const before = list.slice(0, lastTool).filter(isSpoken);
       const after = list.slice(lastTool + 1).filter(isSpoken);
-      if (before.length && after.length) {
+      if (before.length && (after.length || running)) {
         return {
           leadIn: before.map((m) => m.content.trim()).join(SEGMENT_GAP),
           finalText: after.map((m) => m.content.trim()).join(SEGMENT_GAP),
@@ -418,7 +418,7 @@
     const ms = g.messages;
     const said = ms.filter((m) => m.role === 'assistant' && !TOOL_KINDS.has(m.kind));
     const text = spokenOf(ms).map((m) => m.content.trim()).join(SEGMENT_GAP);
-    const segs = spokenSegments(ms);
+    const segs = spokenSegments(ms, { running });
     const last = said[said.length - 1];
     const status = running ? 'running' : last && FAILED.has(last.status) ? 'failed' : last && STOPPED.has(last.status) ? 'stopped' : 'done';
     const named = ms.findLast((m) => m.role === 'assistant' && str(m.model_used));

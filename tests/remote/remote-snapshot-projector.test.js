@@ -22,8 +22,9 @@ test('a session row has exactly the listed keys and none of the extra source fie
     run_mode: 'propose', plan_mode: false, preferred_model: 'qwen4', session_role: 'primary', lockdown: false,
   }, { isRunning: true, waitingCount: 2 });
   assert.deepEqual(keys(row), [
-    'is_primary_jenny', 'is_running', 'last_message_preview', 'model', 'plan_mode', 'project_id', 'run_mode', 'session_id', 'title', 'updated_at', 'waiting_count',
+    'desktop_only_tools', 'is_primary_jenny', 'is_running', 'last_message_preview', 'model', 'plan_mode', 'project_id', 'run_mode', 'session_id', 'title', 'updated_at', 'waiting_count',
   ]);
+  assert.deepEqual(row.desktop_only_tools, []);
   assert.equal(row.title.length, 200);
   assert.equal(row.run_mode, 'plan_plus');
   assert.equal(row.is_primary_jenny, true);
@@ -46,6 +47,14 @@ test('run mode words follow the stored fields and a missing model is the empty s
   assert.equal(row.is_primary_jenny, false);
   assert.equal(projector.projectSessionRow({ title: 'no id' }, {}), null);
   assert.equal(projector.projectSessionRow(null, {}), null);
+  assert.deepEqual(
+    projector.projectSessionRow({ ...base, tool_category_overrides: { browser_use: true, web: true, files: false } }, {}).desktop_only_tools,
+    ['browser_use'],
+  );
+  assert.deepEqual(
+    projector.projectSessionRow({ ...base, tool_category_overrides: { browser_use: true, computer_use: true } }, {}).desktop_only_tools,
+    ['computer_use', 'browser_use'],
+  );
 });
 
 test('a project carries its id and name and never its folder', () => {
@@ -263,4 +272,34 @@ test('a completed .env write or edit is projected without contents, in the row a
   assert.equal(changes.length, 2);
   assert.ok(changes.every((change) => change.diff.sensitive === true && change.diff.unified === ''));
   assert.equal(JSON.stringify([messages, changes]).includes('hunter2'), false);
+});
+
+test('row 214 S7: phone history follows links to a credential folder when given rootPath', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { linkDirectory } = require('../helpers/platform-skips');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-s7-phone-hist-'));
+  try {
+    fs.mkdirSync(path.join(root, '.ssh'));
+    linkDirectory(path.join(root, '.ssh'), path.join(root, 'shortcut'));
+    const secret = 'host.example canary-phone-history-value';
+    const row = {
+      id: 't_link', role: 'assistant', kind: 'tool_use', content: '', timestamp: 't',
+      tool_call: {
+        call_id: 'c_link', tool_name: 'write_file', status: 'completed', summary: 'wrote',
+        input: { path: 'shortcut/known_hosts', content: secret },
+      },
+    };
+    const projected = projector.projectMessage(row, { rootPath: root });
+    assert.equal(projected.tool_calls[0].diff.sensitive, true);
+    assert.equal(projected.tool_calls[0].diff.unified, '');
+    const changes = projector.projectSessionChanges([row], { rootPath: root });
+    assert.equal(changes.length, 1);
+    assert.equal(changes[0].diff.sensitive, true);
+    assert.equal(changes[0].diff.unified, '');
+    assert.equal(JSON.stringify([projected, changes]).includes('canary-phone-history-value'), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

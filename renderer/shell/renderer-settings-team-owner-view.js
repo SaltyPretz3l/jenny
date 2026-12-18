@@ -15,7 +15,7 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
     || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
-  const { button, group, note, textInput, fieldRow, confirmBlock, row, codeBlock, ownDevicesOf, stopConfirm } = view;
+  const { button, group, note, textInput, fieldRow, row, ownDevicesOf } = view;
   const TTL_OPTIONS = [3_600_000, 86_400_000, 604_800_000];
   const ACTIVITY_PREVIEW = 5;
   const MAX_DEVICES = 3;
@@ -47,8 +47,7 @@
       [jt('settings.team.invite.elsewhereHelp', 'Send an invite as text or as a picture.'), vm.inviteLine].filter(Boolean).join(' '),
       '<div class="team-set-inline">' + inv().selectField({ id: 'teamInviteExpiry', ariaLabel: jt('settings.team.invite.expiry', 'When the invite expires'), value: String(vm.drafts.inviteTtl),
         options: TTL_OPTIONS.map((ms) => ({ value: String(ms), label: ttlLabels[ms] })) })
-      + button(vm, 'invite-create', jt('settings.team.invite.create', 'Create invite'), { variant: vm.reveal ? 'secondary' : 'primary' }) + '</div>');
-    const reveal = vm.reveal && vm.reveal.kind === 'invite' && vm.reveal.teamId === hosted.team.team_id ? codeBlock(vm, vm.reveal) + vm.pair.pictureBlock(vm, vm.reveal) : '';
+      + button(vm, 'invite-create', jt('settings.team.invite.create', 'Create invite'), { variant: 'primary' }) + '</div>');
     const invites = (hosted.invites || []).filter((invite) => invite.kind === 'new_member');
     const list = invites.length
       ? '<ul class="team-set-list team-set-list--follow">' + invites.map((invite) => row(
@@ -59,7 +58,7 @@
       : '';
     return group('invite', jt('settings.team.invite.heading', 'Invite someone'), {
       copy: jt('settings.team.invite.copy', 'Each way lets one person ask to join. Nobody gets in until you admit them.'),
-      body: role + vm.pair.pairRows(vm, hosted.team) + elsewhere + reveal + list + note(vm.errors.invite),
+      body: role + vm.pair.pairRows(vm, hosted.team) + elsewhere + list + note(vm.errors.invite),
     });
   }
 
@@ -73,14 +72,10 @@
     const fact = words.keyed(jt('settings.team.people.pendingFact', 'wants to join as {role} · {label} · {key}', {
       role: words.roleText(member.role), label: device.label || '', key: words.KEY_MARK }), words.keyOf(device.fingerprint));
     const ids = { memberId: member.member_id };
-    const confirm = vm.confirm === 'decline:' + member.member_id
-      ? confirmBlock(vm, jt('settings.team.people.declineConfirm', 'Decline {name}? Their invite is used up; invite them again to let them in.', { name: member.display_name }),
-        'confirm-decline', jt('settings.team.people.declineAction', 'Decline {name}', { name: member.display_name }), { variant: 'danger', ids, busyKey: 'decline:' + member.member_id })
-      : '';
     return row(member.display_name, '',
       button(vm, 'admit', jt('settings.team.people.admit', 'Admit'), { variant: 'primary', ids, busyKey: 'admit:' + member.member_id })
       + button(vm, 'decline', jt('settings.team.people.decline', 'Decline'), { ids, busyKey: 'decline:' + member.member_id }),
-      { factHtml: fact, extraHtml: '<p class="team-set-person__hint">' + escapeHtml(words.admitHint(member.display_name, device.fingerprint)) + '</p>' + confirm });
+      { factHtml: fact, extraHtml: '<p class="team-set-person__hint">' + escapeHtml(words.admitHint(member.display_name, device.fingerprint)) + '</p>' });
   }
 
   function memberRow(vm, hosted, member) {
@@ -94,15 +89,7 @@
     const acts = inv().selectField({ id: 'teamRole-' + member.member_id, ariaLabel: jt('settings.team.people.role', 'Role for {name}', { name: member.display_name }),
       value: member.role, options: roleOptions(), dataset: { 'member-id': member.member_id }, disabled: vm.isBusy('role:' + member.member_id) })
       + button(vm, 'more', '⋯', { variant: 'ghost', ids, ariaLabel: moreLabel, title: moreLabel, busyKey: 'more:' + member.member_id });
-    let confirm = '';
-    if (vm.confirm === 'remove:' + member.member_id) {
-      confirm = confirmBlock(vm, jt('settings.team.people.removeConfirm', 'Remove {name} from the team? Their devices are disconnected at once and they lose the team’s channels and shared projects. They can only come back with a new invite.', { name: member.display_name }),
-        'confirm-remove', jt('settings.team.people.removeAction', 'Remove {name}', { name: member.display_name }), { variant: 'danger', ids, busyKey: 'remove:' + member.member_id });
-    } else if (vm.confirm === 'owner:' + member.member_id) {
-      confirm = confirmBlock(vm, jt('settings.team.people.ownerConfirm', 'Make {name} the owner? You become a member. Only the owner can invite, admit, remove people and change roles, and only {name} can hand ownership back. The server keeps running on this PC.', { name: member.display_name }),
-        'confirm-owner', jt('settings.team.people.ownerAction', 'Make {name} the owner', { name: member.display_name }), { ids, busyKey: 'owner:' + member.member_id });
-    }
-    return row(name, fact, acts, { extraHtml: confirm });
+    return row(name, fact, acts);
   }
 
   function peopleGroup(vm, hosted) {
@@ -127,23 +114,12 @@
       const here = device.device_id === team.device_id;
       const fact = here ? jt('settings.team.devices.here', 'this PC') : lastSeen([device]);
       const ids = { teamId: team.team_id, deviceId: device.device_id };
-      const sentence = own.length <= 1
-        ? (team.role === 'owner' ? jt('settings.team.devices.lastConfirmOwner', 'This is your only device in this team. You can get back in from this PC with Get back in as the owner.')
-          : jt('settings.team.devices.lastConfirm', 'This is your only device in this team. Only the owner can bring you back.'))
-        : here ? jt('settings.team.devices.hereConfirm', 'This is the PC you are using now. It leaves the team at once; to use the team here again, add it from one of your other devices.')
-          : jt('settings.team.devices.otherConfirm', 'This device leaves the team at once. To use the team on it again, add it from one of your other devices.');
-      const confirm = vm.confirm === 'device:' + device.device_id
-        ? confirmBlock(vm, sentence, 'confirm-device', jt('settings.team.devices.removeAction', 'Remove this device'),
-          { variant: 'danger', ids, busyKey: 'device-revoke:' + device.device_id })
-        : '';
-      return row(device.label, fact, button(vm, 'device-revoke', jt('settings.team.devices.remove', 'Remove'), { ids, busyKey: 'device-revoke:' + device.device_id }),
-        { extraHtml: confirm });
+      return row(device.label, fact, button(vm, 'device-revoke', jt('settings.team.devices.remove', 'Remove'), { ids, busyKey: 'device-revoke:' + device.device_id }));
     }).join('');
-    const reveal = vm.reveal && vm.reveal.kind === 'device' && vm.reveal.teamId === team.team_id ? codeBlock(vm, vm.reveal)
-      : '<div class="team-set-after">' + button(vm, 'device-invite', jt('settings.team.devices.add', 'Add another device'), { ids: { teamId: team.team_id }, busyKey: 'device-invite:' + team.team_id }) + '</div>';
+    const add = '<div class="team-set-after">' + button(vm, 'device-invite', jt('settings.team.devices.add', 'Add another device'), { ids: { teamId: team.team_id }, busyKey: 'device-invite:' + team.team_id }) + '</div>';
     return group('devices', jt('settings.team.devices.heading', 'Your devices'), {
       copy: jt('settings.team.devices.copy', 'Up to three PCs can be you in this team.'),
-      body: '<ul class="team-set-list" data-team-devices>' + rows + '</ul>' + reveal + note(vm.errors.devices),
+      body: '<ul class="team-set-list" data-team-devices>' + rows + '</ul>' + add + note(vm.errors.devices),
     });
   }
 
@@ -179,7 +155,7 @@
         inv().actionButton({ label: jt('settings.team.ownership.handOverJump', 'Go to People'), variant: 'secondary', size: 'sm', dataset: { 'team-jump': 'people' } }))
         + fieldRow('teamStopRow', jt('settings.team.ownership.stop', 'Stop the server'),
           jt('settings.team.ownership.stopHelp', 'Everyone is disconnected. Members, projects and history stay on this PC and come back when you start it.'),
-          button(vm, 'stop', jt('settings.team.ownership.stopAction', 'Stop server'))) + stopConfirm(vm, 'ownership') + (vm.exportRowHtml || ''),
+          button(vm, 'stop', jt('settings.team.ownership.stopAction', 'Stop server'))) + (vm.exportRowHtml || ''),
     });
   }
 

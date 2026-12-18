@@ -139,3 +139,74 @@ test('wave 4: a live turn\'s settled rows are drawn again only when their own me
   assert.equal(draw(changed), 1, 'one row');
   assert.equal(host.querySelectorAll('.tool-call-row').length, 2);
 });
+
+// ------------------------------------------------------------ Slice 3B: diff toggle, safe copy button, row contextmenu
+
+test('Work panel wires [data-file-diff-toggle] clicks to rendererFileDiffBindings.toggleFileDiff', (t) => {
+  const fileDiffBindings = require('../renderer/chat/renderer-file-diff-bindings');
+  fileDiffBindings.disposeFileDiffBindings();
+  t.after(() => fileDiffBindings.disposeFileDiffBindings());
+  const { host, p } = mount();
+  t.after(() => p.dispose());
+  fileDiffBindings.registerFileDiffContext({
+    diffId: 'diff:work-1', sessionId: KEY, expanded: false,
+    materialize: () => '<div class="diff-line diff-line-add"><span class="diff-content">+hello</span></div>',
+  });
+  const extraHtml = '<div class="file-diff" data-diff-id="diff:work-1" data-expanded="false">'
+    + '<button type="button" data-file-diff-toggle="true" data-diff-id="diff:work-1" aria-expanded="false">a.js</button>'
+    + '<div class="file-diff-body" data-file-diff-pending hidden></div></div>';
+  p.render(model(toLocalMessages(hostTurn()), { extraHtml }));
+  const toggle = host.querySelector('[data-file-diff-toggle]');
+  const row = host.querySelector('.file-diff[data-diff-id="diff:work-1"]');
+  const body = row.querySelector('.file-diff-body');
+  assert.equal(row.dataset.expanded, 'false');
+  assert.equal(body.hidden, true);
+  toggle.click();
+  assert.equal(row.dataset.expanded, 'true');
+  assert.equal(body.hidden, false);
+  assert.match(body.textContent, /\+hello/);
+  toggle.click();
+  assert.equal(row.dataset.expanded, 'false');
+  assert.equal(body.hidden, true);
+});
+
+test('Work panel tool sections expose safe Copy button (no data-inv-*) and right-click context menu on .tool-call-row', async (t) => {
+  const copied = [];
+  const menus = [];
+  const savedMenu = globalThis.inventoryContextMenu;
+  const savedPanelMenus = globalThis.rendererTeamPanelMenus;
+  globalThis.inventoryContextMenu = { show: (opts) => menus.push(opts) };
+  delete globalThis.rendererTeamPanelMenus;
+  t.after(() => {
+    if (savedMenu === undefined) delete globalThis.inventoryContextMenu; else globalThis.inventoryContextMenu = savedMenu;
+    if (savedPanelMenus === undefined) delete globalThis.rendererTeamPanelMenus; else globalThis.rendererTeamPanelMenus = savedPanelMenus;
+  });
+  const { doc, host, p } = mount();
+  t.after(() => p.dispose());
+  doc.defaultView.jennyShell = { clipboard: { writeText: (text) => { copied.push(text); return Promise.resolve(); } } };
+  p.render(model(toLocalMessages(hostTurn())));
+  const toggle = host.querySelector('[data-tool-row-toggle]');
+  toggle.click();
+  const copyBtn = host.querySelector('[data-tool-detail-copy]');
+  assert.ok(copyBtn, 'safe text copy button rendered in untrustedCompact');
+  const hasInvAttr = [...host.querySelectorAll('*')].some((el) => [...el.attributes].some((a) => a.name.startsWith('data-inv-')));
+  assert.equal(hasInvAttr, false, 'still zero data-inv-* attributes');
+  copyBtn.click();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(copied.length, 1);
+  assert.equal(copyBtn.getAttribute('data-copy-status'), 'copied');
+  if (copyBtn.__copyResetTimer) doc.defaultView.clearTimeout(copyBtn.__copyResetTimer);
+
+  const row = host.querySelector('.tool-call-row');
+  row.dispatchEvent(new doc.defaultView.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 24, clientY: 36 }));
+  assert.equal(menus.length, 1);
+  assert.ok(menus[0].items.some((i) => i.value === 'copy-output'), 'fallback menu includes Copy output');
+  menus[0].items.find((i) => i.value === 'copy-output').action();
+  await new Promise((r) => setImmediate(r));
+  assert.ok(copied[1].includes('Acme'));
+
+  const delegated = [];
+  globalThis.rendererTeamPanelMenus = { openToolRowMenu: (ev, r) => delegated.push([ev.type, r]) };
+  row.dispatchEvent(new doc.defaultView.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 12 }));
+  assert.deepEqual(delegated, [['contextmenu', row]], 'delegates to rendererTeamPanelMenus.openToolRowMenu when loaded');
+});

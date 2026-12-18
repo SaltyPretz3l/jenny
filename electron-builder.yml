@@ -4,6 +4,12 @@ productName: Jenny
 # on macOS and Linux after packing (a copied file can lose its +x bit). No-op
 # on Windows.
 afterPack: build/afterPack.js
+electronFuses:
+  runAsNode: true # Installed CLI shim
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
 publish:
   - provider: github
     owner: SaltyPretz3l
@@ -382,6 +388,13 @@ files:
   # UI catalogs (locales/<tag>.catalog.js + .json) loaded by renderer/shared/i18n-bootstrap.js and services/i18n-main.js.
   - locales/**/*
   - config/**/*
+  - '!config/host.json'
+  - '!config/**/*.local*'
+  - '!config/**/config.json'
+  - '!config/**/*.enc'
+  - '!config/**/.env*'
+  - '!config/**/*.pem'
+  - '!config/**/*.key'
   - skills/**/*
   - vendor/pretext-layout.umd.js
   - vendor/qr/**/*

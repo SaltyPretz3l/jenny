@@ -13,8 +13,8 @@
  *                  a SUBSCRIBER_LEASE_MS lease (a renderer with an onChanged
  *                  listener refetches on each invalidation, so an attached view
  *                  keeps renewing it; a closed one lets it lapse)
- *   active       - a managed NInfer chat stream is live (setActiveGeneration)
- *   identity     - the managed NInfer {pid, createdAt} (setRuntimeIdentity)
+ *   active       - a managed NInfer or llama-server chat stream is live (setActiveGeneration)
+ *   identity     - the managed NInfer or llama-server {pid, createdAt} (setRuntimeIdentity)
  * With none of counter/warnings/subscribers set, or no identity, nothing samples.
  *
  * model_memory_split (row 187 W2): the list `modelSplits(gpu)` builds
@@ -41,6 +41,7 @@ function settingsView(telemetry) {
 
 function createPerformanceService({
   shellConfig, intake, sampler, tracker, emitChanged = () => {}, now = Date.now, modelSplits = null,
+  getAggregateMeta = null, getChildSessions = null,
   setTimer = setTimeout, clearTimer = clearTimeout,
 } = {}) {
   let active = false;
@@ -64,6 +65,7 @@ function createPerformanceService({
   });
   const notifier = {
     inferenceChanged: (sessionId) => throttled.notify(`inference:${sessionId}`),
+    aggregateChanged: () => throttled.notify('aggregate:'),
     gpuChanged: () => throttled.notify('gpu:'),
     terminalInference: (sessionId) => send('inference', sessionId, true),
     settingsChanged: () => send('settings', null),
@@ -110,6 +112,24 @@ function createPerformanceService({
     }
   }
 
+  function aggregate(nowMs) {
+    if (typeof intake?.aggregateSnapshot !== 'function') return null;
+    let meta = {};
+    if (typeof getAggregateMeta === 'function') {
+      try { meta = getAggregateMeta() || {}; } catch (_error) { meta = {}; }
+    }
+    return intake.aggregateSnapshot(nowMs, meta);
+  }
+
+  function rollup(sessionId) {
+    if (sessionId === null || typeof intake?.sessionRollup !== 'function') return null;
+    let childSessions = [];
+    if (typeof getChildSessions === 'function') {
+      try { childSessions = getChildSessions(sessionId) || []; } catch (_error) { childSessions = []; }
+    }
+    return intake.sessionRollup(sessionId, { childSessions });
+  }
+
   function getSnapshot(raw) {
     const request = validateGetSnapshotRequest(raw);
     if (!request.ok) return fail(request.reason);
@@ -119,10 +139,13 @@ function createPerformanceService({
       if (current.show_counter || current.gpu_warnings_enabled) renewLease();
       applyDemand();
       const sampled = gpu();
+      const nowMs = now();
       return succeed({
         settings: settings(),
         inference: request.value.session_id === null ? null
-          : intake?.snapshotForSession(request.value.session_id, now()) ?? null,
+          : intake?.snapshotForSession(request.value.session_id, nowMs) ?? null,
+        aggregate: aggregate(nowMs),
+        session_rollup: rollup(request.value.session_id),
         gpu: sampled,
         model_memory_split: splits(current, sampled),
       });
@@ -191,6 +214,7 @@ function createPerformanceService({
   const unsubscribe = intake?.onChange?.((sessionId, detail) => {
     if (disposed) return;
     if (detail?.terminal === true) notifier.terminalInference(sessionId); else notifier.inferenceChanged(sessionId);
+    if (detail?.aggregateChanged === true) notifier.aggregateChanged();
   });
 
   function dispose() {
@@ -207,7 +231,10 @@ function createPerformanceService({
   return {
     getSnapshot, updateSettings, dismissWarning, setActiveGeneration, setRuntimeIdentity,
     noteGpuSample, refreshDemand: applyDemand, notifySettingsChanged: () => notifier.settingsChanged(), dispose,
-    isCounterOn: () => { try { return settings().show_counter === true; } catch (_error) { return false; } },
+    isGpuMonitoringOn: () => {
+      try { const view = settings(); return view.show_counter === true || view.gpu_warnings_enabled === true; }
+      catch (_error) { return false; }
+    },
   };
 }
 

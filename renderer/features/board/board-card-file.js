@@ -204,6 +204,9 @@
     }
 
     async function runTool() {
+      const team = ctx.context && typeof ctx.context.getTeamSource === 'function' ? ctx.context.getTeamSource() : null;
+      const teamWhy = team && typeof team.whyNot === 'function' ? team.whyNot('resolveFile') : '';
+      if (teamWhy) { tell(ctx, teamWhy); return; }
       const canvas = ctx.surface.element.parentNode;
       const opener = canvas ? canvas.querySelector('[data-board-tool="kind-file"]:not([hidden]), [data-board-more]') : null; // More while the tool is in its menu
       if (form) { form.field.focus({ preventScroll: true }); return; }

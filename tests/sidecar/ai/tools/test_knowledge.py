@@ -619,3 +619,62 @@ def test_duplicate_basename_roots_get_distinct_labels(tmp_path: Path) -> None:
 
     viewed = knowledge_view_tool({"path": "docs-2/two.md"}, _WORKSPACE)
     assert "needle beta" in str(_payload(viewed)["content"])
+
+
+def test_jb067_knowledge_and_semantic_extract_block_sensitive_paths(tmp_path: Path) -> None:
+    from sidecar.ai.error_codes import CMP_TOOL_POLICY_DENIED
+    from sidecar.ai.semantic.extract import STATUS_SKIPPED, extract_document, iter_supported_files
+
+    kb = tmp_path / "kb"
+    (kb / ".aws" / "nested").mkdir(parents=True)
+    (kb / ".codex").mkdir(parents=True)
+    (kb / ".config" / "gh").mkdir(parents=True)
+    (kb / "notes.md").write_text("API_KEY=public-doc-example\n", encoding="utf-8")
+    (kb / ".env").write_text("API_KEY=super-secret-env\n", encoding="utf-8")
+    (kb / "id_rsa").write_text("API_KEY=super-secret-key\n", encoding="utf-8")
+    (kb / ".aws" / "credentials").write_text("API_KEY=super-secret-aws\n", encoding="utf-8")
+    (kb / "server.key").write_text("API_KEY=super-secret-pem\n", encoding="utf-8")
+    (kb / ".aws" / "creds.json").write_text('{"api_key":"super-secret-json"}', encoding="utf-8")
+    # JB-091: knowledge roots use the external tier so home-folder credentials stay blocked.
+    (kb / ".codex" / "auth.json").write_text('{"API_KEY":"super-secret-codex"}', encoding="utf-8")
+    (kb / ".config" / "gh" / "hosts.yml").write_text("API_KEY=super-secret-gh\n", encoding="utf-8")
+    (kb / "auth.json").write_text('{"API_KEY":"super-secret-auth"}', encoding="utf-8")
+    (kb / "Cookies").write_text("API_KEY=super-secret-cookies\n", encoding="utf-8")
+
+    configure_knowledge_tools({"knowledge_roots": [str(kb)]})
+
+    for rel in (
+        ".env", "id_rsa", ".aws/credentials", "server.key", ".aws/creds.json",
+        ".codex/auth.json", ".config/gh/hosts.yml", "auth.json", "Cookies",
+    ):
+        with pytest.raises(ToolExecutionFailure) as exc:
+            knowledge_view_tool({"path": f"kb/{rel}"}, _WORKSPACE)
+        assert exc.value.code == CMP_TOOL_POLICY_DENIED
+
+    search = knowledge_search_tool({"pattern": "API_KEY="}, _WORKSPACE)
+    search_payload = _payload(search)
+    assert "super-secret-" not in str(search_payload)
+    assert search.metadata.get("skipped_sensitive_files", 0) >= 8
+    assert "sensitive_path" in str(search_payload.get("note", ""))
+
+    listed = knowledge_exec_tool({"op": "tree"}, _WORKSPACE)
+    listed_paths = {entry["path"] for entry in _payload(listed)["entries"]}
+    assert "kb/notes.md" in listed_paths
+    for hidden in (
+        "kb/.env", "kb/id_rsa", "kb/.aws", "kb/.aws/credentials", "kb/server.key",
+        "kb/.codex", "kb/.codex/auth.json", "kb/.config", "kb/.config/gh/hosts.yml",
+        "kb/auth.json", "kb/Cookies",
+    ):
+        assert hidden not in listed_paths
+    direct_aws = knowledge_exec_tool({"op": "tree", "path": "kb/.aws"}, _WORKSPACE)
+    assert _payload(direct_aws)["entries"] == []
+    direct_cfg = knowledge_exec_tool({"op": "tree", "path": "kb/.config"}, _WORKSPACE)
+    assert _payload(direct_cfg)["entries"] == []
+
+    guard = WorkspaceGuard(str(kb))
+    supported = {path.relative_to(kb).as_posix() for path in iter_supported_files(guard)}
+    assert supported == {"notes.md"}
+    for sensitive_file in (kb / ".aws" / "creds.json", kb / ".codex" / "auth.json", kb / ".config" / "gh" / "hosts.yml", kb / "auth.json"):
+        extracted = extract_document(sensitive_file, guard)
+        assert extracted.status == STATUS_SKIPPED
+        assert extracted.reason == "sensitive_path"

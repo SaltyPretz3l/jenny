@@ -226,7 +226,7 @@ def _call_fields(raw: Any) -> tuple[str, str, dict[str, Any]] | None:
     if isinstance(arguments, str):
         try:
             arguments = json.loads(arguments)
-        except ValueError:
+        except (ValueError, RecursionError):
             arguments = {}
     return name, call_id, arguments if isinstance(arguments, dict) else {}
 

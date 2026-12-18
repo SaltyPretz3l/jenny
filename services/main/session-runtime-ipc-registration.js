@@ -54,7 +54,8 @@ function registerSessionRuntimeIpcHandlers(ipcMainLike, {
     ),
     'projects.create': (_event, payload) => applicationService.createProject(payload),
     'projects.rename': (_event, payload) => applicationService.renameProject(payload),
-    'projects.bindRoot': (_event, payload) => applicationService.bindProjectRoot(payload),
+    // JB-087: desktop never binds a renderer-supplied path; folder picking stays in main
+    // (projects.chooseRoot / projects.createFromFolder). Hosted mode keeps its own bounded bindRoot.
     'projects.assignSession': (_event, payload) => applicationService.assignSessionProject(payload),
     'projects.adoptWorkspace': (_event, payload) => applicationService.adoptWorkspaceSession(payload),
     'projects.delete': (_event, payload) => applicationService.deleteProject(payload),

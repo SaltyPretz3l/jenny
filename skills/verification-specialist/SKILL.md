@@ -12,6 +12,7 @@ allowedTools:
   - git_show
   - workspace_change_baseline
   - workspace_change_delta
+  - verify
   - run_command
   - run_temp_script
   - preview_test
@@ -74,9 +75,10 @@ A rejection can be a PASS: for example, malformed input should return the docume
 
 ### Command guidance
 
+- When the `verify` tool is available, prefer it (`action="list"`, `"run"`, or `"gate"`) to run the project's saved Test Runner configurations before falling back to raw `run_command`.
 - Prefer package scripts or repository-local binaries invoked through `node` instead of assuming `npx` is on PATH.
 - Prefer `git_show(ref, path)` for historical files so Windows `cmd.exe` cannot reinterpret `^`. Use `~1` if shell parent syntax is unavoidable. At the repository root, omit Git `cwd`; otherwise prefer workspace-relative paths.
-- On Windows, run focused safe-Node suites serially or in small batches. If an aggregate launch reports `spawn UNKNOWN` before a test executes, retry only the affected suites with `--parallel-workers=1` if that runner supports it. Preserve the original infrastructure error in the report. If the retry also cannot execute, mark BLOCKED.
+- On Windows, run focused test suites serially or in small batches. If an aggregate test launch fails with an infrastructure spawn error (such as `spawn UNKNOWN`) before tests execute, retry only the affected suites serially (or with reduced parallelism if the runner supports it). Preserve the original infrastructure error in the report. If the retry also cannot execute, mark BLOCKED.
 
 ## 4. Close and report
 

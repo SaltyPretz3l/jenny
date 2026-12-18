@@ -22,10 +22,12 @@ def _isolate_engine_liveness_state() -> Iterator[None]:
     with engine_liveness._state.lock:
         engine_liveness._state.last_activity_monotonic = None
         engine_liveness._state.active_generations = 0
+        engine_liveness._state.request_activity_monotonic.clear()
     yield
     with engine_liveness._state.lock:
         engine_liveness._state.last_activity_monotonic = None
         engine_liveness._state.active_generations = 0
+        engine_liveness._state.request_activity_monotonic.clear()
 
 
 def test_clock_is_none_until_first_stamp_and_ages_after() -> None:
@@ -58,3 +60,14 @@ def test_generation_counter_tracks_flight_and_floors_at_zero() -> None:
     # Extra ends never go negative (idempotent close paths).
     engine_liveness.end_generation()
     assert engine_liveness.active_generation_count() == 0
+
+
+def test_per_request_activity_tracks_and_cleans_up_on_end_generation() -> None:
+    assert engine_liveness.seconds_since_request_activity("req-a") is None
+    engine_liveness.begin_generation()
+    engine_liveness.record_request_activity("req-a")
+    age = engine_liveness.seconds_since_request_activity("req-a")
+    assert age is not None and 0.0 <= age < 5.0
+    assert engine_liveness.last_activity_timestamp() is not None
+    engine_liveness.end_generation(request_id="req-a")
+    assert engine_liveness.seconds_since_request_activity("req-a") is None

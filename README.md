@@ -15,7 +15,7 @@ The Windows installer is unsigned, so Windows may show a warning. [Installation 
 - **Share a GPU with teammates.** Invite them to a project, ask `@Jenny` in chat, and see whose computer ran the model.
 - **Try two ideas at once.** Give each chat its own Git worktree so the edits stay separate.
 - **Plan together on a board.** Ask Jenny to sketch out a feature, then choose which cards and connections to keep.
-- **Explore data and video.** Ask questions about a large CSV file or have Jenny review key frames from a video.
+- **Explore data and video.** Ask questions about a large CSV, Excel, or SQLite file or have Jenny review key frames from a video.
 
 ## Try it on your project
 
@@ -29,4 +29,4 @@ The Windows installer is unsigned, so Windows may show a warning. [Installation 
 
 [Run from source](docs/support/INSTALL.md#run-from-source) · [Troubleshooting](docs/support/TROUBLESHOOTING.md) · [Give feedback](https://github.com/SaltyPretz3l/jenny/issues) · [MIT license](LICENSE) · [Notices](NOTICE)
 
-Source version 1.13.0. See [release notes](RELEASE_NOTES.md) for changes and qualification status.
+Source version 1.14.2. See [release notes](RELEASE_NOTES.md) for changes and qualification status.

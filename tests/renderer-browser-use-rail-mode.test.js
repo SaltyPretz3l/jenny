@@ -11,7 +11,7 @@ const prefsUtils = require('../renderer/features/renderer-artifact-review-prefs'
 const { createArtifactReviewRail } = require('../renderer/features/renderer-artifact-review-rail');
 const chromeRender = require('../renderer/features/renderer-artifact-panel-chrome-render');
 
-function setup(t) {
+function setup(t, extraCallbacks = {}) {
   const dom = new JSDOM('<!doctype html><body><button id="composer">c</button><aside id="artifactReviewPanel"><span id="artifactReviewDetailTitle" tabindex="-1">t</span></aside></body>');
   const store = {};
   const previous = globalThis.window;
@@ -32,6 +32,7 @@ function setup(t) {
     state, dom: { artifactReviewPanel: doc.getElementById('artifactReviewPanel') },
     callbacks: {
       getActiveSession: () => ({ id: state.currentSessionId }), setActiveView() {}, updateComposerSafeOffset() {}, renderAll() {}, appendClientLog() {},
+      ...extraCallbacks,
     },
   });
   return { doc, state, rail, store };
@@ -53,6 +54,19 @@ test('an automatic open leaves the keyboard where it is, and an asked-for open t
   assert.equal(doc.activeElement, composer);
   rail.openArtifactRail('browser');
   assert.equal(doc.activeElement, doc.getElementById('artifactReviewDetailTitle'));
+});
+
+test('opening browser with focus: false and userAsked: true reveals the Chat drawer without taking the keyboard', (t) => {
+  const presented = [];
+  const host = { serves: () => true, present: (info) => presented.push(info) };
+  const { doc, rail } = setup(t, { getLayoutHost: () => host });
+  const composer = doc.getElementById('composer');
+  composer.focus();
+  assert.equal(rail.openArtifactRail('browser', { focus: false, userAsked: true }), 'browser');
+  assert.equal(doc.activeElement, composer);
+  assert.equal(presented.at(-1)?.mode, 'browser');
+  assert.equal(presented.at(-1)?.visible, true);
+  assert.equal(presented.at(-1)?.userAsked, true);
 });
 
 test('switching chats closes the column and stands the mode down', (t) => {

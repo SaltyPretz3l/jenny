@@ -29,6 +29,7 @@ function registerChatSurfaceIpcHandlers(ipcMain, {
   });
   require('../chat-proposal-ipc-registration').registerChatProposalIpc(ipcMain, { backendService, authorization: workspaceAuthorization });
   require('../chat-messaging-ipc-registration').registerChatMessagingIpc(ipcMain, { backendService, authorization: workspaceAuthorization });
+  require('../subagent-control-ipc').registerSubagentControlIpc(ipcMain, { backendService, authorization: workspaceAuthorization });
   require('../primary-chat-ipc-registration').registerPrimaryChatIpc(ipcMain, { backendService, authorization: workspaceAuthorization });
   require('../performance-ipc-registration').registerPerformanceIpc(ipcMain, { backendService, authorization: workspaceAuthorization });
   require('../tools-settings-ipc-registration').registerToolsSettingsIpc(ipcMain, {

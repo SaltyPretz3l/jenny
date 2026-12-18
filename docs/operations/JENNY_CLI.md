@@ -1,6 +1,6 @@
 ---
 kind: operations-doc
-last_reviewed: 2026-10-18
+last_reviewed: 2026-12-16
 ---
 
 # Jenny CLI
@@ -24,7 +24,7 @@ Call it by its full path, or add that `bin` directory to your `PATH`:
 - macOS: `export PATH="/Applications/Jenny.app/Contents/Resources/bin:$PATH"`.
 - AppImage: the mount path changes on every launch, so the shim is only usable after `./Jenny-<version>.AppImage --appimage-extract`, at `squashfs-root/resources/bin/jenny`. The deb is the supported Linux route.
 
-Install from the app (Windows): Settings > Profile, data & updates > About & Updates has a "Command-line tool" row showing the installed `bin` path. "Add to PATH" appends that directory to your user `Path` (never the system `Path`) and "Remove from PATH" takes it out again; open a new terminal afterwards. Uninstalling Jenny removes the entry too (an update keeps it). On Linux and macOS the row shows the `export` line above instead, and from a source checkout it points to `npm link`.
+Install from the app (Windows): Settings > System > About has a "Command-line tool" row showing the installed `bin` path. "Add to PATH" appends that directory to your user `Path` (never the system `Path`) and "Remove from PATH" takes it out again; open a new terminal afterwards. Uninstalling Jenny removes the entry too (an update keeps it). On Linux and macOS the row shows the `export` line above instead, and from a source checkout it points to `npm link`.
 
 The shim runs the installed Jenny executable as Node (`ELECTRON_RUN_AS_NODE=1`) on the CLI inside `resources/app.asar`, so no separate Node install is needed and the CLI always matches the installed app.
 

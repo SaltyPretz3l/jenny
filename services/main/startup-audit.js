@@ -17,6 +17,22 @@ function describeMainEntry({ mainModuleEntryAt, appStartupStartedAt, env = proce
   const facts = { moduleLoadMs: Math.max(finitePositive(appStartupStartedAt) - entryAt, 0) };
   const launcherStartedAt = finitePositive(env?.JENNY_LAUNCHER_STARTED_AT_MS);
   if (launcherStartedAt) facts.launcherToMainMs = Math.max(Math.round(entryAt - launcherStartedAt), 0);
+  const launcherPreflightMs = Number(env?.JENNY_LAUNCHER_PREFLIGHT_MS);
+  if (Number.isFinite(launcherPreflightMs) && launcherPreflightMs >= 0) {
+    facts.launcherPreflightMs = Math.round(launcherPreflightMs);
+  }
+  const launcherDepRefreshMs = Number(env?.JENNY_LAUNCHER_DEP_REFRESH_MS);
+  if (Number.isFinite(launcherDepRefreshMs) && launcherDepRefreshMs >= 0) {
+    facts.launcherDepRefreshMs = Math.round(launcherDepRefreshMs);
+  }
+  const depRepaired = String(env?.JENNY_LAUNCHER_DEP_REPAIRED || '').trim();
+  if (depRepaired === '0' || depRepaired === '1') {
+    facts.launcherDepRepaired = depRepaired === '1';
+  }
+  const dispatchMode = String(env?.JENNY_LAUNCHER_DISPATCH_MODE || '').trim().toLowerCase();
+  if (dispatchMode === 'direct' || dispatchMode === 'npm') {
+    facts.launcherDispatchMode = dispatchMode;
+  }
   let createdAt;
   try {
     createdAt = typeof processRef?.getCreationTime === 'function' ? finitePositive(processRef.getCreationTime()) : 0;

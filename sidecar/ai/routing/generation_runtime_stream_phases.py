@@ -163,25 +163,43 @@ def _queue_wait_timeout(runtime: Any, prefill_status: Any, next_watchdog_at: flo
     return wait_timeout
 
 
-def _fresh_engine_activity_age(silent_for: float) -> float | None:
+def _fresh_engine_activity_age(
+    silent_for: float,
+    *,
+    request_id: str | None = None,
+    silence_started: float | None = None,
+    base_window: float | None = None,
+) -> float | None:
     """Return the engine-activity age when it may defer the stall verdict, else ``None``."""
     import sidecar.ai.routing.generation_runtime_stream as _grs_hub
 
     engine_liveness = _grs_hub._engine_liveness
-    engine_age = engine_liveness.seconds_since_engine_activity()
+    # Unambiguous per-request telemetry always gets the full solo ceiling.
+    request_age = engine_liveness.seconds_since_request_activity(request_id)
     if (
-        engine_age is not None
-        and engine_age <= _grs_hub._ENGINE_ACTIVITY_FRESH_SECONDS
+        request_age is not None
+        and request_age <= _grs_hub._ENGINE_ACTIVITY_FRESH_SECONDS
         and silent_for < _grs_hub._ENGINE_SILENCE_CEILING_SECONDS
-        # The activity clock is process-wide, so it only ATTRIBUTES to
-        # this generation when it is the sole one in flight — with a
-        # concurrent generation running (e.g. a background.run worker),
-        # a healthy sibling's telemetry must not mask THIS request
-        # being wedged. Ambiguity falls back to the fixed window.
-        and engine_liveness.active_generation_count() <= 1
     ):
-        return engine_age
-    return None
+        return request_age
+
+    engine_age = engine_liveness.seconds_since_engine_activity()
+    if engine_age is None or engine_age > _grs_hub._ENGINE_ACTIVITY_FRESH_SECONDS:
+        return None
+    if engine_liveness.active_generation_count() <= 1:
+        return engine_age if silent_for < _grs_hub._ENGINE_SILENCE_CEILING_SECONDS else None
+
+    # Concurrent generations share one managed server clock: only defer when
+    # fresh activity arrived *during* this silence window (never a stale
+    # pre-silence stamp), and bound deferral tightly so a wedged slot still
+    # trips promptly instead of hiding behind a healthy sibling for 30 minutes.
+    last_stamp = engine_liveness.last_activity_timestamp()
+    if silence_started is None or last_stamp is None or last_stamp <= silence_started:
+        return None
+    concurrent_cap = _grs_hub._ENGINE_CONCURRENT_SILENCE_CEILING_SECONDS
+    if base_window is not None and base_window > 0:
+        concurrent_cap = min(concurrent_cap, base_window * 3.0)
+    return engine_age if silent_for < concurrent_cap else None
 
 
 def _log_stall_deferred(silent_for: float, engine_age: float, liveness_deferrals: int) -> None:
@@ -245,10 +263,19 @@ def _record_stall(
 def _thinking_budget_result(state: _StreamTurnState) -> tuple[GenerationResult, set[str]]:
     """Close the generation the thinking budget aborted, keeping what streamed so far."""
     state.transition_phase(None)
+    guard = getattr(state, "thinking_guard", None)
+    guard_reason = str(
+        getattr(guard, "first_trip_reason", None)
+        or getattr(guard, "stop_reason", None)
+        or ""
+    )
+    onset_chars = getattr(guard, "repetition_onset_offset_chars", None)
     return GenerationResult(
         content="".join(state.content_parts).strip(),
         finish_reason="thinking_budget",
         thinking_text="".join(state.thinking_parts).strip(),
+        thinking_guard_reason=guard_reason,
+        thinking_repetition_onset_chars=onset_chars,
     ), state.emitted_event_types
 
 

@@ -289,29 +289,56 @@ def _worker_secrets(source: dict[str, Any]) -> dict[str, Any]:
     return dict(raw_secrets) if isinstance(raw_secrets, dict) else {}
 
 
+def _fallback_result_path(source: dict[str, Any], raw_config: dict[str, Any]) -> Path | None:
+    """Resolve result_path using only background_runtime_root when full config parsing fails."""
+    minimal: dict[str, Any] = {}
+    raw_root = raw_config.get("background_runtime_root")
+    if isinstance(raw_root, str) and raw_root.strip():
+        minimal["background_runtime_root"] = raw_root
+    try:
+        return resolve_automation_result_path(
+            source.get("result_path"), parse_runtime_config(minimal)
+        )
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _prepare_worker_inputs(
+    source: dict[str, Any],
+    raw_config: dict[str, Any],
+    secrets: dict[str, Any],
+) -> tuple[RuntimeConfig, dict[str, Any], Path | None]:
+    """Parse runtime config, snapshot and result_path inside the worker failure fence."""
+    config = parse_runtime_config(merge_config_secrets(raw_config, secrets))
+    try:
+        result_path: Path | None = resolve_automation_result_path(
+            source.get("result_path"), config
+        )
+    except Exception:  # noqa: BLE001
+        result_path = None
+    snapshot = _normalize_snapshot(source)
+    raw_workspace_root = str(raw_config.get("tools_workspace_root") or "").strip()
+    if snapshot.get("workspace_root") and not raw_workspace_root:
+        raw_config["tools_workspace_root"] = snapshot["workspace_root"]
+        config = parse_runtime_config(merge_config_secrets(raw_config, secrets))
+    if result_path is None:
+        result_path = resolve_automation_result_path(source.get("result_path"), config)
+    return config, snapshot, result_path
+
+
 def run_automation_worker(payload: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911
     source = payload if isinstance(payload, dict) else {}
     # Secrets arrive out-of-band over stdin; raw_config itself stays secret-free
     # so it can be re-serialized (and re-spawned from) without leaking.
     secrets = _worker_secrets(source)
     raw_config = sanitize_automation_worker_config(source.get("config"))
-    config = parse_runtime_config(merge_config_secrets(raw_config, secrets))
     result_path: Path | None = None
     snapshot: dict[str, Any]
     started = time.monotonic()
     try:
-        result_path = resolve_automation_result_path(source.get("result_path"), config)
-    except Exception:  # noqa: BLE001
-        result_path = None
-    try:
-        snapshot = _normalize_snapshot(source)
-        raw_workspace_root = str(raw_config.get("tools_workspace_root") or "").strip()
-        if snapshot.get("workspace_root") and not raw_workspace_root:
-            raw_config["tools_workspace_root"] = snapshot["workspace_root"]
-            config = parse_runtime_config(merge_config_secrets(raw_config, secrets))
-        if result_path is None:
-            result_path = resolve_automation_result_path(source.get("result_path"), config)
+        config, snapshot, result_path = _prepare_worker_inputs(source, raw_config, secrets)
     except Exception as error:  # noqa: BLE001
+        result_path = _fallback_result_path(source, raw_config)
         raw_snapshot = source.get("automation")
         snapshot_source = raw_snapshot if isinstance(raw_snapshot, dict) else {}
         fallback_run_id = source.get("run_id") or snapshot_source.get("run_id")

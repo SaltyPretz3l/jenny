@@ -86,7 +86,7 @@ async function startManagedSidecarChatStream(service, {
   runtimeExecutionAuthority = null, runtimeOperationGateway = null,
   runtimeRoute = null, runtimeAssertCurrent = null, runtimeOnInferenceSettlement = null,
   runtimeContinuation = null, runtimeAdmission = null, safetyPolicy = null,
-  sessionHandoffPreparation = null, sessionHandoff = null, applicationTurn = '',
+  sessionHandoffPreparation = null, sessionHandoff = null, applicationTurn = '', remoteControl = false,
 }) {
   const {
     audioAttachments, videoAttachments, exchangeTitle, existingSession, imageAttachments, normalizedAttachments,
@@ -443,7 +443,7 @@ async function startManagedSidecarChatStream(service, {
         logTiming,
         activeFileContext,
         mentionContents,
-        executionAuthority, boardId, skillInvocation,
+        executionAuthority, boardId, skillInvocation, remoteControl: remoteControl === true,
       });
       Object.assign(promptContributions, assembledPromptContributions || {});
       turnDiagnosticState.promptContributions = promptContributions;
@@ -459,6 +459,7 @@ async function startManagedSidecarChatStream(service, {
       });
 
       const liveWorkspaceRoot = createLiveWorkspaceRoot(service, executionAuthority);
+      turnEventCollector.workspaceRoot = liveWorkspaceRoot() || null;
       const toolContext = {
         seenToolCalls,
         toolSummaries,

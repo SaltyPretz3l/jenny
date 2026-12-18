@@ -11,7 +11,8 @@
   /* The time slot fits the widest label measured across the shipped locales ("30 de set.", "25. 10. 20."
    * are about 4.4 caption widths) and scales with the text size; the dot column sits just past it. */
   --session-row-time-slot: calc(var(--font-size-caption) * 4.6);
-  --session-row-dot-col-end: calc(var(--space-5) + var(--session-row-time-slot) + var(--space-3));
+  /* Clear both 32 px hover action buttons (project header "+" and "..." / row chevron and "...") at every font scale. */
+  --session-row-dot-col-end: max(calc(var(--space-5) + var(--session-row-time-slot) + var(--space-3)), calc(var(--space-2) + 64px + var(--space-3)));
   /* What a row's text reserves at its end: the dot column, the dot and a gap (project headers too). */
   --session-row-end-reserve: calc(var(--session-row-dot-col-end) + var(--session-row-dot-size) + var(--space-5));
 }
@@ -89,8 +90,8 @@
   transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
-.session-row:is(:hover, :focus-within) :is(.session-row__chevron, .session-row__menu) { opacity: 1; }
-.session-row:is(:hover, :focus-within) .session-row__time { opacity: 0; }
+.session-row:is(:hover, :focus-within, :has(.session-row__menu[aria-expanded="true"])) :is(.session-row__chevron, .session-row__menu) { opacity: 1; }
+.session-row:is(:hover, :focus-within, :has(.session-row__menu[aria-expanded="true"])) .session-row__time { opacity: 0; }
 
 /* Narrow panel: the time is hidden, so the dot column moves to the end margin. */
 @container viewpanel (max-width: 279px) {
@@ -105,7 +106,7 @@
 
   /* The chevron and menu take the end margin on hover, so the dot and the chip step aside there. */
   /* visibility, not opacity: the working dot's pulse animates opacity and would win. */
-  .session-row:is(:hover, :focus-within) :is(.session-row__dot, .session-row__unread-dot, .session-row__children-chip) { visibility: hidden; }
+  .session-row:is(:hover, :focus-within, :has(.session-row__menu[aria-expanded="true"])) :is(.session-row__dot, .session-row__unread-dot, .session-row__children-chip) { visibility: hidden; }
 }
 
 @media (prefers-reduced-motion: reduce) {

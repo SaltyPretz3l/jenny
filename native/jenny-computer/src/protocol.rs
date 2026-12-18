@@ -127,6 +127,7 @@ pub struct ProtoError {
     pub message: String,
     /// For `refused` only: one of [`REFUSE_REASONS`].
     pub reason: Option<&'static str>,
+    pub typed: Option<usize>,
 }
 
 impl ProtoError {
@@ -135,6 +136,7 @@ impl ProtoError {
             code,
             message: message.into(),
             reason: None,
+            typed: None,
         }
     }
 
@@ -145,6 +147,7 @@ impl ProtoError {
             code: ErrorCode::Refused,
             message: message.into(),
             reason: Some(reason),
+            typed: None,
         }
     }
 
@@ -312,6 +315,9 @@ pub fn reply_ok(id: u64, result: Value) -> String {
 
 pub fn reply_err(id: Option<u64>, error: &ProtoError) -> String {
     let mut body = json!({"code": error.code.as_str(), "message": error.message});
+    if let (Some(count), Value::Object(map)) = (error.typed, &mut body) {
+        map.insert("typed".to_owned(), json!(count));
+    }
     if let (Some(reason), Value::Object(map)) = (error.reason, &mut body) {
         map.insert("reason".to_owned(), Value::String(reason.to_owned()));
     }
@@ -346,6 +352,14 @@ mod tests {
         let plain: Value =
             serde_json::from_str(&reply_err(Some(1), &ProtoError::bad_request("x"))).unwrap();
         assert!(plain["error"].get("reason").is_none());
+    }
+
+    #[test]
+    fn typing_progress_survives_an_interrupted_request() {
+        let mut error = ProtoError::refused("focus_unknown", "focus lost");
+        error.typed = Some(1);
+        let reply: Value = serde_json::from_str(&reply_err(Some(1), &error)).unwrap();
+        assert_eq!(reply["error"]["typed"], 1);
     }
 
     #[test]

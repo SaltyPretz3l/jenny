@@ -30,6 +30,14 @@
   const KEY = 'pins';
 
   function inv() { return globalThis.inventory || {}; }
+  function panelMenus() {
+    if (globalThis.rendererTeamPanelMenus) return globalThis.rendererTeamPanelMenus;
+    try { return typeof require === 'function' ? require('./renderer-team-panel-menus') : null; } catch (_e) { return null; }
+  }
+  function teamLink() {
+    if (globalThis.rendererTeamLink) return globalThis.rendererTeamLink;
+    try { return typeof require === 'function' ? require('./renderer-team-link') : null; } catch (_e) { return null; }
+  }
 
   // The header's pin button for a view model (a team and its shown channel).
   function buttonHtml(vm) {
@@ -139,7 +147,12 @@
     function open() {
       const anchor = button();
       notes.clear();
-      const el = pop.open({ key: KEY, className: 'team-pop--pins', label: headingText(), html: listHtml(), anchor: null, keep: button, onKeydown: keys,
+      const keep = () => {
+        const b = button();
+        const menu = main.ownerDocument && main.ownerDocument.querySelector('.inv-context-menu');
+        return [b, menu].filter(Boolean);
+      };
+      const el = pop.open({ key: KEY, className: 'team-pop--pins', label: headingText(), html: listHtml(), anchor: null, keep, onKeydown: keys,
         restore: () => { const b = button(); if (b) b.focus(); } });
       if (!el) return;
       el.addEventListener('click', (event) => {
@@ -155,6 +168,31 @@
           clearTimeout(timer);
           timer = setTimeout(() => { timer = null; pop.close({ restore: false }); }, 0);
         }
+      });
+      el.addEventListener('contextmenu', (event) => {
+        if (disposed || event.defaultPrevented || state.phase !== 'ok') return;
+        const pinRow = event.target && event.target.closest ? event.target.closest('.team-pin') : null;
+        if (!pinRow || !el.contains(pinRow)) return;
+        const linkBtn = pinRow.querySelector('.team-msglink');
+        const id = (linkBtn && linkBtn.dataset && linkBtn.dataset.linkMessage) || '';
+        const message = state.pins.find((m) => m.id === id) || null;
+        const pm = panelMenus();
+        if (!message || !pm) return;
+        const c = ctx();
+        const text = chatWrites.toDisplay(message.text, c.knownName, new Map());
+        const lnk = !c.direct ? teamLink() : null;
+        const token = lnk && typeof lnk.build === 'function'
+          ? lnk.build({ teamId, channelId, seq: message.seq, messageId: message.id, rootId: message.thread_root_id || null })
+          : '';
+        const block = blockOf();
+        const items = [
+          { value: 'go-to-message', label: jt('team.pin.menu.go', 'Go to message'), action: () => { if (linkBtn) linkBtn.click(); } },
+          { value: 'copy-text', label: jt('team.pin.menu.copyText', 'Copy text'), action: () => { void pm.copyText(text, el.ownerDocument); } },
+          ...(token ? [{ value: 'copy-link', label: jt('team.pin.menu.copyLink', 'Copy link'), action: () => { void pm.copyText(token, el.ownerDocument); } }] : []),
+          ...(block ? [{ value: 'unpin', label: jt('team.pin.unpin', 'Unpin'), disabled: true, description: block }]
+            : [{ value: 'unpin', label: jt('team.pin.unpin', 'Unpin'), action: () => { void unpin(message.id); } }]),
+        ];
+        pm.openMenu(event, items, { ariaLabel: jt('team.pin.menu.label', 'Pinned message actions'), restoreFocusTo: linkBtn || pinRow, stopPropagation: true });
       });
       const first = el.querySelector('button:not([disabled])');
       if (first && anchor) first.focus();

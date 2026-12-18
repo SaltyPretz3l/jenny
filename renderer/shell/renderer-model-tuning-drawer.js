@@ -287,9 +287,24 @@
     function applyManaged() { void managedSection()?.apply(function () { if (visible && !disposed) render(); }); }
 
     function handleEngineChange(event) {
-      if (event?.detail?.id !== 'modelTuningEngine' || !engineDraft) return;
+      var id = event?.detail?.id;
+      if (!engineDraft) return;
+      if (id === 'modelTuningSlots') {
+        engineDraft.slots = Number(event.detail.value) || 1;
+        updateDirtyState(boundActionsHost);
+        return;
+      }
+      if (id === 'modelTuningKvCacheType') {
+        engineDraft.kvCacheType = String(event.detail.value || 'q8_0');
+        updateDirtyState(boundActionsHost);
+        return;
+      }
+      if (id !== 'modelTuningEngine') return;
       engineDraft.engine = event.detail.value;
-      engineUtils.syncEngineRows(boundActionsHost, engineView, engineDraft);
+      engineUtils.syncEngineRows(boundActionsHost, engineView, engineDraft, {
+        pending: pending, serverStatus: serverStatus, activeState: activeState,
+        activeModelId: activeModelId, formatContextLength: formatContextLength,
+      });
       var status = boundActionsHost?.querySelector?.('[data-model-tuning-engine] [data-model-tuning-section-status]');
       if (status) status.textContent = engineUtils.engineStatusText(engineView, engineDraft, serverStatus);
       updateDirtyState(boundActionsHost);
@@ -302,7 +317,13 @@
 
     function handleMtpChange(event) {
       if (managedSection()?.onToggle(event)) { render(); return; }
-      if (event?.detail?.id !== 'modelTuningMtp' || !engineDraft) return;
+      if (!engineDraft) return;
+      if (event?.detail?.id === 'modelTuningSkipFitCap') {
+        engineDraft.skipFitCap = Boolean(event.detail.checked);
+        updateDirtyState(boundActionsHost);
+        return;
+      }
+      if (event?.detail?.id !== 'modelTuningMtp') return;
       engineDraft.mtp = Boolean(event.detail.checked);
       updateDirtyState(boundActionsHost);
     }

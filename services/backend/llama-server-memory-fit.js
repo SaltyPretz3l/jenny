@@ -32,8 +32,17 @@ const path = require('path');
 const { execFile } = require('child_process');
 
 const KV_CACHE_TYPE = 'q8_0';
+const KV_CACHE_TYPES = Object.freeze(['f16', 'q8_0', 'q4_0']);
+const SLOT_OPTIONS = Object.freeze([1, 2, 4]);
 // llama.cpp's own default --fit-target margin per device.
 const BASE_MARGIN_MB = 1024;
+// Multi-slot launches allocate unified KV / parallel batch compute buffers and
+// (when a vision projector is attached) vision encoder runtime buffers that
+// `llama-fit-params` does not measure. Leaving real VRAM headroom prevents
+// Windows WDDM shared-memory paging (PCIe crawl) when `-c` hits `fittedContext`.
+const MULTI_SLOT_BASE_MARGIN_MB = 1536;
+const MULTI_SLOT_EXTRA_SLOT_MARGIN_MB = 512;
+const MULTI_SLOT_PROJECTOR_RUNTIME_MB = 512;
 // Jenny's system prompt with its tool schemas runs ~20K tokens; a cap below
 // this would trade a slow chat for a broken one.
 const FLOOR_CONTEXT = 32768;
@@ -103,20 +112,54 @@ function ownsPlacement(extraArgs) {
   return [...scanProfile(extraArgs).names].some((name) => PLACEMENT_FLAGS.has(name));
 }
 
-function memoryDefaultArgs(profileExtraArgs) {
+function resolveKvCacheType(kvCacheType) {
+  const normalized = String(kvCacheType || '').trim().toLowerCase();
+  return KV_CACHE_TYPES.includes(normalized) ? normalized : KV_CACHE_TYPE;
+}
+
+function readParallelArg(extraArgs) {
+  const list = Array.isArray(extraArgs) ? extraArgs.map((arg) => String(arg)) : [];
+  let found = null;
+  for (let index = 0; index < list.length; index += 1) {
+    const arg = list[index];
+    const name = flagName(arg);
+    if (name !== '-np' && name !== '--parallel') continue;
+    let raw = '';
+    if (arg.includes('=')) {
+      raw = arg.slice(arg.indexOf('=') + 1);
+    } else if (index + 1 < list.length && !isFlagToken(list[index + 1])) {
+      raw = list[index + 1];
+      index += 1;
+    }
+    const parsed = Number(raw);
+    if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 16) found = parsed;
+  }
+  return found;
+}
+
+function resolveSlotCount(slots, profileExtraArgs = []) {
+  const fromArgs = readParallelArg(profileExtraArgs);
+  if (fromArgs !== null) return fromArgs;
+  const parsed = Number(slots);
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 4 ? parsed : 1;
+}
+
+function memoryDefaultArgs(profileExtraArgs, { slots = 1, kvCacheType = KV_CACHE_TYPE } = {}) {
   const { names } = scanProfile(profileExtraArgs);
+  const resolvedSlots = resolveSlotCount(slots);
+  const resolvedKv = resolveKvCacheType(kvCacheType);
   const args = [];
-  // One slot: Jenny is a single-user harness, and llama.cpp's auto (4 slots)
-  // gives a hybrid model four recurrent states (Qwen3.8-27B: ~750 MB each)
-  // that the dry run would otherwise not see.
+  // One slot by default: llama.cpp's auto (4 slots) gives a hybrid model four
+  // recurrent states that the dry run would otherwise not see. Users who raise
+  // Chats at once get -np <slots> explicitly.
   if (!names.has('-np') && !names.has('--parallel')) {
-    args.push('-np', '1');
+    args.push('-np', String(resolvedSlots));
   }
   if (!names.has('-ctk') && !names.has('--cache-type-k')) {
-    args.push('-ctk', KV_CACHE_TYPE);
+    args.push('-ctk', resolvedKv);
   }
   if (!names.has('-ctv') && !names.has('--cache-type-v')) {
-    args.push('-ctv', KV_CACHE_TYPE);
+    args.push('-ctv', resolvedKv);
   }
   return args;
 }
@@ -184,6 +227,9 @@ async function planLaunchMemory({
   modelPath = '',
   projectorPath = '',
   requestedContext,
+  slots = 1,
+  kvCacheType = KV_CACHE_TYPE,
+  skipFitCap = false,
   profileExtraArgs = [],
   headroomMb = 0,
   platform = process.platform,
@@ -193,9 +239,16 @@ async function planLaunchMemory({
   // A stop during the dry run kills the tool instead of waiting it out.
   signal = null,
 } = {}) {
-  const defaults = memoryDefaultArgs(profileExtraArgs);
+  const effectiveSlots = resolveSlotCount(slots, profileExtraArgs);
+  const effectiveKv = resolveKvCacheType(kvCacheType);
+  // requestedContext is per-chat context; llama-server's -c is shared across all slots.
+  const totalRequestedContext = Number.isInteger(requestedContext) && requestedContext > 0
+    ? requestedContext * effectiveSlots
+    : requestedContext;
+  const floorContext = FLOOR_CONTEXT * effectiveSlots;
+  const defaults = memoryDefaultArgs(profileExtraArgs, { slots: effectiveSlots, kvCacheType: effectiveKv });
   const keep = (reason, extra = {}) => ({
-    contextSize: requestedContext,
+    contextSize: totalRequestedContext,
     extraArgs: defaults,
     reason,
     fittedContext: null,
@@ -213,11 +266,17 @@ async function planLaunchMemory({
       return keep('fit_tool_missing');
     }
     const headroom = Number.isFinite(headroomMb) && headroomMb > 0 ? Math.ceil(headroomMb) : 0;
-    const serverMarginMb = BASE_MARGIN_MB + projectorMb(projectorPath, fsImpl);
+    const projMb = projectorMb(projectorPath, fsImpl);
+    const multiSlotMarginMb = effectiveSlots > 1
+      ? MULTI_SLOT_BASE_MARGIN_MB
+        + Math.max(0, effectiveSlots - 2) * MULTI_SLOT_EXTRA_SLOT_MARGIN_MB
+        + (projMb > 0 ? MULTI_SLOT_PROJECTOR_RUNTIME_MB : 0)
+      : 0;
+    const serverMarginMb = BASE_MARGIN_MB + projMb + multiSlotMarginMb;
     const marginMb = serverMarginMb + headroom;
     const stdout = await runFitTool(execFileImpl, tool, [
       '-m', modelPath, ...defaults, ...estimate,
-      '--fit-target', String(marginMb), '--fit-ctx', String(FLOOR_CONTEXT),
+      '--fit-target', String(marginMb), '--fit-ctx', String(floorContext),
     ], timeoutMs, signal);
     const fitted = parseFitOutput(stdout);
     if (!fitted) {
@@ -225,20 +284,26 @@ async function planLaunchMemory({
     }
     const allOnGpu = fitted.gpuLayers === -1 && !fitted.overrides;
     const cap = Number.isInteger(fitted.contextSize) && fitted.contextSize > 0
-      ? Math.max(fitted.contextSize, FLOOR_CONTEXT)
-      : requestedContext;
-    const contextSize = Math.min(requestedContext, cap);
+      ? Math.max(fitted.contextSize, floorContext)
+      : totalRequestedContext;
+    const customOverride = skipFitCap === true && (!allOnGpu || totalRequestedContext > cap);
+    const contextSize = skipFitCap === true
+      ? totalRequestedContext
+      : Math.min(totalRequestedContext, cap);
+    const pinAllGpu = allOnGpu && (!skipFitCap || totalRequestedContext <= cap);
     let reason = 'fits';
-    if (!allOnGpu) {
+    if (customOverride) {
+      reason = 'custom_override';
+    } else if (!allOnGpu) {
       reason = 'spill';
-    } else if (contextSize < requestedContext) {
+    } else if (contextSize < totalRequestedContext) {
       reason = 'context_reduced';
     }
     return {
       contextSize,
       extraArgs: [
         ...defaults,
-        ...(allOnGpu ? ['-ngl', 'all'] : []),
+        ...(pinAllGpu ? ['-ngl', 'all'] : []),
         '--fit-target', String(serverMarginMb),
       ],
       reason,
@@ -255,10 +320,17 @@ module.exports = {
   BASE_MARGIN_MB,
   FLOOR_CONTEXT,
   KV_CACHE_TYPE,
+  KV_CACHE_TYPES,
+  MULTI_SLOT_BASE_MARGIN_MB,
+  MULTI_SLOT_EXTRA_SLOT_MARGIN_MB,
+  MULTI_SLOT_PROJECTOR_RUNTIME_MB,
+  SLOT_OPTIONS,
   fitToolPath,
   isOutOfMemoryLine,
   memoryDefaultArgs,
   ownsPlacement,
   parseFitOutput,
   planLaunchMemory,
+  resolveKvCacheType,
+  resolveSlotCount,
 };

@@ -8,7 +8,7 @@
   margin-inline-start: 6px;
   padding: 0 6px;
   border: 1px solid var(--border-subtle);
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
   color: var(--text-muted);
   font-size: var(--font-size-caption);
   line-height: 16px;

@@ -13,6 +13,7 @@ const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 const MB = 1024 * 1024;
 const text = (el) => { const walk = el.ownerDocument.createTreeWalker(el, 4); const out = []; while (walk.nextNode()) out.push(walk.currentNode.nodeValue); return out.join(' ').replace(/\s+/g, ' ').trim(); };
 const act = (h, action, extra = '') => region(h).querySelector(`[data-project-action="${action}"]${extra}`);
+const modalAct = (h, id) => h.modal(`[data-step-modal-action="${id}"]`);
 const sections = (h) => [...region(h).querySelectorAll('[data-team-project-section]')].map((el) => el.dataset.teamProjectSection);
 const parts = (h) => [...region(h).querySelectorAll('[data-page-part]')].map((el) => el.dataset.pagePart);
 const doc = (h) => h.window.document;
@@ -189,6 +190,10 @@ test('Home: Recent changes shows the three newest with the Changes tab’s by-li
   assert.equal(rows[0][1], 'Edited · Maya asked · you allowed');
   assert.match(rows[1][1], /^Created/);
   assert.equal(pageSection(h, 'home-changes').querySelector('.team-home__more a').textContent, 'All changes in jenny-site');
+  const firstRow = pageSection(h, 'home-changes').querySelector('.team-home__row');
+  assert.equal(firstRow.tagName, 'BUTTON', 'Recent changes rows are clickable buttons');
+  firstRow.click();
+  assert.deepEqual(intents.pop(), { kind: 'conversation', teamId: OTHER, sessionId: S1, panel: 'changes', scope: 'project', snapshotId: 'snap_4', path: 'src/styles/file4.css' });
   pageSection(h, 'home-changes').querySelector('.team-home__more a').click();
   assert.deepEqual(intents.pop(), { kind: 'conversation', teamId: OTHER, sessionId: SB, panel: 'changes', scope: 'project' });
   push({ kind: 'changes_changed', project_id: P1, session_id: S1 });
@@ -236,7 +241,7 @@ test('one read per project: a page makes one settings read and one brief and dec
   assert.deepEqual(reads(), [2, 2, 2]);
 });
 
-test('Upload files: a writer’s menu holds Upload a file, Upload a folder and Download a copy; a reader’s button is greyed with its reason, a host with no files too', async (t) => {
+test('Upload files: a writer’s menu holds Upload and Download; a reader can still open Files to Download a copy while upload items stay disabled with reason; a host with no files disables it', async (t) => {
   const { h } = await openPage(P1, { answers: { uploadFolder: { ok: true }, downloadProject: { ok: true } } });
   t.after(h.restore);
   act(h, 'upload-menu').click();
@@ -248,12 +253,16 @@ test('Upload files: a writer’s menu holds Upload a file, Upload a folder and D
   menuItems(h)[3].click();
   await flush();
   assert.deepEqual(h.sent('downloadProject').map((c) => c.payload), [{ team_id: OTHER, project_id: P1 }]);
-  const reader = await openPage(P1, { list: listAnswer({ projects: [project(P1, 'jenny-site', 'reader'), project(P2, 'palette-tools', 'admin')] }) });
+  const reader = await openPage(P1, { list: listAnswer({ projects: [project(P1, 'jenny-site', 'reader'), project(P2, 'palette-tools', 'admin')] }), answers: { downloadProject: { ok: true } } });
   t.after(reader.h.restore);
   const upload = act(reader.h, 'upload-menu');
-  assert.deepEqual([upload.disabled, upload.title], [true, 'Only writers can add files to jenny-site.']);
-  upload.dispatchEvent(new reader.h.window.MouseEvent('click', { bubbles: true, cancelable: true }));
-  assert.equal(menuItems(reader.h).length, 0);
+  assert.deepEqual([upload.disabled, upload.textContent.trim(), upload.title], [false, 'Files', 'Download a copy of jenny-site']);
+  upload.click();
+  assert.deepEqual(menuItems(reader.h).map((el) => [menuLabel(el), el.disabled]), [['Upload a file', true], ['Upload a folder', true], ['Import a folder…', true], ['Download a copy', false]]);
+  assert.equal(menuItems(reader.h)[0].querySelector('.inv-context-menu-description').textContent, 'Only writers can add files to jenny-site.');
+  menuItems(reader.h)[3].click();
+  await flush();
+  assert.deepEqual(reader.h.sent('downloadProject').map((c) => c.payload), [{ team_id: OTHER, project_id: P1 }]);
   const none = await openPage(P2, { list: listAnswer({ files_supported: false }) });
   t.after(none.h.restore);
   assert.deepEqual([act(none.h, 'upload-menu').disabled, act(none.h, 'upload-menu').title.slice(0, 40)], [true, 'This team’s host cannot give Jenny confi']);
@@ -370,31 +379,38 @@ test('import: the preview shows the counts for the choice, the switch changes th
   const { h, push } = await openPage(P1, { answers: { importPlan: plan, importStart: { ok: true, started: true, folder: 'jenny', files: 9412, bytes: 1, left_out: ['.git'] } } });
   t.after(h.restore);
   const home = () => pageSection(h, 'home-actions');
-  const block = () => home().querySelector('.team-import');
+  const dialog = () => h.modal('[role="dialog"][aria-modal="true"].inv-step-modal--wide');
+  const block = () => h.modal('.team-import');
   const counts = () => [...block().querySelectorAll('dt')].map((dt) => dt.textContent + ' ' + dt.nextElementSibling.textContent);
   act(h, 'upload-menu').click();
   menuItems(h)[2].click();
   await flush();
   assert.deepEqual(h.sent('importPlan').map((c) => c.payload), [{ team_id: OTHER, project_id: P1 }]);
-  assert.match(block().textContent, /Import jenny into jenny-site as a new folder\. Your own folder is only read\./);
+  assert.deepEqual([dialog()?.parentElement.parentElement, home().querySelector('.team-import'), dialog().querySelector('.inv-step-modal-title').textContent],
+    [doc(h).body, null, 'Import a folder'], 'import preview opens in a wide modal on document.body');
+  assert.match(dialog().querySelector('.inv-step-modal-summary').textContent, /Import jenny into jenny-site as a new folder\. Your own folder is only read\./);
+  assert.deepEqual([...dialog().querySelectorAll('[data-step-modal-action]')].map((b) => b.dataset.stepModalAction), ['cancel', 'import-start']);
   assert.equal(block().querySelector('[role="switch"]').getAttribute('aria-checked'), 'true');
   assert.deepEqual(counts(), ['9,412 files, 640 MB', '32,465 left out: what .gitignore ignores', '1 always left out: .git']);
-  assert.equal(act(h, 'import-start').disabled, false);
+  assert.equal(modalAct(h, 'import-start').disabled, false);
   assert.equal(h.sent('importStart').length, 0, 'nothing is sent by the preview');
 
-  block().querySelector('[role="switch"]').click();
+  const sw = block().querySelector('[role="switch"]');
+  sw.focus(); sw.click();
   await flush();
   assert.equal(block().querySelector('[role="switch"]').getAttribute('aria-checked'), 'false');
+  assert.equal(doc(h).activeElement, block().querySelector('[role="switch"]'), 'focus stays on the switch across in-place update');
   assert.equal(counts()[0].startsWith('41,877 files'), true);
   assert.match(block().textContent, /jenny has 41,877 files with this choice\. A project on this team holds 10,000\./);
-  assert.equal(act(h, 'import-start').disabled, true);
+  assert.equal(modalAct(h, 'import-start').disabled, true);
   block().querySelector('[role="switch"]').click();
   await flush();
 
-  act(h, 'import-start').click();
+  modalAct(h, 'import-start').click();
   await flush();
   assert.deepEqual(h.sent('importStart').map((c) => c.payload), [{ team_id: OTHER, project_id: P1, token: TOKEN, leave_out: true }]);
-  assert.equal(block(), null, 'the preview closes when the import starts');
+  assert.equal(h.modal(), null, 'the preview closes when the import starts');
+  assert.equal(doc(h).activeElement, act(h, 'upload-menu'), 'focus returns to Upload files');
   const base = { kind: 'transfer', direction: 'upload', project_id: P1, imported: true, folder: 'jenny', files_total: 9412, bytes_total: 640 * 1024 * 1024, parts: 5, left_out: ['.git'] };
   push({ ...base, state: 'running', part: 2, files_done: 3480, bytes_done: 212 * 1024 * 1024 });
   await flush();
@@ -411,9 +427,10 @@ test('import: the preview shows the counts for the choice, the switch changes th
   act(h, 'upload-menu').click();
   menuItems(h)[2].click();
   await flush();
-  act(h, 'import-cancel').click();
+  modalAct(h, 'cancel').click();
   await flush();
-  assert.deepEqual([block(), h.sent('importStart').length], [null, 1]);
+  assert.deepEqual([h.modal(), h.sent('importStart').length], [null, 1]);
+  assert.equal(doc(h).activeElement, act(h, 'upload-menu'));
 });
 
 // Row 225 wave 2 (owner picks P2 to P4): the linked line, and the update preview's five counts.
@@ -428,21 +445,23 @@ test('linked folder: Home shows the line; Update previews five counts and the pr
   await flush();
   const home = () => pageSection(h, 'home-actions');
   const line = () => home().querySelector('.team-link-line');
-  assert.match(line().textContent, /Linked to\s*jenny\s*on this PC · updated /);
+  assert.deepEqual([...line().querySelectorAll('.team-link-line__info > span')].map((el) => el.textContent), ['Linked to', 'jenny']);
+  assert.match(line().querySelector('.team-link-line__state .team-link-line__when').textContent, /^on this PC · updated /);
   assert.equal(act(h, 'link-update').disabled, false);
   act(h, 'link-update').click();
   await flush();
-  const block = () => home().querySelector('.team-import');
+  const block = () => h.modal('.team-import');
+  assert.deepEqual([Boolean(h.modal('[role="dialog"][aria-modal="true"].inv-step-modal--wide')), home().querySelector('.team-import')], [true, null]);
   assert.deepEqual([...block().querySelectorAll('dt')].map((dt) => dt.textContent + ' ' + dt.nextElementSibling.textContent), ['14 new on this PC: added',
     '37 changed on this PC: replaced (the old version is kept in Changes)', '5 changed on the team only: left alone', '3 changed on both sides: left alone', '2 deleted on this PC: kept on the team']);
-  assert.match(block().textContent, /Nothing on this PC is changed, and nothing on the team is deleted\./);
+  assert.match(h.modal('.inv-step-modal-summary').textContent, /Nothing on this PC is changed, and nothing on the team is deleted\./);
   assert.match(block().textContent, /2 of the changed files are in a protected path\. They are replaced like the rest\./);
-  assert.equal(act(h, 'update-start').textContent, 'Update 51 files');
+  assert.equal(modalAct(h, 'update-start').textContent, 'Update 51 files');
   assert.equal(h.sent('updateStart').length, 0);
-  act(h, 'update-start').click();
+  modalAct(h, 'update-start').click();
   await flush();
   assert.deepEqual(h.sent('updateStart').map((c) => c.payload), [{ team_id: OTHER, project_id: P1, token: TOKEN }]);
-  assert.equal(block(), null);
+  assert.equal(h.modal(), null);
   const before = h.sent('projectLink').length;
   push({ kind: 'transfer', direction: 'upload', project_id: P1, updated: true, folder: 'jenny', state: 'done', files: 51, bytes: 9, added: 14, replaced: 36, refused: 1 });
   await flush();
@@ -475,14 +494,22 @@ test('linked folder: the line is one recessed card, and the card, its path and i
   assert.equal(path.getAttribute('title'), RAW, 'the tooltip keeps the same literal text');
   assert.equal(path.getAttribute('dir'), 'auto');
   assert.equal(path.querySelector('b'), null, 'no element is created from the path');
-  const spans = () => [...line().querySelector('.team-link-line__head').children].map((el) => el.textContent);
-  assert.deepEqual(spans().slice(0, 3), ['Linked to', 'jenny', 'on this PC'], 'the three secondary spans read in order, with no update time when the link has none');
-  // The preview and the unlink pair stay where they were: the pair inside the card, the preview outside it.
+  const head = line().querySelector('.team-link-line__head');
+  assert.deepEqual([...head.children].map((el) => el.className), ['team-link-line__info', 'team-link-line__actions']);
+  assert.deepEqual([...head.querySelector('.team-link-line__info').children].map((el) => el.textContent), ['Linked to', 'jenny']);
+  assert.equal(line().querySelector('.team-link-line__state .team-link-line__when').textContent, 'on this PC', 'timestamp sits on row 2 with no update time and no leading middot');
   const pair = act(h, 'link-update').parentElement;
-  assert.equal(pair.className, 'team-link-line__actions');
-  assert.equal(pair.parentElement, line().querySelector('.team-link-line__head'), 'the pair is a direct child of the head line, a sibling of the path text');
+  assert.deepEqual([...pair.querySelectorAll('button')].map((b) => b.dataset.projectAction), ['link-update', 'link-unlink', 'link-menu']);
+  assert.equal(act(h, 'link-menu').querySelector('svg').getAttribute('fill'), 'currentColor');
   const css = loadCascade();
-  assertDeclares(css, '.team-link-line__actions', { display: 'inline-flex', 'flex-wrap': 'nowrap' });
+  assertDeclares(css, '.team-link-line__head', { 'flex-wrap': 'nowrap', 'align-items': 'center', 'justify-content': 'space-between' }, { at: null });
+  assertDeclares(css, '.team-link-line__actions', { display: 'inline-flex', 'flex-wrap': 'nowrap', 'align-items': 'center', 'margin-inline-start': 'auto' }, { at: null });
+  assertDeclares(css, '.team-link-line__actions .btn', { 'white-space': 'nowrap' });
+  assertDeclares(css, '.team-link-line__actions .btn--icon svg', { fill: 'currentColor', display: 'block' });
+  for (const at of ['@container teamview (max-width: 520px)', '@media (max-width: 520px)']) {
+    assertDeclares(css, '.team-link-line__head', { 'flex-wrap': 'wrap' }, { at });
+    assertDeclares(css, '.team-link-line__actions', { 'margin-inline-start': '0' }, { at });
+  }
   assertDeclares(css, '.team-link-line', { margin: /^var\(--space-6\) 0 0$/ }, { sheet: 'styles/team-projects-transfer.css' });
   // The card's own fill, edge, radius and padding come from the primitive; the page sheet overrides none of them.
   assertDeclares(css, '.inv-recessed-card', { 'padding-block': 'var(--space-5)', 'padding-inline': 'var(--space-6)', border: '1px solid var(--border-strong)', 'border-radius': 'var(--radius-base)' });
@@ -499,44 +526,35 @@ test('linked folder: the line is one recessed card, and the card, its path and i
   assert.equal(cards().length, 0, 'no card and no empty shell once unlinked');
 });
 
-test('linked folder: the update preview opens below the card and the card survives it unchanged', async (t) => {
+test('linked folder: the update preview opens in a wide modal, expands disclosures, and closes on cancel, switch, and unlink', async (t) => {
   const link = { ok: true, linked: true, path: 'D:/Work/jenny', folder: 'jenny', leave_out: true, updated_at: Date.now() - 60_000 };
-  const plan = { ok: true, started: false, token: 'c'.repeat(32), folder: 'jenny', path: 'D:/Work/jenny', add: 2, replace: 0, later: 0, team_changed: 0, conflict: 0, gone: 0, same: 90, protected_files: 0, bytes: 1 };
-  const { h } = await openPage(P1, { answers: { projectLink: link, updatePlan: plan } });
+  const plan = { ok: true, started: false, token: 'c'.repeat(32), folder: 'jenny', path: 'D:/Work/jenny', add: 1, replace: 0, later: 0, team_changed: 0, conflict: 0, gone: 0, same: 90, protected_files: 0, bytes: 1, add_paths: ['src/a.js'] };
+  const { h } = await openPage(P1, { answers: { projectLink: (p) => (p.project_id === P1 ? link : { ok: true, linked: false }), updatePlan: plan } });
   t.after(h.restore);
   await flush();
   const home = () => pageSection(h, 'home-actions');
-  const cards = () => home().querySelectorAll('.inv-recessed-card');
   const line = () => home().querySelector('.team-link-line');
   const before = line().textContent;
-  assert.match(line().textContent, /updated /, 'the optional update time reads inside the card');
-  act(h, 'link-update').click();
+  const openUpdate = async () => { act(h, 'link-update').click(); await flush(); };
+  await openUpdate();
+  const dialog = h.modal('[role="dialog"][aria-modal="true"].inv-step-modal--wide');
+  assert.deepEqual([dialog?.parentElement.parentElement, home().querySelector('.team-import'), home().querySelectorAll('.inv-recessed-card').length], [doc(h).body, null, 1]);
+  const details = dialog.querySelector('details.inv-disclosure');
+  details.querySelector('summary').click();
+  assert.deepEqual([details.open, details.querySelector('li').textContent], [true, 'src/a.js']);
+  modalAct(h, 'cancel').click();
   await flush();
-  const block = home().querySelector('.team-import');
-  assert.ok(block, 'the preview opens');
-  assert.equal(block.closest('.inv-recessed-card'), null, 'the preview stays outside the card');
-  assert.ok(line().compareDocumentPosition(block) & 4, 'the preview comes after the card in reading order');
-  assert.equal(cards().length, 1, 'the card is still the only card');
-  act(h, 'update-cancel').click();
+  assert.deepEqual([h.modal(), line().textContent, doc(h).activeElement], [null, before, act(h, 'link-update')]);
+  await openUpdate();
+  projectRow(h, P2).click();
   await flush();
-  assert.equal(home().querySelector('.team-import'), null, 'cancel closes the preview');
-  assert.equal(cards().length, 1, 'one unchanged card remains');
-  assert.equal(line().textContent, before);
-});
-
-// Gate 2026-12-12 (rows 225): at 1455 px "Unlink" wrapped to a row of its own beside nothing; the two buttons wrap as one pair.
-test('linked folder: Update and Unlink are one nowrap pair inside the line, so Unlink never drops alone', async (t) => {
-  const link = { ok: true, linked: true, path: 'D:/scratch/gates-1212/t-owner/import-src', folder: 'import-src', leave_out: true, updated_at: Date.now() - 60_000 };
-  const { h } = await openPage(P1, { answers: { projectLink: link } });
-  t.after(h.restore);
+  assert.equal(h.modal(), null, 'switching project disposes Home and closes the modal');
+  projectRow(h, P1).click();
   await flush();
-  const line = pageSection(h, 'home-actions').querySelector('.team-link-line');
-  const pair = act(h, 'link-update').parentElement;
-  assert.equal(act(h, 'link-unlink').parentElement, pair, 'Update and Unlink share one parent');
-  assert.equal(pair.className, 'team-link-line__actions');
-  assert.equal(pair.parentElement, line.querySelector('.team-link-line__head'), 'the pair is a direct child of the head line, a sibling of the path text');
-  const css = loadCascade();
-  assertDeclares(css, '.team-link-line__actions', { display: 'inline-flex', 'flex-wrap': 'nowrap' });
+  await openUpdate();
+  act(h, 'link-unlink').click();
+  await flush();
+  assert.deepEqual([h.modal(), line()], [null, null], 'unlinking closes the preview and removes the card');
 });
 
 // Gate 2026-12-12 (row 225): the done line said what is never copied but not the files .gitignore left out, which the preview counted.
@@ -556,8 +574,8 @@ test('import: the done line counts the files .gitignore left out, as the preview
     act(h, 'upload-menu').click();
     menuItems(h)[2].click();
     await flush();
-    if (switchOff) { home().querySelector('.team-import [role="switch"]').click(); await flush(); }
-    act(h, 'import-start').click();
+    if (switchOff) { h.modal('.team-import [role="switch"]').click(); await flush(); }
+    modalAct(h, 'import-start').click();
     await flush();
   };
   plan = make({});

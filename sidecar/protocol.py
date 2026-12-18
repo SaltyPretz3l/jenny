@@ -24,6 +24,9 @@ BACKGROUND_RUN_METHOD = "background.run"
 # ChatRequestContext for this turn. It changes neither engine nor tool authority.
 CHAT_SEND_METHOD = "chat.send"
 CHAT_CANCEL_METHOD = "chat.cancel"
+# Desktop-only per-attempt helper control (row 257 Wave 0): stop or message one live
+# child without affecting siblings or the parent turn. Absent from HOST_ALLOWED_RPC_METHODS.
+SUBAGENT_CONTROL_METHOD = "subagent.control"
 # Exact-command Run adapter (row 59 checkpoint 3): a chat-shaped turn that runs ONE
 # already-proposed run_command call through the ordinary policy/approval/admission/
 # execution owners with no model. Cancelled by the existing chat.cancel (request_id).
@@ -58,6 +61,10 @@ SESSION_JOB_SETTLED_METHOD = "session.job_settled"
 # negotiated ``mid_turn_steer`` chat-workspace capability; never answered.
 SESSION_USER_STEER_ARRIVED_METHOD = "session.user_steer_arrived"
 SESSION_USER_STEER_WITHDRAWN_METHOD = "session.user_steer_withdrawn"
+# Inbound shell->sidecar NOTIFICATION (row 259, foreground command stop): stops one
+# in-flight foreground tool call (``{session_id, tool_call_id, request_id?}``) via
+# cooperative MCP ``notifications/cancelled`` without cancelling the enclosing turn.
+SESSION_TOOL_CALL_CANCELLED_METHOD = "session.tool_call_cancelled"
 # Manual context-compaction trigger. Request/response sibling of chat.send /
 # chat.cancel -- NOT a notification, so it is intentionally absent from
 # ALLOWED_NOTIFICATION_METHODS. Success re-emits the existing
@@ -177,6 +184,7 @@ INBOUND_VERSIONED_REQUEST_METHODS: frozenset[str] = frozenset(
         BACKGROUND_RUN_METHOD,
         CHAT_SEND_METHOD,
         CHAT_CANCEL_METHOD,
+        SUBAGENT_CONTROL_METHOD,
         COMMAND_EXECUTE_PROPOSAL_METHOD,
         CHAT_COMPACT_METHOD,
         CONTEXT_PREVIEW_METHOD,
@@ -372,6 +380,8 @@ MONITOR_EVENT_METHOD = "monitor.event"
 # always on the terminal frame; the parent model never sees it.
 # Advisory/ephemeral only; terminal report metadata remains reload authority.
 AGENT_PROGRESS_METHOD = "agent.progress"
+# Ephemeral delivery-status update for owner messages sent to one helper attempt (row 257).
+SUBAGENT_MESSAGE_STATUS_METHOD = "subagent.message_status"
 BUDGET_UPDATE_METHOD = "budget.update"
 # Ephemeral compaction-start notification; never enters the canonical turn record.
 # Payload: standard chat ctx + ``phase``, ``tokens_before``, ``message_count``.
@@ -423,6 +433,7 @@ ALLOWED_NOTIFICATION_METHODS: frozenset[str] = frozenset(
         TOOL_REQUEST_APPROVAL_METHOD,
         MONITOR_EVENT_METHOD,
         AGENT_PROGRESS_METHOD,
+        SUBAGENT_MESSAGE_STATUS_METHOD,
         BUDGET_UPDATE_METHOD,
         CONTEXT_COMPACTION_STARTED_METHOD,
         CONTEXT_COMPACTED_METHOD,

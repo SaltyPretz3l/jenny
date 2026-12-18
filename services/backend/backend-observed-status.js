@@ -168,6 +168,7 @@ function buildObservedBackendStatus(service, rawStatus = null) {
     detail,
     sidecar_state: sidecarSpawned ? 'sidecar_spawned' : String(status.phase || 'stopped'),
     model_state: lifecycle.state || 'unloaded',
+    ...(service?.options?.chromiumSandbox ? { chromium_sandbox: { ...service.options.chromiumSandbox } } : {}),
     ...(service._transitionKind ? { transition_kind: service._transitionKind } : {}),
     model_lifecycle: { ...lifecycle },
     model_acquisition: {

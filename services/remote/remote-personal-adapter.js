@@ -13,6 +13,7 @@ const {
   projectSessionChanges, projectSessionRow,
 } = require('./remote-snapshot-projector');
 const { createChatProposalStore } = require('../backend/chat-proposal-store');
+const { sessionRootPath } = require('../backend/parked-approval-gate');
 
 const GENERAL_PROJECT_ID = 'project_general';
 const DEFAULT_PAGE = 30;
@@ -300,7 +301,7 @@ function createRemotePersonalAdapter({
   // The newest `limit` projected rows, or the `limit` rows before a row id, and never more than the byte
   // budget of rows: an older row that would pass it is left for the next page (`hasMore`), except that a
   // page always holds at least one row. Scanning from the end keeps a long chat's old tool diffs from being built.
-  function pageMessages(rawRows, limit, beforeId) {
+  function pageMessages(rawRows, limit, beforeId, { rootPath = null, sensitiveMemo = null } = {}) {
     let end = rawRows.length;
     if (beforeId !== undefined) {
       end = rawRows.findIndex((row) => row && row.id === beforeId);
@@ -311,7 +312,7 @@ function createRemotePersonalAdapter({
     let bytes = 0;
     let index = end - 1;
     for (; index >= 0 && picked.length < limit; index -= 1) {
-      const row = projectMessage(rawRows[index], { resultMetaByCallId, afterMessages: rawRows.slice(index + 1) });
+      const row = projectMessage(rawRows[index], { resultMetaByCallId, afterMessages: rawRows.slice(index + 1), rootPath, sensitiveMemo });
       if (!row) continue;
       const size = Buffer.byteLength(JSON.stringify(row), 'utf8');
       if (picked.length > 0 && bytes + size > pageByteBudget) return { messages: picked.reverse(), hasMore: true };
@@ -319,7 +320,7 @@ function createRemotePersonalAdapter({
       bytes += size;
     }
     let hasMore = false;
-    for (; index >= 0 && !hasMore; index -= 1) hasMore = projectMessage(rawRows[index]) !== null;
+    for (; index >= 0 && !hasMore; index -= 1) hasMore = projectMessage(rawRows[index], { includeDiff: false }) !== null;
     return { messages: picked.reverse(), hasMore };
   }
 
@@ -333,7 +334,9 @@ function createRemotePersonalAdapter({
     const turn = await guard(() => backendService.getActiveTurnState(params.session_id));
     const pending = await readPending(params.session_id);
     const rawRows = Array.isArray(stored?.data) ? stored.data : [];
-    const page = pageMessages(rawRows, limit, before);
+    const rootPath = sessionRootPath(backendService, params.session_id);
+    const sensitiveMemo = rootPath ? { realRootRoot: null, realRoot: null, byPath: new Map() } : null;
+    const page = pageMessages(rawRows, limit, before, { rootPath, sensitiveMemo });
     // The chat may have been locked down while it was read.
     const summary = sessionAccess.requireVisible(params.session_id);
     const activeTurn = projectActiveTurn(turn);
@@ -352,7 +355,7 @@ function createRemotePersonalAdapter({
       preferences: { model: session.model, run_mode: session.run_mode, plan_mode: session.plan_mode },
       work: readWork(backendService, params.session_id),
       proposals: before === undefined ? readProposals(params.session_id) : [],
-      session_changes: before === undefined ? projectSessionChanges(rawRows) : [],
+      session_changes: before === undefined ? projectSessionChanges(rawRows, { rootPath, sensitiveMemo }) : [],
     };
   }
 

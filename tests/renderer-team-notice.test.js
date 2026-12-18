@@ -108,8 +108,9 @@ test('two and three waiting: one notice, one person at a time in the order they 
   assert.match(shownName(h), /^Lee/);
   notice(h).querySelector('[data-team-action="decline"]').click();
   assert.equal(h.sent('memberRevoke').length, 0, 'Decline asks first');
-  assert.match(notice(h).textContent, /Their invite is used up/);
-  notice(h).querySelector('[data-team-action="confirm-decline"]').click();
+  assert.ok(notice(h).querySelector('[data-team-action="decline"]'), 'Decline stays mounted in the notice');
+  assert.match(h.modal('[role="dialog"].inv-step-modal--danger').textContent, /Their invite is used up/);
+  h.modal('[data-step-modal-action="confirm-decline"]').click();
   await flush();
   assert.deepEqual(h.sent('memberRevoke').map((call) => call.payload), [{ team_id: TEAM, member_id: 'member_lee' }]);
   assert.match(shownName(h), /^Sam/);

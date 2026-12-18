@@ -234,3 +234,23 @@ def test_a_repair_that_empties_the_arguments_stays_malformed(_reliability_net) -
     assert result is not None
     assert result.tool_calls == ()
     assert result.inband_tool_call_parse_failed is True
+
+
+def test_jb100_deeply_nested_json_never_crashes_parsers_with_recursion_error() -> None:
+    from sidecar.ai.context.messages import _sanitize_tool_call
+    from sidecar.runtime.vllm_engine_support import _tool_call_arguments
+
+    deep = "[" * 1500 + "]" * 1500
+    deep_obj = '{"a":' * 1500 + "1" + "}" * 1500
+
+    assert transport._looks_like_envelope(deep) is False
+    assert transport._looks_like_envelope(deep_obj) is False
+    assert transport._replayed_call_arguments(deep_obj) == {}
+    assert transport._jsonl_event_counts(deep_obj) == {}
+    assert transport._agent_message_parts(deep_obj) == [deep_obj]
+    assert _sanitize_tool_call({"name": "read_file", "arguments": deep_obj}) == {
+        "name": "read_file",
+        "arguments": {},
+        "call_id": "",
+    }
+    assert _tool_call_arguments({"name": "read_file", "arguments": deep_obj}) == {}

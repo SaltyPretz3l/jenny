@@ -389,7 +389,7 @@ def _execute_handler(
             )
     finally:
         output_chunk_slot.end_tool_call()
-        cancellation.end_tool_call()
+        cancellation.end_tool_call(message_id)
     return output
 
 
@@ -549,27 +549,43 @@ def main(argv: Sequence[str] | None = None) -> None:
     report_hosted_file_reason(hosted_file_reason)
     # The finally also covers SIGTERM: the termination handler exits via
     # SystemExit, so cached language servers are closed on both exit paths.
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _dispatch_and_write(item: dict[str, Any]) -> None:
+        try:
+            response = _dispatch_message(item, tools, workspace, host_config)
+        except Exception as error:  # noqa: BLE001 - never drop a JSON-RPC reply.
+            msg = f"builtin tool dispatch failed: {type(error).__name__}: {error}"
+            response = _error_response(item.get("id"), CMP_MCP_PROTOCOL_FAILED, msg)
+        _write_response(response)
+
+    executor = ThreadPoolExecutor(max_workers=16, thread_name_prefix="builtin-tool-call")
+    clean_eof = False
     try:
         inbox = start_stdin_pump()
         while True:
             stripped = inbox.get()
             if stripped is None:
+                clean_eof = True
                 break
             try:
                 payload = json.loads(stripped)
             except (json.JSONDecodeError, RecursionError):
-                _write_response(
-                    _error_response(None, CMP_MCP_PROTOCOL_FAILED, "invalid json payload")
-                )
+                err = _error_response(None, CMP_MCP_PROTOCOL_FAILED, "invalid json payload")
+                _write_response(err)
                 continue
             if not isinstance(payload, dict):
-                _write_response(
-                    _error_response(None, CMP_MCP_PROTOCOL_FAILED, "payload must be an object")
-                )
+                err = _error_response(None, CMP_MCP_PROTOCOL_FAILED, "payload must be an object")
+                _write_response(err)
                 continue
-            response = _dispatch_message(payload, tools, workspace, host_config)
-            _write_response(response)
+            if payload.get("method") == "tools/call":
+                executor.submit(_dispatch_and_write, payload)
+            else:
+                _dispatch_and_write(payload)
     finally:
+        if not clean_eof:
+            cancellation.cancel_all()
+        executor.shutdown(wait=clean_eof, cancel_futures=not clean_eof)
         try:
             from sidecar.ai.tools.builtins.shell_background import has_active_background_jobs
             from sidecar.runtime.owned_process_tracking import drain_handoff

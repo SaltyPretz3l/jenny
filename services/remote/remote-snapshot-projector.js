@@ -5,7 +5,7 @@
 // Desktop adds to a record later never reaches a phone by accident, and
 // anything unknown is dropped. Pure; no I/O.
 const { REMOTE_LIMITS, KIB } = require('./remote-limits');
-const { runModeWord } = require('./remote-policy');
+const { PHONE_OFF_FAMILIES, runModeWord } = require('./remote-policy');
 const { projectToolDiff } = require('./remote-diff-projector');
 const { normalizeNextStepResultMetadata } = require('../backend/next-step-result-metadata');
 
@@ -80,6 +80,7 @@ function projectSessionRow(summary, { isRunning = false, waitingCount = 0 } = {}
     is_running: isRunning === true,
     waiting_count: count(waitingCount),
     is_primary_jenny: summary.session_role === 'primary',
+    desktop_only_tools: PHONE_OFF_FAMILIES.filter((family) => summary.tool_category_overrides?.[family] === true),
   };
 }
 
@@ -114,14 +115,17 @@ function projectActiveTurn(state) {
   };
 }
 
-function projectToolCall(call) {
+function projectToolCall(call, options = undefined) {
   if (!isRecord(call) || !idText(call.call_id) || !clean(call.tool_name, ID_MAX)) return null;
   const toolName = clean(call.tool_name, ID_MAX);
   const status = token(call.status) || 'completed';
   const out = { call_id: idText(call.call_id), tool_name: toolName, status, summary: clean(call.summary, SUMMARY_MAX) };
   // Inputs are never sent; only a finished file edit or write shows what changed.
-  if (status === 'completed' && DIFF_TOOLS.has(toolName)) {
-    const diff = projectToolDiff(toolName, call.input);
+  if (options?.includeDiff !== false && status === 'completed' && DIFF_TOOLS.has(toolName)) {
+    const diff = projectToolDiff(toolName, call.input, {
+      rootPath: options?.rootPath || null,
+      sensitiveMemo: options?.sensitiveMemo || null,
+    });
     if (diff) {
       out.diff = {
         path_label: diff.path_label, unified: diff.unified, added: diff.added, removed: diff.removed, truncated: diff.truncated,
@@ -202,9 +206,11 @@ function projectProposalPreview(record) {
   };
 }
 
-function projectSessionChanges(rawRows) {
+function projectSessionChanges(rawRows, options = undefined) {
   if (!Array.isArray(rawRows) || !rawRows.length) return [];
   const byPath = new Map();
+  const rootPath = options?.rootPath || null;
+  const sensitiveMemo = options?.sensitiveMemo || null;
   for (let index = rawRows.length - 1; index >= 0; index -= 1) {
     const message = rawRows[index];
     if (!isRecord(message) || message.kind !== 'tool_use') continue;
@@ -213,7 +219,7 @@ function projectSessionChanges(rawRows) {
     const toolName = clean(call.tool_name, ID_MAX);
     const status = token(call.status) || 'completed';
     if (status !== 'completed' || !DIFF_TOOLS.has(toolName)) continue;
-    const diff = projectToolDiff(toolName, call.input);
+    const diff = projectToolDiff(toolName, call.input, { rootPath, sensitiveMemo });
     if (!diff || !diff.path_label) continue;
     const existing = byPath.get(diff.path_label);
     if (existing) {
@@ -267,7 +273,7 @@ function projectMessage(message, options = undefined) {
     row.text = APPLICATION_TURN_NOTES[message.application_turn] || 'Started by the app';
   } else if (message.kind === 'tool_use') {
     // The row's content only repeats the call's own summary.
-    const call = projectToolCall(message.tool_call);
+    const call = projectToolCall(message.tool_call, options);
     if (!call) return null;
     row.tool_calls = [call].slice(0, MAX_TOOL_CALLS);
     if (call.tool_name === 'suggest_next_step' && call.status === 'completed' && options && options.resultMetaByCallId) {

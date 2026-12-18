@@ -189,3 +189,73 @@ test('jenny_prefs with no coordinator answers team_jenny_unavailable; a failing 
   assert.equal((await broken.prefs(broken.c.seats.alice, { channel_id: 'chan_team', model: null, read_files: false })).ok, true,
     'the team default needs no offer');
 });
+
+// ------------------------------------------------------------ row 259 F13: team.chat.ask_jenny
+
+test('ask_jenny: sends an existing main or thread message to Jenny with zero duplicate human post', async (t) => {
+  const { port, calls } = recordingPort();
+  const c = await createTeamChatCommandsFixture(t, { jenny: () => port });
+  const root = await c.post(c.seats.alice, 'Can someone summarize this?');
+  const beforeMain = (await c.send(c.seats.alice, 'team.chat.history', { channel_id: 'chan_team', limit: 50 })).messages.length;
+  const asked = await c.send(c.seats.alice, 'team.chat.ask_jenny', { channel_id: 'chan_team', message_id: root.message_id });
+  assert.deepEqual(asked, { ok: true, message_id: root.message_id, root_id: root.message_id });
+  assert.deepEqual(calls.slice(-2), [['admit', 'chan_team', root.message_id, c.seats.alice.device_id], ['start', 1, root.message_id]]);
+  assert.equal((await c.send(c.seats.alice, 'team.chat.history', { channel_id: 'chan_team', limit: 50 })).messages.length, beforeMain,
+    'no duplicate message posted on main timeline');
+  // Sending a thread reply targets the thread root without adding a duplicate reply.
+  const reply = await c.post(c.seats.bob, 'Follow-up question', { thread_root_id: root.message_id });
+  const beforeThread = (await c.send(c.seats.alice, 'team.chat.thread', { channel_id: 'chan_team', root_id: root.message_id, limit: 50 })).replies.length;
+  const askedReply = await c.send(c.seats.alice, 'team.chat.ask_jenny', { channel_id: 'chan_team', message_id: reply.message_id });
+  assert.deepEqual(askedReply, { ok: true, message_id: reply.message_id, root_id: root.message_id });
+  assert.deepEqual(calls.slice(-2), [['admit', 'chan_team', root.message_id, c.seats.alice.device_id], ['start', 3, reply.message_id]]);
+  assert.equal((await c.send(c.seats.alice, 'team.chat.thread', { channel_id: 'chan_team', root_id: root.message_id, limit: 50 })).replies.length, beforeThread,
+    'no duplicate reply posted in thread');
+  // Busy refusal from coordinator passes through cleanly.
+  port.refuse = 'team_jenny_busy';
+  assert.equal(c.reasonOf(await c.send(c.seats.alice, 'team.chat.ask_jenny', { channel_id: 'chan_team', message_id: root.message_id })), 'team_jenny_busy');
+});
+
+test('ask_jenny refuses DMs, project readers, read-only members, archived channels, deleted/Jenny/missing messages, and no coordinator', async (t) => {
+  const { c } = await prefsFixture(t);
+  // Real coordinator over project_x: alice writer, bob reader.
+  await c.addToProject('project_x', 'alice');
+  assert.equal((await c.store.addProjectMember({ actorMemberId: c.seats.owner.member_id, projectId: 'project_x',
+    memberId: c.seats.bob.member_id, role: 'reader' })).ok, true);
+  assert.equal((await c.chat.store.createChannel({ channelId: 'chan_project_x' })).ok, true);
+  const projMsg = await c.send(c.seats.alice, 'team.chat.post', { channel_id: 'chan_project_x', text: 'check this' });
+  assert.equal(projMsg.ok, true);
+  assert.equal(c.reasonOf(await c.send(c.seats.bob, 'team.chat.ask_jenny', { channel_id: 'chan_project_x', message_id: projMsg.message_id })),
+    'team_jenny_forbidden', 'project reader refused');
+  assert.equal(c.reasonOf(await c.send(c.seats.rae, 'team.chat.ask_jenny', { channel_id: 'chan_team', message_id: projMsg.message_id })),
+    'role_forbidden', 'team read_only refused');
+  // DM refused with team_jenny_not_in_dm.
+  const dm = await c.send(c.seats.alice, 'team.chat.dm_open', { member_ids: [c.seats.bob.member_id] });
+  const dmMsg = await c.send(c.seats.alice, 'team.chat.post', { channel_id: dm.channel_id, text: 'private' });
+  assert.equal(c.reasonOf(await c.send(c.seats.alice, 'team.chat.ask_jenny', { channel_id: dm.channel_id, message_id: dmMsg.message_id })),
+    'team_jenny_not_in_dm', 'DM refused');
+  // Archived channel refused.
+  const custom = await c.send(c.seats.alice, 'team.chat.channel_create', { name: 'archive me' });
+  const customMsg = await c.send(c.seats.alice, 'team.chat.post', { channel_id: custom.channel_id, text: 'old' });
+  assert.equal((await c.send(c.seats.alice, 'team.chat.channel_archive', { channel_id: custom.channel_id, on: true })).ok, true);
+  assert.equal(c.reasonOf(await c.send(c.seats.alice, 'team.chat.ask_jenny', { channel_id: custom.channel_id, message_id: customMsg.message_id })),
+    'team_chat_archived', 'archived channel refused');
+  // Missing, deleted, and Jenny-authored messages refused.
+  assert.equal(c.reasonOf(await c.send(c.seats.alice, 'team.chat.ask_jenny', { channel_id: 'chan_team', message_id: 'msg_00000000000000000000000000' })),
+    'team_chat_not_found', 'missing message refused');
+  const doomed = await c.post(c.seats.alice, 'delete me');
+  assert.equal((await c.send(c.seats.alice, 'team.chat.delete', { channel_id: 'chan_team', message_id: doomed.message_id })).ok, true);
+  assert.equal(c.reasonOf(await c.send(c.seats.alice, 'team.chat.ask_jenny', { channel_id: 'chan_team', message_id: doomed.message_id })),
+    'team_chat_deleted', 'deleted message refused');
+  const threadRoot = await c.post(c.seats.alice, 'thread root for jenny');
+  const jennyMsg = await c.chat.commands.hostPost({ channelId: 'chan_team', actorId: c.seats.alice.member_id, requestId: 'req_jenny_1',
+    text: 'I am Jenny', threadRootId: threadRoot.message_id, authorKind: 'jenny', servedBy: c.seats.alice.member_id,
+    scopeNote: { source: 'window', messages: 1, project_files: false } });
+  assert.equal(jennyMsg.ok, true, JSON.stringify(jennyMsg));
+  assert.equal(c.reasonOf(await c.send(c.seats.alice, 'team.chat.ask_jenny', { channel_id: 'chan_team', message_id: jennyMsg.message_id })),
+    'team_jenny_forbidden', 'non-member (Jenny) message refused');
+  // Without coordinator -> team_jenny_unavailable.
+  const none = await prefsFixture(t, { coordinator: false });
+  const msg = await none.c.post(none.c.seats.alice, 'no coordinator');
+  assert.equal(none.c.reasonOf(await none.c.send(none.c.seats.alice, 'team.chat.ask_jenny', { channel_id: 'chan_team', message_id: msg.message_id })),
+    'team_jenny_unavailable');
+});

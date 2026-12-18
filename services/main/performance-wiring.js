@@ -13,15 +13,14 @@
  * per sample. "Active generation": a chat stream is live while the managed NInfer
  * serves the openai-compatible engine.
  *
- * Row 187 W2: while the performance counter is on, the managed llama-server is a
- * runtime identity too when NInfer is not ready (the two never serve at once), so its
- * process is the sampled "managed process" and the rail can show its GPU use and its
- * model's memory split (model_memory_split, model-memory-split-source.js). Only while
- * the counter is on: nothing else reads it, and the warnings (on by default) would
- * otherwise keep the sampler running for every llama-server user. The calibrated GPU
- * warnings stay NInfer's: for a llama-server identity the tracker is told there is no
- * runtime, so it reports unknown and raises nothing. The llama-server manager's
- * state-change hook, and a change of the counter, call `refreshRuntime`.
+ * Row 187 W2 + Q1: while either the performance counter or GPU memory warnings are
+ * on, a ready managed llama-server is a runtime identity too when NInfer is not ready
+ * (the two never serve at once), so its process is the sampled "managed process": the
+ * calibrated GPU warnings watch it alongside NInfer, and while the counter is on the
+ * rail also shows its GPU use and its model's memory split (model_memory_split,
+ * model-memory-split-source.js). When both settings are off, neither engine triggers a
+ * start-time lookup or sampler identity. The llama-server manager's state-change hook,
+ * and a settings change, call `refreshRuntime`.
  */
 
 const { createInferenceIntake } = require('../performance/inference-intake');
@@ -43,15 +42,14 @@ function createPerformanceWiring({
   createTracker = () => createGpuWarningTracker({ now }),
 } = {}) {
   const loadPersistedSummaries = (sessionId) => backendService?.usageHistory?.getLatestSessionInferencePerformance?.(sessionId) || null;
-  const intake = createInferenceIntake({ now, loadPersistedSummaries });
+  const loadPersistedHistory = (sessionId) => backendService?.usageHistory?.getSessionInferenceHistory?.(sessionId) || null;
+  const intake = createInferenceIntake({ now, loadPersistedSummaries, loadPersistedHistory });
   const tracker = createTracker();
   let service = null;
-  let llamaRuntime = false; // the identity is the managed llama-server's (hidden from the warning tracker)
   // The sampler runs the tracker on every sample; the service hears about changes through this wrapper.
-  // A llama-server identity reaches the tracker as no runtime: the calibrated warnings are NInfer's.
   const observedTracker = {
     accept: (sample, context) => {
-      const result = tracker.accept(sample, llamaRuntime ? { ...context, runtimeIdentity: null } : context);
+      const result = tracker.accept(sample, context);
       service?.noteGpuSample();
       return result;
     },
@@ -68,10 +66,46 @@ function createPerformanceWiring({
   };
   const splitSource = createModelMemorySplitSource({ getLlamaServerStatus: llamaStatus, getNinferStatus: ninferStatus });
 
+  const getAggregateMeta = () => {
+    const llama = llamaStatus();
+    if (llama && llama.state === 'ready') {
+      return { slots: Number(llama.slots) || 1, model_name: String(llama.alias || '').trim() };
+    }
+    const ninfer = ninferStatus();
+    if (ninfer && ninfer.state === 'ready') {
+      return { slots: 1, model_name: String(ninfer.displayName || ninfer.alias || '').trim() };
+    }
+    return { slots: 1, model_name: '' };
+  };
+  const getChildSessions = (sessionId) => {
+    try {
+      const store = backendService?.sessionStore;
+      if (typeof store?.getSessionIds === 'function' && typeof store?.peekSessionSummary === 'function') {
+        const out = [];
+        for (const id of store.getSessionIds()) {
+          const summary = store.peekSessionSummary(id);
+          if (summary?.spawned_from?.parent_session_id === sessionId) {
+            out.push({ id, title: String(summary.title || '').trim() });
+          }
+        }
+        return out;
+      }
+      const list = store?.listSessions?.();
+      if (!Array.isArray(list)) return [];
+      return list
+        .filter((summary) => summary?.spawned_from?.parent_session_id === sessionId)
+        .map((summary) => ({ id: summary.id, title: String(summary.title || '').trim() }));
+    } catch (_error) {
+      return [];
+    }
+  };
+
   service = createPerformanceService({
     shellConfig: shellConfigService, intake, sampler, tracker,
     emitChanged: (event) => sendBridgeEvent('performance.onChanged', event), now,
     modelSplits: (gpu) => splitSource.entries(gpu),
+    getAggregateMeta,
+    getChildSessions,
   });
 
   let cachedPid = 0;
@@ -85,12 +119,10 @@ function createPerformanceWiring({
     cachedPid = 0; failedPid = pid; retryAfter = now() + 30000;
   }
   function refreshRuntime() {
-    const ninferPid = readyPid(ninferStatus());
-    const pid = ninferPid || (service.isCounterOn() ? readyPid(llamaStatus()) : 0);
+    const pid = service.isGpuMonitoringOn() ? (readyPid(ninferStatus()) || readyPid(llamaStatus())) : 0;
     if (pid === cachedPid) return;
     if (pid && pid === failedPid && now() < retryAfter) return;
     cachedPid = pid;
-    llamaRuntime = Boolean(pid) && !ninferPid;
     const mine = ++ticket;
     service.setRuntimeIdentity(null);
     if (!pid) return;
@@ -123,7 +155,7 @@ function createPerformanceWiring({
     }
   });
   shellConfigService?.on?.('changed', (_state, details) => {
-    // The counter decides whether a managed llama-server is sampled (row 187 W2): re-read the runtime first.
+    // Counter and GPU-warning settings decide whether a managed runtime is monitored (row 187 W2/Q1): re-read first.
     if (details?.reason === 'performance_telemetry_updated') { refreshRuntime(); service.refreshDemand(); }
     // An import or reset replaces the block without updateSettings: open views refetch.
     else if (details?.reason === 'state_replaced') { refreshRuntime(); service.refreshDemand(); service.notifySettingsChanged(); }

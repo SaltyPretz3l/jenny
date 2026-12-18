@@ -235,7 +235,7 @@
   display: inline-block;
   margin-inline-start: var(--space-2);
   padding: 0 7px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-base);
   background: color-mix(in srgb, var(--text-primary) 7%, transparent);
   color: var(--text-secondary);
   font-size: var(--font-size-caption);
@@ -493,7 +493,7 @@
   box-sizing: border-box;
   max-width: 100%;
   padding: 1px 8px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-base);
   background: color-mix(in srgb, var(--text-primary) 6%, transparent);
   color: var(--text-primary);
   font-size: var(--font-size-caption);

@@ -187,7 +187,11 @@
     get getVisibleSessionMessages() { return getVisibleSessionMessages; }, get renderSessions() { return renderSessions; },
   });
   notifyStartupBootViewReadyRef = (shellStatusController || {}).notifyBootViewReady || ctx.noop; // bind late ref
-  syncStartupBackendStatusRef = _handleLifecycleBackendStatus;
+  syncStartupBackendStatusRef = (status) => {
+    const res = _handleLifecycleBackendStatus(status);
+    ctx.window.rendererHealthPillSync?.(status);
+    return res;
+  };
   /* transcriptRenderer */
   const transcriptRenderer = ctx.transcriptUtils.createTranscriptRenderer({
     MESSAGE_STATUS: ctx.MESSAGE_STATUS, buildMessageActionModel: ctx.buildMessageActionModel, escapeHtml,
@@ -287,7 +291,6 @@
     ? ctx.artifactsUtils.buildArtifactsFromMessages
     : () => [];
   const codeReviewRailUtils = ctx.window.rendererCodeReviewRail || {};
-  const diffHunksRenderUtils = ctx.window.rendererDiffHunksRender || {};
   const jennyChangeLedgerUtils = ctx.window.rendererJennyChangeLedger || {};
   function getTurnViewModelsForActiveSession(sessionId) { // the side panel passes its owning chat (split view)
     const projection = ctx.uiRuntime.projectionContextBySession?.get?.(String(sessionId || ctx.state.currentSessionId || '').trim())?.currentContext;
@@ -346,7 +349,6 @@
         windowRef: ctx.window,
         log: (...a) => appendClientLog(...a),
       }),
-      renderDiffHunks: diffHunksRenderUtils.renderDiffHunks,
       buildJennyChangeLedgerFromTurnViewModels: jennyChangeLedgerUtils.buildJennyChangeLedgerFromTurnViewModels,
       getTurnViewModelsForActiveSession,
       getSessionMessages: (sessionId) => getSessionMessages(sessionId),

@@ -169,19 +169,19 @@
 }
 
 .tool-approval-diff-line[data-diff-kind="add"] {
-  background: color-mix(in srgb, var(--widget-tool-success-color) 11%, transparent);
+  background: color-mix(in srgb, var(--tl-status-ok) 9%, transparent);
 }
 
 .tool-approval-diff-line[data-diff-kind="del"] {
-  background: color-mix(in srgb, var(--widget-tool-error-color) 11%, transparent);
+  background: color-mix(in srgb, var(--tl-status-error) 9%, transparent);
 }
 
 .tool-approval-diff-line[data-diff-kind="add"] .tool-approval-diff-sign {
-  color: var(--widget-tool-success-color);
+  color: var(--tl-status-ok);
 }
 
 .tool-approval-diff-line[data-diff-kind="del"] .tool-approval-diff-sign {
-  color: var(--widget-tool-error-color);
+  color: var(--tl-status-error);
 }
 
 .tool-approval-diff-line[data-diff-kind="add"] .tool-approval-diff-text,

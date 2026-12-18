@@ -411,3 +411,27 @@ def test_repair_envelope_preserves_literal_tags_and_quotes():
     raw = '<tool_call>{"content":"\u201cdon\u2019t\u201d <tool_call>literal</tool_call>",}</tool_call>'
     result = repair_json_payload(raw)
     assert result.value == {"content": "\u201cdon\u2019t\u201d <tool_call>literal</tool_call>"}
+
+
+def test_jb073_deeply_nested_json_never_raises_recursion_error() -> None:
+    from sidecar.ai.engines.api_provider_anthropic_stream import MessageFolder, _Block
+    from sidecar.ai.engines.chatgpt_subscription_stream import _decode_call_arguments
+    from sidecar.ai.tools.models import coerce_tool_arguments
+
+    deep = "[" * 5000 + "]" * 5000
+    parsed, raw = coerce_tool_arguments(deep)
+    assert parsed == {} and raw == deep
+
+    healed = repair_json_payload(deep)
+    assert healed.value is None
+
+    block = _Block(kind="tool_use", name="read_file", call_id="c1", parts=[deep])
+    anthropic_call = MessageFolder._tool_call(block)
+    assert anthropic_call.malformed_arguments is True
+
+    cgpt_args, cgpt_malformed = _decode_call_arguments(deep)
+    assert cgpt_args == {} and cgpt_malformed is True
+
+    from sidecar.ai.tools.argument_coercion import _repaired_value
+
+    assert _repaired_value(deep, "array") == deep

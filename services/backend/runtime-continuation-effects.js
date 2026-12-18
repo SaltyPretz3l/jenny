@@ -21,8 +21,9 @@ function approvedPendingDecision({ events, pendingCalls, streamId }) {
 }
 function contextForBody(body, events = []) {
   const pendingCalls = body.tool_batch.calls;
+  const rootPath = body.frozen_first_input?.execution_context_payload?.tools_workspace_root || null;
   return { decision: body.decision || approvedPendingDecision({ events, pendingCalls, streamId: body.stream_id }),
-    sessionId: body.session_id, turnId: body.turn_id, streamId: body.stream_id, pendingCalls };
+    sessionId: body.session_id, turnId: body.turn_id, streamId: body.stream_id, pendingCalls, rootPath };
 }
 function decisionProjection(event, context) {
   let call = context.pendingCalls.find(item => item.call_id === context.decision?.call_id);
@@ -35,7 +36,7 @@ function decisionProjection(event, context) {
   }
   if (!isDecisionProjection(event, proof)) return false;
   const persisted = stableJson(event.payload.input);
-  const fresh = buildPersistedToolInputSnapshot(call.arguments).input;
+  const fresh = buildPersistedToolInputSnapshot(call.arguments, { rootPath: context.rootPath || null }).input;
   return persisted === stableJson(fresh) || persisted === stableJson(legacyPathRedacted(fresh));
 }
 // A tool_use persisted before HB-012 (2026-09-28) stored its input with paths

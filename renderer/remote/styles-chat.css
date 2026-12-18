@@ -171,9 +171,12 @@
   position: relative;
   inline-size: 100%;
   max-inline-size: 100%;
-  padding: var(--space-4) var(--space-6) max(var(--space-4), env(safe-area-inset-bottom));
+  padding: var(--space-4) var(--rp-gutter) max(var(--space-4), env(safe-area-inset-bottom));
   border-block-start: 1px solid var(--border-subtle);
   background: var(--bg-base);
+}
+@media (min-width: 700px) {
+  .rp-composer { padding-inline: max(var(--rp-gutter), calc((100% - 680px) / 2)); }
 }
 .rp-app[data-rp-kb="open"] .rp-composer { padding-block-end: var(--space-4); }
 .rp-composer::before {

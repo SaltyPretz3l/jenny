@@ -91,6 +91,7 @@
   grid-template-columns: 64px minmax(0, 1fr);
   column-gap: 8px;
   padding-block: 0;
+  border-radius: var(--radius-sm);
 }
 
 /* The avatar is gone, so a first row has no gutter cell: its body still takes the second column. */
@@ -237,7 +238,8 @@
 }
 
 .team-thread .team-msg {
-  padding-inline: 14px;
+  margin-inline: 6px;
+  padding-inline: 8px;
 }
 
 .team-thread .team-msg__gutter-time {
@@ -245,7 +247,7 @@
 }
 
 .team-thread .team-acts {
-  inset-inline-end: 14px;
+  inset-inline-end: 8px;
 }
 
 .team-thread .team-typing,
@@ -352,7 +354,7 @@
   max-width: 100%;
   padding: 0 2px 0 8px;
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-base);
   font-size: var(--font-size-footnote);
   color: var(--text-primary);
 }

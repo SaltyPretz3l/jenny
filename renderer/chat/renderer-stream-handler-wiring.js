@@ -130,10 +130,17 @@
     const imageRenderProgress = createImageRenderProgress({ getChatTimeline: () => chatTimeline });
     // Live test-run progress (row 96): bar, counts, grid and failures under a running test command.
     const toolTestProgress = createToolTestProgress({ getChatTimeline: () => chatTimeline });
+    const foregroundStopMod = globalThis.rendererStreamTestProgress
+      || (typeof require === 'function' ? require('./renderer-stream-test-progress') : null);
+    const foregroundCommandStop = foregroundStopMod?.createForegroundCommandStop
+      ? foregroundStopMod.createForegroundCommandStop({ getChatTimeline: () => chatTimeline })
+      : null;
     // 2026-12-14 F3: background test jobs paint the same viewer from the background-jobs bridge push
     // (the one the session rail and the Background tasks panel read), for the visible chat only.
     try {
-      toolTestProgress.watchBackgroundJobs?.((globalThis.window || globalThis).jennyShell?.backgroundJobs, isPaneZeroSession);
+      const bgBridge = (globalThis.window || globalThis).jennyShell?.backgroundJobs;
+      toolTestProgress.watchBackgroundJobs?.(bgBridge, isPaneZeroSession);
+      foregroundCommandStop?.watchBackgroundJobs?.(bgBridge, isPaneZeroSession);
     } catch (_error) { /* ephemeral UI only */ }
     const handleToolTestProgress = async (payload) => {
       if (!isPaneZeroSession(payload?.sessionId)) return { buffered: false, terminal: false };
@@ -183,6 +190,7 @@
       toolLiveTail,
       imageRenderProgress,
       toolTestProgress,
+      foregroundCommandStop,
       handleToolTestProgress,
       handleToolProgress,
       clearTerminalStreamState,

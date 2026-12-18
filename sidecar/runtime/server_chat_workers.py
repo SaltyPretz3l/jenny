@@ -152,6 +152,74 @@ def _release_paused_worker_ownership(
     return released
 
 
+def _send_worker_error_response(
+    *,
+    transport: Any,
+    message: dict[str, Any],
+    error: BaseException,
+    logger: logging.Logger,
+) -> None:
+    """Deliver a resolving error response on the terminal lane (JB-071)."""
+    try:
+        response = error_response(
+            message.get("id"),
+            code=-32603,
+            message=f"internal error: {type(error).__name__}",
+            data={
+                "code": CMP_CHAT_STREAM_FAILED,
+                "reason": "chat_worker_failed",
+                "retryable": False,
+            },
+        )
+        # Terminal lane, like send_outcome: the response must trail the
+        # data frames this turn already queued; control would overtake.
+        fallback = getattr(transport, "send_terminal_error_fallback", None)
+        if callable(fallback):
+            fallback(response)
+        else:
+            transport.send_terminal_result([], response)
+    except Exception:  # noqa: BLE001
+        logger.warning(
+            "failed to send chat.send worker error response",
+            extra={
+                "event": "sidecar.runtime.chat_worker.error_response_failed",
+                "message_id": message.get("id"),
+                "error_type": type(error).__name__,
+            },
+            exc_info=True,
+        )
+
+
+def _deliver_paused_outcome(  # noqa: PLR0913
+    *,
+    paused_outcome: ProcessOutcome,
+    transport: Any,
+    request_id: str,
+    cancel_handle: Any,
+    message: dict[str, Any],
+    logger: logging.Logger,
+) -> None:
+    if _release_paused_worker_ownership(
+        transport=transport, request_id=request_id, cancel_handle=cancel_handle,
+        logger=logger,
+    ):
+        try:
+            send_outcome(paused_outcome, multiplexer=transport)
+        except Exception as error:  # transport failure cannot expose a false pause.
+            logger.exception("failed to enqueue paused chat.send outcome")
+            _send_worker_error_response(
+                transport=transport, message=message, error=error, logger=logger
+            )
+    else:
+        # JB-104: never drop chat.send unanswered when paused cleanup is unconfirmed.
+        _send_worker_error_response(
+            transport=transport,
+            message=message,
+            error=RuntimeError("paused chat worker cleanup was not confirmed"),
+            logger=logger,
+        )
+
+
 def make_chat_send_worker(  # noqa: PLR0913
     *,
     message: dict[str, Any],
@@ -197,33 +265,24 @@ def make_chat_send_worker(  # noqa: PLR0913
                 send_outcome(outcome, multiplexer=transport)
         except Exception as error:
             logger.exception("fatal chat.send worker error")
-            try:
-                response = error_response(
-                    message.get("id"),
-                    code=-32603,
-                    message=f"internal error: {type(error).__name__}",
-                    data={
-                        "code": CMP_CHAT_STREAM_FAILED,
-                        "reason": "chat_worker_failed",
-                        "retryable": False,
-                    },
-                )
-                # Terminal lane, like send_outcome: the response must trail the
-                # data frames this turn already queued; control would overtake.
-                transport.send_terminal_result([], response)
-            except Exception:  # noqa: BLE001
-                logger.debug("failed to send chat.send worker error")
+            _send_worker_error_response(
+                transport=transport, message=message, error=error, logger=logger
+            )
         finally:
             if paused_outcome is None:
+                registry = getattr(cancel_handle, "subagent_registry", None)
+                if registry is not None:
+                    registry.retire_all()
                 transport.unregister_turn(request_id, expected_handle=cancel_handle)
-        if paused_outcome is not None and _release_paused_worker_ownership(
-            transport=transport, request_id=request_id, cancel_handle=cancel_handle,
-            logger=logger,
-        ):
-            try:
-                send_outcome(paused_outcome, multiplexer=transport)
-            except Exception:  # transport failure cannot expose a false pause.
-                logger.exception("failed to enqueue paused chat.send outcome")
+        if paused_outcome is not None:
+            _deliver_paused_outcome(
+                paused_outcome=paused_outcome,
+                transport=transport,
+                request_id=request_id,
+                cancel_handle=cancel_handle,
+                message=message,
+                logger=logger,
+            )
 
     return _worker
 

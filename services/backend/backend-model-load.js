@@ -302,7 +302,9 @@ function planModelSwitch(service, model, options = {}) {
 // checked here) when it cannot be estimated yet: the manager's own launch check still runs.
 async function managedLoadRequiredMb(service, { managedLoad, perModel, ninferArtifact }) {
   try {
-    if (managedLoad) return estimateLlamaServerMb({ modelPath: perModel?.modelPath });
+    if (managedLoad) return estimateLlamaServerMb({
+      modelPath: perModel?.modelPath, slots: perModel?.slots, extraArgs: perModel?.extraArgs,
+    });
     if (ninferArtifact) {
       const located = await service.ninferRuntime?.artifacts?.resolveArtifactPath?.(ninferArtifact.id);
       if (located?.ok !== true) return 0;
@@ -405,6 +407,9 @@ async function switchModel(service, model, options = {}) {
             modelPath: perModel.modelPath,
             profileId: managed.profileId,
             mtp: perModel.mtp,
+            ...(perModel.slots ? { slots: perModel.slots } : {}),
+            ...(perModel.kvCacheType ? { kvCacheType: perModel.kvCacheType } : {}),
+            ...(typeof perModel.skipFitCap === 'boolean' ? { skipFitCap: perModel.skipFitCap } : {}),
           }));
           if (llamaStatus?.state !== 'ready') {
             throw managedLaunchError(service, 'llama-server', requestedModelName, llamaStatus);

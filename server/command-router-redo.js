@@ -46,7 +46,7 @@ function clip(value, max) {
 
 function createRedoHandlers({
   backend, conversationGate, allows, receipts, runReceipt, queue, teamCommands, trustedAuthor,
-  publish, bumpRevision, chatOptions, sessionBusy, canAdmit, approvals = null,
+  publish, bumpRevision, chatOptions, sessionBusy, canAdmit, approvals = null, resolveStoredAttachments = null,
 }) {
   const askLimiter = createRateLimiter(ASK_LIMIT);
 
@@ -86,10 +86,6 @@ function createRedoHandlers({
     if (!anchor || anchor.id !== messageId || typeof anchor.content !== 'string') {
       return { failure: hostFailure('conflict', 'team_turn_not_latest', command.request_id) };
     }
-    // The backend's restart would replace the prompt's attachments with none: such a turn is not redone (branch it).
-    if (Array.isArray(anchor.attachments) && anchor.attachments.length) {
-      return { failure: hostFailure('conflict', 'team_redo_attachments', command.request_id) };
-    }
     const memberId = trustedAuthor(context)?.member_id;
     if (!memberId || !mayRedo(command, context, anchor, memberId)) {
       return { failure: hostFailure('forbidden', 'team_redo_forbidden', command.request_id) };
@@ -98,10 +94,34 @@ function createRedoHandlers({
     return { anchor, memberId };
   }
 
-  function startOptions(command, anchor) {
+  // Row 249 D6: hydrate stored canonical attachments on redo, failing closed if any file is unavailable.
+  async function loadAnchorAttachments(command, anchor) {
+    if (typeof resolveStoredAttachments !== 'function') {
+      return { failure: hostFailure('conflict', 'team_redo_attachments', command.request_id) };
+    }
+    let resolved;
+    try {
+      resolved = await resolveStoredAttachments(anchor.attachments, {
+        sessionId: command.params.session_id, messageId: anchor.id,
+      });
+    } catch { resolved = null; }
+    if (resolved?.ok !== true || !Array.isArray(resolved.attachments)
+      || resolved.attachments.length !== anchor.attachments.length) {
+      return { failure: hostFailure('conflict', 'team_redo_attachments', command.request_id) };
+    }
+    return { attachments: resolved.attachments };
+  }
+
+  function sameAttachmentIds(left, right) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length
+      && left.every((entry, index) => String(entry?.id || '') === String(right[index]?.id || ''));
+  }
+
+  function startOptions(command, anchor, attachments = []) {
     const options = chatOptions({ session_id: command.params.session_id });
     const prompt = command.operation === 'team.project.edit_resend' ? command.params.prompt : anchor.content;
     return { sessionId: command.params.session_id, editedMessageId: anchor.id, prompt, visiblePrompt: prompt,
+      ...(attachments.length ? { attachments } : {}),
       preferredModel: options.preferredModel, reasoningEffort: options.reasoningEffort, planMode: options.planMode,
       contextPreferences: options.contextPreferences, toolPreferences: options.toolPreferences,
       approvalMode: options.approvalMode };
@@ -120,10 +140,21 @@ function createRedoHandlers({
     if (typeof backend.editAndRegenerate !== 'function') return hostFailure('unavailable', 'runtime_unavailable', command.request_id);
     const sessionId = command.params.session_id;
     return runReceipt(command, context, () => queue.run(sessionId, async () => {
-      const admitted = redoAdmission(command, context);
+      let admitted = redoAdmission(command, context);
       if (admitted.failure) return admitted.failure;
+      let attachments = [];
+      if (Array.isArray(admitted.anchor.attachments) && admitted.anchor.attachments.length) {
+        const loaded = await loadAnchorAttachments(command, admitted.anchor);
+        if (loaded.failure) return loaded.failure;
+        admitted = redoAdmission(command, context);
+        if (admitted.failure) return admitted.failure;
+        if (!sameAttachmentIds(admitted.anchor.attachments, loaded.attachments)) {
+          return hostFailure('conflict', 'team_redo_attachments', command.request_id);
+        }
+        attachments = loaded.attachments;
+      }
       let started;
-      try { started = await backend.editAndRegenerate(startOptions(command, admitted.anchor)); }
+      try { started = await backend.editAndRegenerate(startOptions(command, admitted.anchor, attachments)); }
       catch (error) { return startRefusal(error, command.request_id); }
       const revision = bumpRevision(sessionId);
       if (gate(command, context)) return indeterminate(command);

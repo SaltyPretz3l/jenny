@@ -22,7 +22,7 @@ const convLink = (h, id) => convRow(h, id).querySelector('[data-team-tab-action=
 const menuButton = (h, id) => convRow(h, id).querySelector('[data-team-tab-action="conv-menu"]');
 const menuItems = (h) => [...h.window.document.querySelectorAll('.inv-context-menu-item')];
 const menuEl = (h) => h.window.document.querySelector('.inv-context-menu');
-const field = (h) => h.view.q('#teamConversationRename');
+const field = (h) => h.modal('#teamConversationRename');
 const note = (h, id) => convRow(h, id).nextElementSibling;
 const typeInto = (h, el, value) => { el.value = value; el.dispatchEvent(new h.window.Event('input', { bubbles: true })); };
 const press = (h, el, key, init = {}) => {
@@ -82,8 +82,8 @@ test('row 169: the menu button opens the menu; a reader finds both choices disab
   menuButton(h, S1).click();
   assert.equal(menuButton(h, S1).getAttribute('aria-expanded'), 'true');
   assert.equal(menuEl(h).getAttribute('aria-label'), 'Actions for Palette loader cleanup');
-  assert.deepEqual(menuItems(h).map((el) => [el.querySelector('.inv-context-menu-text > span:first-child').textContent, el.disabled]),
-    [['Pin to the top', true], ['Mark “Needs review”', true], ['Resolve', true], ['Rename', true], ['Delete', true]]);
+  assert.deepEqual(menuItems(h).map((el) => [(el.querySelector('.inv-context-menu-text > span:first-child') || el.querySelector('span')).textContent, el.disabled]),
+    [['Pin to the top', true], ['Mark “Needs review”', true], ['Resolve', true], ['Rename', true], ['Copy name', false], ['Copy link', false], ['Export conversation…', false], ['Delete', true]]);
   assert.deepEqual([...menuEl(h).querySelectorAll('.inv-context-menu-description')].map((el) => el.textContent),
     [STATUS_WHY, STATUS_WHY, STATUS_WHY, 'Only writers and admins can rename', 'Only the project’s admins can delete']);
   menuButton(h, S1).click();
@@ -91,61 +91,65 @@ test('row 169: the menu button opens the menu; a reader finds both choices disab
   assert.equal(menuButton(h, S1).getAttribute('aria-expanded'), 'false');
 });
 
-test('row 169: Rename opens the field on the title; Enter sends the trimmed title, the field goes and the focus returns to the row', async (t) => {
+test('row 169: Rename opens a modal with the title selected; Enter sends trimmed title, closes modal and restores focus', async (t) => {
   const { h } = await openProjects();
   t.after(h.restore);
   const listReads = h.sent('projectList').length;
   openRename(h, S1);
   assert.equal(menuEl(h), null);
+  assert.ok(h.modal('[role="dialog"][aria-modal="true"]'), 'opens in a modal dialog');
   assert.equal(field(h).value, 'Palette loader cleanup');
   assert.equal(h.window.document.activeElement, field(h), 'the field has the focus');
+  assert.deepEqual([field(h).selectionStart, field(h).selectionEnd], [0, 'Palette loader cleanup'.length], 'text is selected');
   assert.equal(field(h).getAttribute('aria-label'), 'Conversation name');
-  assert.ok(convRow(h, S1).classList.contains('team-inline-name') && convRow(h, S1).querySelector('.inv-text-field #teamConversationRename'), 'inside the row, in place of its link');
-  assert.equal(convLink(h, S1), null);
+  assert.equal(convRow(h, S1).classList.contains('team-inline-name'), false, 'row stays untouched');
+  assert.ok(convLink(h, S1), 'row link stays mounted behind the modal');
   typeInto(h, field(h), '  Palette loader tidy-up  ');
   assert.equal(press(h, field(h), 'Enter').defaultPrevented, true);
   await flush();
   const payload = { team_id: OTHER, session_id: S1, title: 'Palette loader tidy-up' };
   assert.deepEqual(h.sent('conversationRename').map((c) => c.payload), [payload]);
   assert.equal(validatePayload('conversationRename', payload).ok, true);
-  assert.equal(field(h), null, 'the field went');
+  assert.equal(h.modal(), null, 'the modal closed');
   assert.equal(column.rowOf(OTHER), null);
   assert.equal(h.window.document.activeElement, convLink(h, S1));
   assert.ok(h.sent('projectList').length > listReads, 'the list is read again');
 });
 
-test('row 169: Escape closes the field with no call; an unchanged or empty title sends nothing; leaving the field saves a changed name', async (t) => {
+test('row 169: Escape and Cancel close the rename modal with no call; unchanged/empty send nothing; focusout does not save', async (t) => {
   const { h } = await openProjects();
   t.after(h.restore);
   openRename(h, S1);
   typeInto(h, field(h), 'Something else');
   press(h, field(h), 'Escape');
-  assert.equal(field(h), null);
+  assert.equal(h.modal(), null);
+  assert.equal(h.window.document.activeElement, convLink(h, S1));
+  openRename(h, S1);
+  typeInto(h, field(h), 'Something else');
+  h.modal('[data-step-modal-action="cancel"]').click();
+  assert.equal(h.modal(), null);
   assert.equal(h.window.document.activeElement, convLink(h, S1));
   openRename(h, S1);
   press(h, field(h), 'Enter');
   await flush();
-  assert.equal(field(h), null, 'unchanged closes');
+  assert.equal(h.modal(), null, 'unchanged closes');
   openRename(h, S1);
   typeInto(h, field(h), '   ');
   press(h, field(h), 'Enter');
   await flush();
-  assert.equal(field(h), null, 'empty closes');
-  openRename(h, S1);
-  typeInto(h, field(h), '   ');
-  h.view.q('[data-team-tab-action="project-new"]').focus();
-  await flush();
-  assert.equal(field(h), null, 'leaving it empty closes it');
-  assert.equal(h.sent('conversationRename').length, 0, 'nothing was sent');
+  assert.equal(h.modal(), null, 'empty closes');
   openRename(h, S2);
-  typeInto(h, field(h), 'Blog post, second draft');
-  h.view.q('[data-team-tab-action="project-new"]').focus();
+  typeInto(h, field(h), 'Not saved on blur');
+  field(h).dispatchEvent(new h.window.FocusEvent('focusout', { bubbles: true }));
   await flush();
-  assert.deepEqual(h.sent('conversationRename').map((c) => c.payload.title), ['Blog post, second draft'], 'leaving a changed name saves it');
-  assert.equal(h.window.document.activeElement, h.view.q('[data-team-tab-action="project-new"]'), 'the focus stays where the person put it');
+  assert.ok(h.modal(), 'blur/focusout does not close or auto-save the modal');
+  assert.equal(h.sent('conversationRename').length, 0, 'nothing was sent');
+  h.modal('[data-step-modal-action="save"]').click();
+  await flush();
+  assert.deepEqual(h.sent('conversationRename').map((c) => c.payload.title), ['Not saved on blur'], 'Save button submits');
 });
 
-test('row 169: a refused rename keeps the field and the typed text and says why', async (t) => {
+test('row 169: a refused rename keeps the modal and typed text and says why inside the modal', async (t) => {
   const { h } = await openProjects({ answers: { conversationRename: { ok: false, error: { reason: 'revision_conflict' } } } });
   t.after(h.restore);
   openRename(h, S1);
@@ -155,11 +159,12 @@ test('row 169: a refused rename keeps the field and the typed text and says why'
   assert.equal(field(h).value, 'A better name');
   assert.equal(field(h).disabled, false);
   assert.equal(h.window.document.activeElement, field(h));
-  assert.equal(note(h, S1).textContent, 'This conversation changed meanwhile. Try again.');
-  assert.equal(note(h, S1).getAttribute('role'), 'status');
+  const status = h.modal('[role="status"]');
+  assert.equal(status.textContent, 'This conversation changed meanwhile. Try again.');
+  assert.equal(h.view.q('.team-proj__note'), null, 'no inline note under the sidebar row');
 });
 
-test('row 169: the rename field and its text survive a list redraw under it', async (t) => {
+test('row 169: the rename modal survives a list redraw and auto-closes when the conversation disappears or tab hides', async (t) => {
   const { h, push } = await openProjects();
   t.after(h.restore);
   openRename(h, S1);
@@ -168,38 +173,43 @@ test('row 169: the rename field and its text survive a list redraw under it', as
   push({ kind: 'projects', ...listAnswer() });
   await flush();
   assert.equal(field(h).value, 'Half typed');
-  assert.equal(h.window.document.activeElement, field(h), 'the new field has the focus');
+  assert.equal(h.window.document.activeElement, field(h), 'the field keeps focus');
   assert.equal(h.sent('conversationRename').length, 0, 'the redraw did not save it');
-  push({ kind: 'projects', ...listAnswer({ conversations: [] }) });
+  push({ kind: 'projects', ...listAnswer({ conversations: listAnswer().conversations.filter((c) => c.session_id !== S1) }) });
   await flush();
-  assert.equal(field(h), null, 'the conversation left the list: its field goes');
+  assert.equal(h.modal(), null, 'the conversation left the list: its modal auto-closes');
   assert.equal(column.rowOf(OTHER), null);
+  assert.equal(h.window.document.activeElement, convLink(h, S2), 'focus moves to neighbor row');
+  openRename(h, S2);
+  h.tab.hideTeamTab();
+  assert.equal(h.modal(), null, 'hideTeamTab disposes open modal');
 });
 
-test('row 169: Delete asks first, in the row; Cancel puts it back; Delete deletes and the row state clears', async (t) => {
+test('row 169: Delete asks first in a danger modal; Cancel restores focus; Delete deletes and moves focus to project row', async (t) => {
   const { h } = await openProjects();
   t.after(h.restore);
   foldOpen(h, P2);
   openConfirm(h, S3);
-  const confirm = h.view.q('.team-row__confirm');
-  assert.equal(confirm.getAttribute('role'), 'group');
-  assert.equal(confirm.getAttribute('aria-label'), 'Delete conversation');
-  assert.equal(confirm.querySelector('p').textContent, 'Delete “Contrast checker” for everyone in palette-tools? This cannot be undone.');
-  assert.equal(note(h, S3), confirm, 'under its row');
-  const cancel = confirm.querySelector('[data-team-tab-action="conv-delete-no"]');
+  assert.equal(h.view.q('.team-row__confirm'), null, 'no inline confirm in sidebar');
+  const dialog = h.modal('[role="dialog"][aria-modal="true"]');
+  assert.ok(dialog && dialog.classList.contains('inv-step-modal--danger'));
+  assert.equal(dialog.querySelector('.inv-step-modal-title').textContent, 'Delete conversation');
+  assert.equal(dialog.querySelector('.inv-step-modal-body p').textContent, 'Delete “Contrast checker” for everyone in palette-tools? This cannot be undone.');
+  const cancel = dialog.querySelector('[data-step-modal-action="cancel"]');
   assert.equal(h.window.document.activeElement, cancel, 'Cancel has the focus');
   cancel.click();
-  assert.equal(h.view.q('.team-row__confirm'), null);
+  assert.equal(h.modal(), null);
   assert.equal(h.window.document.activeElement, convLink(h, S3));
   assert.equal(h.sent('conversationDelete').length, 0);
   openConfirm(h, S3);
-  h.view.q('[data-team-tab-action="conv-delete-yes"]').click();
+  h.modal('[data-step-modal-action="delete"]').click();
   await flush();
   const payload = { team_id: OTHER, session_id: S3 };
   assert.deepEqual(h.sent('conversationDelete').map((c) => c.payload), [payload]);
   assert.equal(validatePayload('conversationDelete', payload).ok, true);
-  assert.equal(h.view.q('.team-row__confirm'), null);
+  assert.equal(h.modal(), null);
   assert.equal(column.rowOf(OTHER), null);
+  assert.equal(h.window.document.activeElement, projectRow(h, P2), 'focus moves to project row when last chat is deleted');
 });
 
 test('row 169: deleting the conversation that is shown closes its page', async (t) => {
@@ -210,24 +220,24 @@ test('row 169: deleting the conversation that is shown closes its page', async (
   await flush();
   assert.equal(column.viewOf(OTHER), column.conversationPage(S3));
   openConfirm(h, S3);
-  h.view.q('[data-team-tab-action="conv-delete-yes"]').click();
+  h.modal('[data-step-modal-action="delete"]').click();
   await flush();
   assert.equal(column.viewOf(OTHER), '', 'the page closed');
 });
 
-test('row 169: a refused delete keeps the conversation and shows the sentence under the row, cleared by the next menu', async (t) => {
+test('row 169: a refused delete keeps the modal open with the sentence and returns focus to the row on Cancel', async (t) => {
   const { h } = await openProjects({ answers: { conversationDelete: { ok: false, error: { reason: 'revision_conflict' } } } });
   t.after(h.restore);
   foldOpen(h, P2);
   openConfirm(h, S3);
-  h.view.q('[data-team-tab-action="conv-delete-yes"]').click();
+  h.modal('[data-step-modal-action="delete"]').click();
   await flush();
   assert.equal(h.view.q('.team-row__confirm'), null);
-  assert.equal(note(h, S3).textContent, 'This conversation changed meanwhile. Try again.');
+  assert.equal(h.modal('[role="alert"]').textContent, 'This conversation changed meanwhile. Try again.');
+  assert.equal(h.view.q('.team-proj__note'), null, 'error stays inside the modal');
+  h.modal('[data-step-modal-action="cancel"]').click();
+  assert.equal(h.modal(), null);
   assert.equal(h.window.document.activeElement, convLink(h, S3));
-  menuButton(h, S3).click();
-  assert.equal(note(h, S3).className.includes('team-proj__note'), false, 'the note went with the next action');
-  assert.ok(menuEl(h));
 });
 
 test('row 169: a turn running in the conversation disables Delete with the reason', async (t) => {
@@ -282,13 +292,14 @@ test('row 169: hostile titles and project names are text in the row, the menu la
   assert.equal(bare(), null);
   press(h, field(h), 'Escape');
   openConfirm(h, S1);
-  assert.equal(h.view.q('.team-row__confirm p').textContent, 'Delete “<img src=x onerror=1>evil” for everyone in <b>x</b>p? This cannot be undone.');
-  assert.equal(h.view.q('.team-row__confirm p').getAttribute('dir'), 'auto');
+  assert.equal(h.modal('.inv-step-modal-body p').textContent, 'Delete “<img src=x onerror=1>evil” for everyone in <b>x</b>p? This cannot be undone.');
+  assert.equal(h.modal('.inv-step-modal-body p').getAttribute('dir'), 'auto');
+  assert.equal(h.modal('img, b, [onerror], [src]'), null);
   assert.equal(bare(), null);
   assert.equal(globalThis.pwned, undefined);
 });
 
-test('row 169: leaving the team clears the row state; so does forgetTeam', async (t) => {
+test('row 169: leaving the team clears the row state and closes the modal; so does forgetTeam', async (t) => {
   const { h, push } = await openProjects();
   t.after(h.restore);
   openRename(h, S1);
@@ -296,6 +307,7 @@ test('row 169: leaving the team clears the row state; so does forgetTeam', async
   push({ kind: 'team_gone' });
   await flush();
   assert.equal(column.rowOf(OTHER), null);
+  assert.equal(h.modal(), null, 'leaving the team closes the open modal');
   column.openRow('team_other', S2, 'confirm');
   column.forgetTeam('team_other');
   assert.equal(column.rowOf('team_other'), null);
@@ -447,11 +459,11 @@ test('C10: the menu offers Pin, Needs review and Resolve before Rename, worded f
   const { h } = await openMixed();
   t.after(h.restore);
   const labelsOf = (id) => { menuButton(h, id).click(); const out = menuLabels(h); escapeMenu(h); return out; };
-  assert.deepEqual(labelsOf(S1), ['Pin to the top', 'Mark “Needs review”', 'Resolve', 'Rename', 'Delete']);
-  assert.deepEqual(labelsOf(S2), ['Pin to the top', 'Clear “Needs review”', 'Resolve', 'Rename', 'Delete']);
-  assert.deepEqual(labelsOf(S4), ['Unpin', 'Mark “Needs review”', 'Resolve', 'Rename', 'Delete']);
+  assert.deepEqual(labelsOf(S1), ['Pin to the top', 'Mark “Needs review”', 'Resolve', 'Rename', 'Copy name', 'Copy link', 'Export conversation…', 'Delete']);
+  assert.deepEqual(labelsOf(S2), ['Pin to the top', 'Clear “Needs review”', 'Resolve', 'Rename', 'Copy name', 'Copy link', 'Export conversation…', 'Delete']);
+  assert.deepEqual(labelsOf(S4), ['Unpin', 'Mark “Needs review”', 'Resolve', 'Rename', 'Copy name', 'Copy link', 'Export conversation…', 'Delete']);
   foldRow(h).click();
-  assert.deepEqual(labelsOf(S5), ['Pin to the top', 'Mark “Needs review”', 'Reopen', 'Rename', 'Delete']);
+  assert.deepEqual(labelsOf(S5), ['Pin to the top', 'Mark “Needs review”', 'Reopen', 'Rename', 'Copy name', 'Copy link', 'Export conversation…', 'Delete']);
   menuButton(h, S1).click();
   assert.deepEqual(menuItems(h).slice(0, 3).map((el) => el.disabled), [false, false, false]);
   escapeMenu(h);

@@ -8,12 +8,16 @@ const { readDurableBytes, writeAtomicSync } = require('../shared/durable-fs');
 const STALE_TEMP_PATTERN = /^\.runtime-[0-9a-f]{24}\.tmp$/u;
 
 function createRuntimeStoreIO({ fsImpl = fs, pathImpl = path } = {}) {
-  function readJson(filePath, { maxBytes = MAX_INDEX_BYTES } = {}) {
+  const realpath = (target) => (typeof fsImpl.realpathSync?.native === 'function'
+    ? fsImpl.realpathSync.native(target)
+    : fsImpl.realpathSync(target));
+  function readJson(filePath, { maxBytes = MAX_INDEX_BYTES, skipRealpath = false } = {}) {
     try {
       const bytes = readDurableBytes(filePath, {
         fsImpl,
         maxBytes,
         verifyPathIdentity: true,
+        skipRealpath,
         invalidFileError: 'invalid_runtime_document',
         changedError: 'runtime_document_changed_during_read',
       });
@@ -23,6 +27,31 @@ function createRuntimeStoreIO({ fsImpl = fs, pathImpl = path } = {}) {
       if (error?.code === 'ENOENT') return { status: 'missing' };
       return { status: 'corrupt', error };
     }
+  }
+  function snapshotDirectoryIdentity(directory) {
+    try {
+      const stat = fsImpl.lstatSync(directory);
+      if (!stat.isDirectory() || stat.isSymbolicLink()) return null;
+      return {
+        directory,
+        realPath: realpath(directory),
+        dev: stat.dev,
+        ino: stat.ino,
+        mtimeMs: stat.mtimeMs,
+        ctimeMs: stat.ctimeMs,
+      };
+    } catch (error) {
+      if (error?.code === 'ENOENT') return { missing: true, directory };
+      return null;
+    }
+  }
+  function verifyDirectoryIdentity(snapshot) {
+    if (!snapshot || snapshot.missing) return true;
+    const current = snapshotDirectoryIdentity(snapshot.directory);
+    if (!current || current.missing || current.realPath !== snapshot.realPath) return false;
+    return !snapshot.ino || !current.ino
+      ? current.mtimeMs === snapshot.mtimeMs && current.ctimeMs === snapshot.ctimeMs
+      : current.dev === snapshot.dev && current.ino === snapshot.ino;
   }
   function writeJsonAtomic(filePath, value) {
     writeAtomicSync(filePath, JSON.stringify(value), {
@@ -70,7 +99,15 @@ function createRuntimeStoreIO({ fsImpl = fs, pathImpl = path } = {}) {
       if (error?.code !== 'ENOENT') throw error;
     }
   }
-  return Object.freeze({ listJson, readJson, remove, sweepStaleTemp, writeJsonAtomic });
+  return Object.freeze({
+    listJson,
+    readJson,
+    remove,
+    snapshotDirectoryIdentity,
+    sweepStaleTemp,
+    verifyDirectoryIdentity,
+    writeJsonAtomic,
+  });
 }
 
 module.exports = { STALE_TEMP_PATTERN, createRuntimeStoreIO };

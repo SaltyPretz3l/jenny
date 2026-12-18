@@ -79,7 +79,7 @@ test('a reply opens its root’s thread: R on a reply keeps the shown thread and
   assert.equal(h.sent('chatThread').length, 1, 'the same thread, not read again');
   assert.equal(h.window.document.activeElement, thInput(h));
   thRow(h, 3).querySelector('[data-team-msg-action="more"]').click();
-  assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', SAVE_GREY, 'Copy with source', 'EditE', 'DeleteDel'], 'no Mark unread or Reply in a thread');
+  assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', SAVE_GREY, 'Send to Jenny', 'Copy', 'Copy as Markdown', 'Copy with source', 'EditE', 'DeleteDel'], 'no Mark unread or Reply in a thread');
   assert.equal(aside(h).querySelector('[data-team-msg-action="reply"], .team-thread-link'), null);
 });
 
@@ -549,5 +549,38 @@ test('(b) write access going and coming back in one frame restores the stored dr
   h.tab.hideTeamTab();
   await flush();
   assert.ok(!sets.includes(''), 'never cleared: ' + JSON.stringify(sets));
+});
+
+test('thread column: Jump to latest shows when scrolled up and scrolls back to bottom; (edited) opens inline history', async (t) => {
+  const stamp = rootMsg().created_at;
+  const replies = Array.from({ length: 16 }, (_v, i) => reply(i + 3, i === 0 ? { text: 'edited reply', edited_at: new Date(Date.parse(stamp) + 60_000).toISOString(), rev: 2 } : {}));
+  const { h, box } = await openThreadChat({
+    answers: {
+      chatThread: answerFor({ replies }),
+      chatEdits: { ok: true, rev: 2, trimmed: false, edits: [{ text: 'original **reply**', edited_at: replies[0].created_at }] },
+    },
+  });
+  t.after(h.restore);
+  await openFrom(h);
+  const log = aside(h).querySelector('.team-thread__scroll');
+  const jump = aside(h).querySelector('.team-jump');
+  assert.equal(jump.hidden, true, 'hidden when at bottom');
+  box.scroll(log, 20);
+  assert.equal(jump.hidden, false, 'shown when scrolled up in a thread');
+  jump.click();
+  assert.ok(box.atBottom(log), 'Jump to latest scrolls to bottom');
+  assert.equal(jump.hidden, true, 'hidden again at bottom');
+  const ed = thRow(h, 3).querySelector('.team-msg__edited');
+  assert.equal(ed.getAttribute('aria-expanded'), 'false');
+  ed.click();
+  await flush();
+  assert.equal(thRow(h, 3).querySelector('.team-msg__edited').getAttribute('aria-expanded'), 'true');
+  const hist = thRow(h, 3).querySelector('.team-inline-hist');
+  assert.ok(hist, 'inline Markdown history renders inside thread row');
+  assert.equal(hist.querySelector('.team-inline-hist__title').textContent, 'Earlier versions (1)');
+  assert.ok(hist.querySelector('.team-ver__text strong'), 'Markdown rendered in thread edit history');
+  key(h, hist, 'Escape');
+  assert.equal(thRow(h, 3).querySelector('.team-inline-hist'), null, 'Escape closes inline history without closing thread');
+  assert.ok(aside(h), 'thread column stays open after closing inline history');
 });
 

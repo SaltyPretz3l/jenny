@@ -139,7 +139,7 @@ test('tool output artifacts jump back to the paired tool transcript row', async 
       callId: 'call-1',
       toolName: 'Read',
       summary: 'Read src/app.js',
-      content: 'export const ready = true;',
+      content: '```mermaid\nflowchart TD\nA --> B\n```',
       isError: false,
       approvalState: 'auto',
       durationMs: 12,
@@ -214,7 +214,7 @@ test('artifact jump failures roll the current session off the live row-model pat
         tool_result: {
           call_id: 'orphan-call',
           tool_name: 'Execute',
-          output_text: 'ls output',
+          output_text: '```mermaid\nflowchart TD\nA --> B\n```',
           is_error: false,
         },
       },
@@ -417,7 +417,7 @@ test('F5: the artifact panel\'s Jump to chat scrolls the transcript to the highl
   await waitForUi(window, 20);
   const streamIds = { sessionId: 'session-rail-jump', streamId: 'stream-rail-jump' };
   await shell.__emitChat({ type: 'tool_use', ...streamIds, callId: 'call-1', toolName: 'Read', summary: 'Read src/app.js', input: { file_path: 'src/app.js' }, status: 'running' });
-  await shell.__emitChat({ type: 'tool_result', ...streamIds, callId: 'call-1', toolName: 'Read', summary: 'Read src/app.js', content: 'export const ready = true;', isError: false, approvalState: 'auto', durationMs: 12 });
+  await shell.__emitChat({ type: 'tool_result', ...streamIds, callId: 'call-1', toolName: 'Read', summary: 'Read src/app.js', content: '```mermaid\nflowchart TD\nA --> B\n```', isError: false, approvalState: 'auto', durationMs: 12 });
   await shell.__emitChat({ type: 'complete', ...streamIds, content: 'Read it.', interactiveProtocolDrift: false, interactiveProtocolDriftPreview: '' });
   await waitForUi(window, 60);
 

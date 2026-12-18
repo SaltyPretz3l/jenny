@@ -1,25 +1,11 @@
 /* renderer/features/board/board-page.js - the Board page (UMD), the Board tab's one entry point.
  *
- * showBoardPage({ container, windowRef, ... }) builds the page into #boardView; hideBoardPage() stops it.
- * Nothing runs before the first show: no read, no listener, no timer. Everything the page starts (the
- * project subscription, the source's change listener, the size observer, the workbench's own listeners)
- * is stopped by dispose(), which hideBoardPage() calls; parkBoardPage() keeps the page built and idle instead (resumed by the next show).
- *
- * The page talks to a BoardSource (the project board plan, section 6): the preload bridge
- * while it is present and enabled; with none it says boards are not available (tests may inject
- * an optional `createMemory` callback). It lists the current project's boards, opens
- * one (the person's last one for that project, saved), draws it read-only, and offers create, rename,
- * duplicate and delete with an Undo toast. It listens to onChanged and re-reads what an event touches; an
- * event for another project's board is ignored. Text from documents reaches the DOM only through
- * textContent paths. Editing on the canvas is slices B5 and B6. Export (a row's menu) and Import board… are
- * board-export.js (slice B10); without it, or on a bridge without the calls, they are disabled with the reason.
- * A board that loads read-only (slice B11, D20) shows why with two buttons under it: Show file (revealFile) and Remove
- * from list (setAside: its files are renamed aside in the boards folder, nothing is deleted); a healthy board has neither.
- *
- * Row 151 slice T7 (D30): the project may be a team project ({ id, name, team, role() }, picked through pickProject).
- * The page's one source is scoped (board-source-bridge.js createScopedBoardSource): while a team project is shown its
- * calls go to board-source-team.js, which is loaded with Team only; this file names no team call. A member who may not
- * write sees the board view-only, and a batch the host turned down is read again and said. */
+ * showBoardPage({ container, windowRef, ... }) builds the page into #boardView; hideBoardPage() disposes it,
+ * and parkBoardPage() keeps it built and idle until resumed. Nothing runs before the first show.
+ * Talks to a BoardSource (preload bridge or optional test-only `createMemory`), scoped through
+ * board-source-bridge.js to board-source-team.js when a team project is picked (row 151 T7, D30).
+ * Sidebar layout/menu/sorting live in board-list-view.js; export/import in board-export.js; read-only
+ * boards show Show file and Remove from list (setAside). Document text reaches the DOM via textContent only. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory();
@@ -73,26 +59,6 @@
     return null;
   }
 
-  function refusalText(result) {
-    if (result && typeof result.message === 'string' && result.message) return result.message; // a team board's own sentence
-    switch (result && result.reason) {
-      case 'invalid': return jt('board.error.name', 'A board name is 1 to 200 characters on one line.');
-      case 'not_found': return jt('board.error.gone', 'This board no longer exists.');
-      case 'read_only': return jt('board.error.readOnly', 'This board cannot be changed.');
-      case 'limit': return jt('board.error.limit', 'This project already has the most boards it can hold.');
-      default: return jt('board.error.failed', 'That did not work. Try again.');
-    }
-  }
-
-  function uniqueName(base, taken) {
-    if (!taken.has(base)) return base;
-    for (let n = 2; n < 1000; n += 1) {
-      const candidate = `${base} ${n}`;
-      if (!taken.has(candidate)) return candidate;
-    }
-    return base;
-  }
-
   function createBoardPage(options) {
     const opts = options || {};
     const container = opts.container;
@@ -129,7 +95,8 @@
     // stale: 'list' or 'project' changed while parked; lastSize: the size last drawn at
     let parked = false; let stale = ''; let lastSize = '';
     let project = projectTracker.get();
-    let unavailable = false;
+    let unavailable = false; let loading = true; let listError = '';
+    let creating = false; let duplicating = false; const deleting = new Set();
     let transfer = null; // the Export menu and the Import call (board-export.js), once the source is chosen
     let canCall = () => false; // whether the chosen source has a call (a bridge from before it does not)
     let scoped = null; // the source's scope switch (this Jenny's boards, or a team project's)
@@ -139,7 +106,9 @@
     let boardEditor = null;
     const teamCall = (name, ...args) => (teamPart && typeof teamPart[name] === 'function' ? teamPart[name](...args) : undefined);
 
-    const list = mod('rendererBoardListView').createBoardListView({
+    const listMod = mod('rendererBoardListView');
+    const { uniqueName, refusalText } = listMod;
+    const list = listMod.createBoardListView({
       document: doc, actionButton, startInlineTitleEdit: mod('inventoryInlineTitleEditor').startInlineTitleEdit,
       handlers: {
         onOpen: (id) => { void openBoard(id); },
@@ -147,9 +116,16 @@
         onRename: (id, name) => renameBoard(id, name),
         onDuplicate: (id) => { void duplicateBoard(id); },
         onDelete: (id) => { void deleteBoard(id); },
-        onExport: (id, button) => { if (transfer) transfer.openMenu({ boardId: id, anchorEl: button, rootEl, onCopyToTeam: (teamCall('listState') || {}).copy === true ? () => { teamCall('copyBoard', id, button); } : null }); },
+        getExportItems: (id) => {
+          if (!transfer) return [];
+          const team = teamSource();
+          const openBoardOnlyReason = team && id !== openId ? jt('board.team.exportOpenFirst', 'Open this board to export it.') : '';
+          return transfer.exportItems({ boardId: id, openBoardOnlyReason, packageReason: team ? team.whyNot('exportFile') : '' });
+        },
+        onCopyToTeam: (id, button) => { teamCall('copyBoard', id, button); },
         onImport: () => { void importBoard(); },
-        onProjectMenu: (anchorEl) => { teamCall('openProjectMenu', anchorEl); },
+        onRetry: () => { void loadList({ doc: !openId }); },
+        onProjectMenu: (anchorEl) => { if ((teamCall('listState') || {}).menu === true) teamCall('openProjectMenu', anchorEl); else projectTracker.openMenu(anchorEl); },
       },
     });
     const canvas = mod('rendererBoardCanvasView').createBoardCanvasView({
@@ -203,15 +179,15 @@
     function drawList() {
       const off = jt('board.transfer.missing', 'Export and import are not available right now.');
       const team = teamSource();
-      list.render({ project, boards, openId, limit: model.LIMITS.boards_per_project, unavailable, whyNot: team ? team.whyNot : null,
-        teamUi: teamCall('listState') || null,
-        exportReason: team ? team.whyNot('exportFile') : transfer ? transfer.exportReason() : off,
-        importReason: team ? team.whyNot('importFile') : transfer ? transfer.importReason() : off });
+      list.render({ project, boards, openId, limit: model.LIMITS.boards_per_project, unavailable, loading, error: listError, creating,
+        canSwitchProject: projectTracker.canOpenMenu(), whyNot: team ? team.whyNot : null, teamUi: teamCall('listState') || null,
+        exportReason: transfer ? transfer.exportReason() : off, importReason: team ? team.whyNot('importFile') : transfer ? transfer.importReason() : off });
+      if (typeof bench.setBoardsChrome === 'function') bench.setBoardsChrome(list.chromeState());
     }
 
     function chooseOpen() {
       const saved = layoutStore.openBoardOf(project.id);
-      const keep = boards.find((board) => board.id === openId) || boards.find((board) => board.id === saved) || boards[0];
+      const keep = boards.find((board) => board.id === openId) || boards.find((board) => board.id === saved) || list.firstOf(boards);
       openId = keep ? keep.id : '';
     }
 
@@ -277,7 +253,7 @@
       await loadDoc();
       if (disposed) return;
       syncChat();
-      const newBoard = list.element.querySelector('[data-board-action="new"]');
+      const newBoard = list.element.querySelector('[data-board-action="new"]:not(:disabled)') || rootEl.querySelector('[data-wb-action="view:new-board"]:not(:disabled)');
       if (openId) { if (!views.focus()) bench.focusCanvas(); } else if (newBoard) newBoard.focus({ preventScroll: true });
     }
 
@@ -287,7 +263,14 @@
       const token = ++listToken;
       const result = answer || await source.list({ projectId: project.id });
       if (disposed || token !== listToken) return;
-      boards = result.ok ? result.boards.slice() : [];
+      loading = false;
+      if (!result || result.ok !== true) {
+        listError = (result && typeof result.message === 'string' && result.message) || jt('board.list.loadFailed', 'Boards could not be loaded.');
+        drawList();
+        return;
+      }
+      listError = '';
+      boards = result.boards.slice();
       chooseOpen();
       layoutStore.saveOpenBoard(project.id, openId);
       drawList();
@@ -308,24 +291,30 @@
     }
 
     async function createBoard() {
-      if (!source) return;
-      const taken = new Set(boards.map((board) => board.name));
-      const result = await source.create({ projectId: project.id, name: uniqueName(jt('board.new.defaultName', 'New board'), taken) });
+      if (!source || creating) return;
+      creating = true; drawList();
+      let result;
+      try {
+        const taken = new Set(boards.map((board) => board.name));
+        result = await source.create({ projectId: project.id, name: uniqueName(jt('board.new.defaultName', 'New board'), taken) });
+      } finally { creating = false; if (!disposed) drawList(); }
       if (disposed) return;
       if (!result.ok) { notify(refusalText(result), { tone: 'warning' }); return; }
       openId = result.board.id;
       layoutStore.saveOpenBoard(project.id, openId);
       await loadList({});
-      // Like a new file, the new board opens with its name field ready to type over.
       if (!disposed) list.beginRename(result.board.id);
     }
 
     async function duplicateBoard(id) {
       const from = boards.find((board) => board.id === id);
-      if (!source || !from) return;
-      const taken = new Set(boards.map((board) => board.name));
-      const name = uniqueName(jt('board.copy.name', '{name} copy', { name: from.name }), taken).slice(0, NAME_MAX);
-      const result = await source.duplicate({ boardId: id, name });
+      if (!source || !from || duplicating) return;
+      duplicating = true;
+      let result;
+      try {
+        const name = uniqueName(jt('board.copy.name', '{name} copy', { name: from.name }), new Set(boards.map((board) => board.name))).slice(0, NAME_MAX);
+        result = await source.duplicate({ boardId: id, name });
+      } finally { duplicating = false; }
       if (disposed) return;
       if (!result.ok) { notify(refusalText(result), { tone: 'warning' }); return; }
       openId = result.board.id;
@@ -352,12 +341,16 @@
     }
 
     async function deleteBoard(id) {
-      if (!source) return;
-      const wasOpen = id === openId; // read before the call: the change event can move the open board first
-      const result = await source.delete({ boardId: id });
+      if (!source || deleting.has(id)) return;
+      deleting.add(id);
+      const wasOpen = id === openId; const at = list.indexOf(id);
+      let result;
+      try { result = await source.delete({ boardId: id }); } finally { deleting.delete(id); }
       if (disposed) return;
       if (!result.ok) { notify(refusalText(result), { tone: 'warning' }); return; }
       await loadList();
+      const activeEl = doc.activeElement;
+      if (!disposed && (!activeEl || activeEl === doc.body || !activeEl.isConnected)) list.focusAfterDelete(at, rootEl);
       notify(jt('board.toast.deleted', 'Board deleted.'), {
         durationMs: UNDO_TOAST_MS,
         actions: [{
@@ -443,8 +436,7 @@
       project = projectTracker.get();
       if (!source) return; // start() reads the project again once the source is chosen
       setScope();
-      boards = [];
-      openId = '';
+      boards = []; openId = ''; listError = ''; loading = true;
       drawList();
       await loadList({ doc: true });
     }
@@ -472,7 +464,7 @@
       if (disposed) return;
       if (!picked.source) {
         // No store answered: nothing is offered, rather than boards that would be gone after a restart.
-        unavailable = true;
+        loading = false; unavailable = true;
         drawList();
         canvas.show(null, { message: jt('board.canvas.unavailable', 'Boards are not available right now.') });
         log('WARN', 'board.source_unavailable', {});
@@ -484,10 +476,11 @@
       canCall = (name) => (teamSource() ? teamSource().can(name) : ownCall(name));
       const exporter = resolveModule(windowRef, 'rendererBoardExport');
       transfer = exporter && exporter.createBoardTransferActions({ windowRef, source, notify, onChange: () => drawList(),
-        available: (name) => canCall(name) });
+        available: (name) => canCall(name), getOpenBoard: () => (boardEditor ? boardEditor.getBoard() : null) });
       // Row 150 slice B6: the canvas edits through one editor, built here because it needs the source; the canvas owns it from now on.
       const editor = mod('rendererBoardEditor').createBoardEditor({ model, source, notify, log, jt });
       boardEditor = editor;
+      editor.onChange(() => { const b = editor.getBoard(); if (b && b.updated_at) list.updateTimestamp(b.id, b.updated_at); });
       canvas.setEditor(editor, {
         source, notify, log, context: { state: opts.state, getProjectId: () => project.id, getProject: () => project, getTeamSource: teamSource,
           nameOfMember: (id) => String(teamCall('nameOf', id) || ''), isSelfMember: (id) => teamCall('isSelf', id) === true,

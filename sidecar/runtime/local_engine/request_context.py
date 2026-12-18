@@ -422,6 +422,28 @@ def thinking_budget_scale(engine: Any) -> float:
     return float(value) if isinstance(value, float) and 0 < value < 1 else 1.0
 
 
+_THINKING_ACTION_LOOP_CHECK_KEY = "thinking_action_loop_check"
+
+
+def set_thinking_action_loop_check(engine: Any, enabled: bool) -> None:
+    """Enable or disable the opt-in short-action-declaration loop detector (row 258)."""
+    binding = _current_binding(engine)
+    if binding is None:
+        return
+    if enabled:
+        binding.context[_THINKING_ACTION_LOOP_CHECK_KEY] = True
+    else:
+        binding.context.pop(_THINKING_ACTION_LOOP_CHECK_KEY, None)
+
+
+def thinking_action_loop_check(engine: Any) -> bool:
+    """Whether the opt-in action-loop detector is active for this generation."""
+    binding = _current_binding(engine)
+    if binding is None:
+        return False
+    return binding.context.get(_THINKING_ACTION_LOOP_CHECK_KEY) is True
+
+
 def consume_provider_call_purpose(engine: Any) -> str | None:
     """Pop the purpose set by :func:`set_next_provider_call_purpose`, if any."""
     binding = _current_binding(engine)

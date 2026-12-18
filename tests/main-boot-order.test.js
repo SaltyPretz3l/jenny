@@ -214,7 +214,7 @@ test('main.js times module loading from the boot gate to bootstrap-ready and cou
     "require('./services/apply-single-instance')",
     "bootLoadTimer.mark('pre_window')",
     "bootLoadTimer.mark('post_window');\n          createWindow();",
-    "log('INFO', 'app.bootstrap_ready', { startupMs: getStartupElapsedMs(), moduleLoad: bootLoadTimer.finish() })",
+    "log('INFO', 'app.bootstrap_ready', { startupMs: getStartupElapsedMs(), moduleLoad: bootLoadTimer.finish(), spans: postWindowSpans })",
   ].map((text) => source.replace(/\r\n/g, '\n').indexOf(text));
   assert.ok(order.every((at) => at > 0), `a timer anchor is missing from main.js: ${order}`);
   assert.deepEqual(order, [...order].sort((a, b) => a - b), 'the timer anchors are out of order');

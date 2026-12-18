@@ -335,3 +335,49 @@ test('G5: a work row that draws more matches than its saved text holds gains the
   key(m, input(m), 'Enter', { shiftKey: true });
   assert.equal(count(m), '2 of 4', 'then its first, with no second count of the row');
 });
+
+test('RC-06: Project Find searches open side-thread replies, highlights and navigates to them, and clears when closed', async (t) => {
+  const m = mount(t, {
+    open: { ok: true, snapshot: snapshot({
+      messages: [message('tm1', 'user', 'Main message mentions shared_token', { kind: 'team_message', author: { kind: 'member', member_id: DOT }, timestamp: at(0) })],
+      threads: [{ root_id: 'tm1', root_kind: 'message', reply_count: 1, last_reply_at: at(5) }],
+    }) },
+    answers: {
+      conversationThreadRead: () => ({ ok: true, rev: 1, thread: {
+        root_id: 'tm1', root_kind: 'message', reply_count: 1, last_reply_at: at(5),
+        replies: [{ id: 'thr_rc06', author: { kind: 'member', member_id: MAYA }, created_at: at(5), text: 'Reply holds side_only_rc06 and shared_token' }],
+      } }),
+    },
+  });
+  const registry = withHighlights(m);
+  await flush();
+
+  // Open the side-thread on tm1.
+  click(m, m.q('[data-message-id="tm1"] .team-thread-link'));
+  await flush();
+  assert.equal(m.q('[data-col-pane="thread"]').hidden, false, 'side-thread pane is open');
+  assert.ok(m.q('[data-col-pane="thread"] .team-msg__text').textContent.includes('side_only_rc06'));
+
+  // Search for a word that exists ONLY in the side-thread reply.
+  key(m, field(m), 'f', { ctrlKey: true });
+  typeFind(m, 'side_only_rc06');
+  assert.equal(count(m), '1 of 1', 'finds unique side-thread reply term');
+  assert.deepEqual(painted(registry, 'chat-search-current'), ['side_only_rc06']);
+  assert.ok(registry.get('chat-search-current').ranges[0].startContainer.parentElement.closest('[data-col-pane="thread"]'), 'current highlight is inside side-thread pane');
+
+  // Search for a term present in both main log and side-thread; F3 steps cleanly from main to side-thread.
+  typeFind(m, 'shared_token');
+  assert.equal(count(m), '1 of 2');
+  key(m, input(m), 'F3');
+  assert.equal(count(m), '2 of 2', 'F3 navigates onto side-thread match');
+  assert.ok(registry.get('chat-search-current').ranges[0].startContainer.parentElement.closest('[data-col-pane="thread"]'));
+
+  // Closing the side panel rescans immediately and removes side-thread matches & highlights.
+  click(m, m.q('[data-col-action="close"]'));
+  await flush();
+  assert.equal(count(m), '1 of 1', 'side-thread match disappears once panel closes');
+  assert.equal(painted(registry, 'chat-search-match').length, 1);
+  typeFind(m, 'side_only_rc06');
+  assert.equal(count(m), 'No matches');
+  assert.deepEqual(painted(registry, 'chat-search-match'), []);
+});

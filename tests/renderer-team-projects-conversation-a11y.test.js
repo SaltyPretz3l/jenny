@@ -135,7 +135,7 @@ test('C9.3: two conversations with their Tools panel, model popover, rename fiel
   for (const el of doc.querySelectorAll('[id]')) seen.set(el.id, (seen.get(el.id) || 0) + 1);
   assert.deepEqual([...seen].filter(([id, n]) => n > 1).map(([id]) => id), [], 'no id appears twice in the document');
   for (const [i, view] of [m, other].entries()) {
-    for (const id of ['teamConvToolsChip', 'teamConvModelPill', 'teamTurnPop', 'teamConversationTitle']) assert.equal(view.root.querySelectorAll('[id$="' + id + '"]').length, 1, id + ' exists once in conversation ' + i);
+    for (const id of ['teamConvToolsChip', 'teamConvModelPill', 'teamTurnPop']) assert.equal(view.root.querySelectorAll('[id$="' + id + '"]').length, 1, id + ' exists once in conversation ' + i);
     for (const attr of ['aria-controls', 'aria-labelledby', 'aria-describedby']) {
       for (const el of view.root.querySelectorAll('[' + attr + ']')) {
         for (const id of el.getAttribute(attr).split(/\s+/).filter(Boolean)) {
@@ -144,6 +144,7 @@ test('C9.3: two conversations with their Tools panel, model popover, rename fiel
       }
     }
   }
+  assert.equal(doc.querySelectorAll('[id$="teamConversationTitle"]').length, 2, 'each conversation opens its rename modal with a distinct id');
 });
 
 test('T4: Earlier turn and Later turn in the turn popover leave the focus on the pressed button; Details still moves it into the panel', async (t) => {
@@ -274,14 +275,62 @@ test('C5: prompt rows carry data-asked-jenny, pre-tool lead-in is wrapped while 
 
   const jennyRow = m.q('.team-msg[data-turn-id="turn_lead"]');
   assert.equal(jennyRow.querySelector('.team-msg__role'), null, 'no raw model tag in Jenny header');
-  const leadIn = jennyRow.querySelector('.team-msg__lead-in');
-  assert.ok(leadIn, 'pre-tool commentary wrapped in .team-msg__lead-in');
-  assert.match(leadIn.textContent, /Let me dig in a bit\./);
+  assert.equal(jennyRow.querySelector('.team-msg__lead-in--before'), null, 'settled lead-in tucked out of main answer flow (D3 B)');
   assert.match(jennyRow.querySelector('.team-msg__text').textContent, /Everything looks clean\./);
-  assert.doesNotMatch(leadIn.textContent, /Everything looks clean\./);
+  assert.doesNotMatch(jennyRow.querySelector('.team-msg__text').textContent, /Let me dig in a bit\./);
+  const head = jennyRow.querySelector('.team-steps__head');
+  assert.match(head.textContent, /· 1 note/, 'steps heading notes the tucked pre-tool commentary');
+  assert.ok(jennyRow.querySelector('.team-work-block--above').compareDocumentPosition(jennyRow.querySelector('.team-msg__text')) & m.window.Node.DOCUMENT_POSITION_FOLLOWING);
+  click(m, head);
+  const tucked = jennyRow.querySelector('.team-steps__body > .team-steps__lead-note');
+  assert.ok(tucked, 'tucked lead-in renders at top of expanded steps');
+  assert.match(tucked.textContent, /Let me dig in a bit\./);
 
-  // Streaming channel Jenny row also omits raw model tag
+  // Streaming channel Jenny row also omits raw model tag and uses live Markdown class
   const channelJenny = require('../renderer/team/renderer-team-channel-jenny');
   const live = channelJenny.liveItem({ ask_id: 'ask_1', state: 'writing', text: 'Working...' }, { author: () => ({ name: 'Jenny', jenny: true }) });
   assert.doesNotMatch(live.html, /team-msg__role/);
+  assert.match(live.html, /team-jenny-live__text chat-bubble-markdown/);
+});
+
+test('D3 B + F6: pre-tool lead-in dims immediately above live steps while tools run, then tucks into steps once post-tool answer begins', async (t) => {
+  const call = { call_id: 'call_scan', tool_name: 'read_file', input_json: JSON.stringify({ path: 'DESIGN.md' }), status: 'complete' };
+  const prompt = message('u1', 'user', 'Scan it', { author: { kind: 'member', member_id: DOT }, turn_id: 'turn_scan' });
+  const pre1 = message('a0', 'assistant', 'Let me re-scan the project folder.', { kind: undefined, turn_id: 'turn_scan' });
+  const pre2 = message('a0b', 'assistant', 'Checking subfolders next.', { kind: undefined, turn_id: 'turn_scan' });
+  const tUse = message('t1', 'assistant', 'read_file', { kind: 'tool_use', turn_id: 'turn_scan', tool_call: call });
+  const tRes = message('r1', 'tool', '', { kind: 'tool_result', turn_id: 'turn_scan', tool_result: { call_id: 'call_scan', tool_name: 'read_file', output_text: 'ok', is_error: false } });
+  const m = mount(t, { open: { ok: true, snapshot: snapshot({
+    messages: [prompt, pre1, pre2, tUse],
+    active_turn: { stream_id: 'stream_1', turn_id: 'turn_scan', user_message_id: 'u1', status: 'running' },
+  }) } });
+  await flush();
+  m.event('chat_stream', { stream_id: 'stream_1', event: { type: 'started' } });
+  m.event('chat_stream', { stream_id: 'stream_1', event: { type: 'tool_use', call_id: 'call_scan', tool_name: 'read_file' } });
+  m.frame();
+
+  const liveRow = () => m.q('[data-conv-region="live"] .team-msg[data-turn-id="turn_scan"]');
+  const beforeLead = liveRow().querySelector('.team-msg__lead-in--before');
+  assert.ok(beforeLead, 'pre-tool commentary renders immediately in .team-msg__lead-in--before while tools run');
+  assert.match(beforeLead.textContent, /Let me re-scan/);
+  assert.equal(liveRow().querySelector('.team-msg__text').textContent, '', 'no bright duplicate text while tools run');
+  assert.ok(beforeLead.compareDocumentPosition(liveRow().querySelector('.team-work-block--above')) & m.window.Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.ok(liveRow().querySelector('.team-turn-line--live'), 'single compact live heading while running tools');
+  assert.equal(liveRow().querySelector('.team-live-line'), null, 'no duplicate status bar while running tools');
+
+  // Tool finishes and post-tool answer begins streaming: lead-in tucks cleanly with count
+  m.event('chat_stream', { stream_id: 'stream_1', event: { type: 'tool_result', call_id: 'call_scan', tool_name: 'read_file', status: 'ok' } });
+  m.conv.push({ kind: 'snapshot', session_id: S1, snapshot: snapshot({
+    messages: [prompt, pre1, pre2, tUse, tRes],
+    active_turn: { stream_id: 'stream_1', turn_id: 'turn_scan', user_message_id: 'u1', status: 'running' },
+  }) });
+  m.event('chat_stream', { stream_id: 'stream_1', event: { type: 'delta', content: 'All folders match.' } });
+  m.frame();
+
+  assert.equal(liveRow().querySelector('.team-msg__lead-in--before'), null, 'lead-in leaves main flow once answer starts');
+  assert.match(liveRow().querySelector('.team-steps__head').textContent, /· 2 notes/, 'heading reports 2 tucked notes');
+  assert.match(liveRow().querySelector('.team-msg__text').textContent, /All folders match\./);
+  assert.ok(liveRow().querySelector('.team-live-line--writing'), 'quiet Writing line sits under streaming answer');
+  click(m, liveRow().querySelector('.team-steps__head'));
+  assert.match(liveRow().querySelector('.team-steps__body > .team-steps__lead-note').textContent, /Checking subfolders next\./);
 });

@@ -144,7 +144,7 @@
   padding: 0;
   --sprite-dot-scale: calc(0.8 * var(--tl-throbber-scale));
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-base);
   background: var(--bg-surface);
   box-shadow: var(--shadow-elevated);
   color: var(--text-secondary);
@@ -201,7 +201,7 @@
   width: fit-content; /* auto would fill the stage: both insets are set */
   gap: var(--space-2);
   padding: 0 var(--space-4);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-base);
   font-size: var(--tl-font-meta);
   white-space: nowrap;
 }

@@ -20,17 +20,22 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (rail, projectStores, column, pages, conversations, lifecycle) {
   'use strict';
 
+  const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const COLUMN_CHANGES = new Set(['projects', 'activity', 'unjoined', 'requests']);
   const BORN_MAX = 8;
   const LIST_WAIT_MS = 10_000;
+  const teamModal = () => globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('./renderer-team-modal') : null);
 
-  function createProjectTab({ data, store, chat, words, teamStore, rows, rosterOf, timelineContext, selectedTeam, CHANNEL, tab }) {
+  function createProjectTab({ data, store, chat, words, teamStore, rows, rosterOf, timelineContext, selectedTeam, CHANNEL, tab, exportConversation = null, newSubChannel = null }) {
     const projects = () => projectStores.getProjectStore();
     const render = () => tab.render();
     const born = new Map(); // session id -> project id, for a conversation created here and not listed yet
     const creating = new Set(); // C23: teams with a conversationCreate out; both "New conversation" buttons are disabled meanwhile
     const forceLocalText = () => (typeof store().forceLocal === 'function' && store().forceLocal() ? words.forceLocalText() : '');
     const errorText = (error) => words.errorText(error || teamStore.NO_ANSWER);
+    let modal = null;
+    let modalDoc = null;
+    let modalMeta = null;
 
     // A project channel's name (`chan_<project id>`); '' for any other channel.
     function projectNameOf(teamId, channelId) {
@@ -110,6 +115,7 @@
       const view = column.columnView({ team, state: team ? projects().team(team.team_id) : null, current: column.isPage(current) ? current : '',
         channelRows: team ? (chat().team(team.team_id) || {}).channels : [], errorText, making: Boolean(team) && creating.has(team.team_id) });
       if (team && rail.setWaiting(team.team_id, column.waitingIn(view))) listChanged(team.team_id);
+      syncModal(team, view);
       return view;
     }
 
@@ -181,20 +187,66 @@
       render();
     }
 
+    const closeModal = (restore = false, reason = 'close') => { if (modal) modal.close({ restore, reason }); modalMeta = null; };
+    const focusModalField = (id) => modal?.mount()?.querySelector('[id="' + id + '"]')?.focus({ preventScroll: true });
+    function focusAfterDelete(teamId, projectId, deletedId) {
+      const root = tab.container();
+      if (!root || (selectedTeam() || {}).team_id !== teamId) return null;
+      const links = [...root.querySelectorAll('[data-team-project]')].filter((el) => el.dataset.teamProject === projectId)
+        .flatMap((el) => [...el.querySelectorAll('[data-team-tab-action="conv-open"]')]);
+      const at = links.findIndex((el) => el.dataset.sessionId === deletedId);
+      const keep = (el) => el && el.dataset.sessionId !== deletedId && Boolean(listedConversation(teamId, el.dataset.sessionId));
+      return (at >= 0 && (links.slice(at + 1).find(keep) || links.slice(0, at).reverse().find(keep))) || links.find(keep) || projectOpenerOf(projectId);
+    }
+    function restoreModalFocus(meta) {
+      const root = tab.container();
+      if (!root || !meta || (selectedTeam() || {}).team_id !== meta.teamId) return null;
+      if (meta.kind === 'create') return root.querySelector('[data-team-tab-action="project-new"]');
+      return listedConversation(meta.teamId, meta.sessionId) ? controlOf('conv-open', meta.sessionId) : focusAfterDelete(meta.teamId, meta.projectId, meta.sessionId);
+    }
+    const modalHandlers = {
+      onCreate: (teamId) => void createProject(teamId),
+      onRename: (teamId) => void renameConversation(teamId),
+      onDelete: (teamId, sessionId) => void deleteConversation(teamId, sessionId),
+      onClosed: () => { modalMeta = null; },
+      restoreFocus: restoreModalFocus,
+    };
+    function syncModal(team, view) {
+      const root = tab.container();
+      if (!root) { closeModal(false, 'hidden'); return; }
+      const built = column.modalSpec(view, modalHandlers);
+      const prev = modalMeta;
+      if (prev && (!team || team.team_id !== prev.teamId)) { column.clearIdle(prev.teamId); closeModal(false, 'team-switch'); }
+      if (!built) {
+        if (team && view && view.loaded) column.clearIdle(team.team_id);
+        closeModal(Boolean(view && view.loaded && prev && team && team.team_id === prev.teamId), 'sync');
+        return;
+      }
+      if (!modal) {
+        const mod = teamModal();
+        if (!mod || !root.ownerDocument) return;
+        modalDoc = root.ownerDocument;
+        modal = mod.createModalHost({ id: 'team-project-create', doc: () => tab.container()?.ownerDocument || modalDoc });
+      }
+      modalMeta = built.meta;
+      modal.open(built.spec);
+    }
+
     async function createProject(teamId) {
       const field = column.createOf(teamId);
       if (!field || field.busy) return;
       const checked = column.checkName(field.name);
-      if (!checked.ok) { field.error = errorText({ reason: checked.reason }); render(); return; }
+      if (!checked.ok) { field.error = errorText({ reason: checked.reason }); render(); focusModalField(column.CREATE_ID); return; }
       field.busy = true;
       field.error = '';
       render();
       const still = shownNow(teamId);
       const answer = await projects().call('projectCreate', { team_id: teamId, name: checked.name });
       field.busy = false;
-      if (!tab.container()) return;
-      if (!answer.ok) { field.error = errorText(answer.error); render(); return; }
+      if (!tab.container() || column.createOf(teamId) !== field) return;
+      if (!answer.ok) { field.error = errorText(answer.error); render(); if (still()) focusModalField(column.CREATE_ID); return; }
       column.closeCreate(teamId);
+      if (still()) closeModal(false, 'created');
       projects().note(teamId, answer.project_id, 'created');
       projects().reread(teamId);
       if (still()) showPage(teamId, column.projectPage(answer.project_id), true);
@@ -209,18 +261,8 @@
         case 'conv-open': showPage(teamId, column.conversationPage(sessionId)); return true;
         case 'resolved-fold': column.toggleResolved(teamId, team.member_id, projectId); render(); focusFold(projectId); return true;
         case 'conv-new': void newConversation(teamId, projectId); return true;
-        case 'project-new': {
-          column.openCreate(teamId);
-          render();
-          const field = tab.container().querySelector('#' + column.CREATE_ID);
-          if (field) field.focus();
-          return true;
-        }
-        case 'project-create': void createProject(teamId); return true;
-        case 'project-create-cancel': column.closeCreate(teamId); render(); return true;
-        case 'conv-menu': if (target.getAttribute('aria-expanded') === 'true' && menuApi()) menuApi().hide(); else openMenu(team, sessionId, { anchorEl: target }); return true;
-        case 'conv-delete-yes': void deleteConversation(teamId, sessionId); return true;
-        case 'conv-delete-no': column.closeRow(teamId); render(); focusControl('conv-open', sessionId); return true;
+        case 'project-new': column.clearIdle(teamId); column.openCreate(teamId); render(); return true;
+        case 'conv-menu': if ((menuFor === sessionId || target.getAttribute('aria-expanded') === 'true') && menuApi()) menuApi().hide(); else openMenu(team, sessionId, { anchorEl: target }); return true;
         default: return false;
       }
     }
@@ -228,13 +270,39 @@
     // ---------------------------------------------- the conversation row's menu, rename and delete (row 169)
 
     const menuApi = () => (globalThis.inventory && globalThis.inventory.contextMenu) || globalThis.inventoryContextMenu || null;
-    let menuFor = ''; // the session whose menu is open
+    let menuFor = ''; // the session id or 'proj:<id>' whose menu is open
+    const linkModule = () => {
+      if (globalThis.rendererTeamLink) return globalThis.rendererTeamLink;
+      try { return typeof require === 'function' ? require('./renderer-team-link') : null; } catch (_error) { return null; }
+    };
+    async function copyToClipboard(text) {
+      if (!text) return false;
+      const root = tab.container();
+      const win = (root && root.ownerDocument && root.ownerDocument.defaultView) || (typeof window !== 'undefined' ? window : null);
+      const clipboard = win && win.jennyShell && win.jennyShell.clipboard;
+      try { return Boolean(clipboard && typeof clipboard.writeText === 'function') && (await clipboard.writeText(text), true); } catch (_error) { return false; }
+    }
+    const TEAM_ID_RE = /^team_[A-Za-z0-9_-]{1,64}$/;
+    const SESSION_ID_RE = /^sess_[A-Za-z0-9_-]{1,123}$/;
+    function conversationLink(teamId, sessionId) {
+      if (!linkModule()) return '';
+      return TEAM_ID_RE.test(String(teamId || '')) && SESSION_ID_RE.test(String(sessionId || '')) ? 'jenny-team:' + teamId + '/conv/' + sessionId : '';
+    }
+    function projectOpenerOf(projectId) {
+      const root = tab.container();
+      return root ? [...root.querySelectorAll('[data-team-tab-action="project-open"]')].find((el) => el.dataset.projectId === projectId) || null : null;
+    }
+    function startSubChannel(teamId, projectId) {
+      if (typeof newSubChannel === 'function') { newSubChannel(teamId, projectId); return; }
+      const root = tab.container();
+      const btn = root ? [...root.querySelectorAll('[data-team-tab-action="psub-new"]')].find((el) => el.dataset.projectId === projectId && !el.disabled) : null;
+      if (btn) btn.click();
+    }
     // A control of one conversation row, by its action; session ids are host text, so they are compared, not put in a selector.
     function controlOf(name, sessionId) {
       const root = tab.container();
       return root ? [...root.querySelectorAll('[data-team-tab-action="' + name + '"]')].find((el) => el.dataset.sessionId === sessionId) || null : null;
     }
-    function focusControl(name, sessionId) { const el = controlOf(name, sessionId); if (el) el.focus(); }
     // The Resolved row of a project (host ids are compared, not put in a selector); it is drawn again when it folds.
     function focusFold(projectId) {
       const root = tab.container();
@@ -250,14 +318,13 @@
       const state = projects().team(teamId);
       return state && state.conversations ? state.conversations.find((r) => r.session_id === sessionId) || null : null;
     }
-    // Rename shows the field on the title, selected; Delete shows the confirm with Cancel focused.
+    // Rename opens the centered rename modal (selected); Delete opens the danger confirm modal (Cancel focused).
     function startRow(teamId, sessionId, conversation, rename) {
+      column.clearIdle(teamId);
       column.openRow(teamId, sessionId, rename ? 'rename' : 'confirm', rename ? column.clean(conversation.title) : '');
       render();
-      const el = rename ? tab.container().querySelector('#' + column.RENAME_ID) : controlOf('conv-delete-no', sessionId);
-      if (el) { el.focus(); if (rename) el.select(); }
     }
-    function openMenu(team, sessionId, where) {
+    function openMenu(team, sessionId, where, { fromRightClick = false } = {}) {
       const menu = menuApi();
       const teamId = team.team_id;
       if (!menu || !tab.container()) return;
@@ -266,67 +333,115 @@
       const conversation = listedConversation(teamId, sessionId);
       const project = conversation ? projects().project(teamId, conversation.project_id) : null;
       const button = controlOf('conv-menu', sessionId);
+      const link = controlOf('conv-open', sessionId);
       if (!project || !button) return;
       const activity = (projects().team(teamId).activity || {})[sessionId];
+      const title = column.clean(conversation.title) || jt('team.projects.untitled', 'Untitled conversation');
       // Row 223 Phase 7 (C10): Pin, Needs review and Resolve come before Rename.
       const status = lifecycle.menu({ row: conversation, role: project.role, owner: team.role === 'owner', teamRole: team.role })
         .map((item) => ({ label: item.label, description: item.description, disabled: item.disabled, action: () => void changeStatus(teamId, sessionId, item.change) }));
-      const items = status.concat(column.rowMenu({ role: project.role, owner: team.role === 'owner', running: Boolean(activity && activity.running) })
-        .map((item) => ({ label: item.label, description: item.description, disabled: item.disabled, danger: item.danger,
-          action: () => startRow(teamId, sessionId, conversation, item.id === 'rename') })));
+      const rowEntries = column.rowMenu({ role: project.role, owner: team.role === 'owner', running: Boolean(activity && activity.running), teamRole: team.role })
+        .map((item) => ({ value: item.id, label: item.label, description: item.description, disabled: item.disabled, danger: item.danger,
+          action: () => startRow(teamId, sessionId, conversation, item.id === 'rename') }));
+      const renameEntry = rowEntries.find((e) => e.value === 'rename');
+      const deleteEntry = rowEntries.find((e) => e.value === 'delete');
+      const utilities = [{ value: 'copy-name', label: jt('team.projects.copyName', 'Copy name'), action: () => { void copyToClipboard(title); } }];
+      const token = conversationLink(teamId, sessionId);
+      if (token) utilities.push({ value: 'copy-link', label: jt('team.link.copyLabel', 'Copy link'), action: () => { void copyToClipboard(token); } });
+      const doExport = typeof exportConversation === 'function' ? exportConversation : (tab && typeof tab.exportConversation === 'function' ? tab.exportConversation : null);
+      if (doExport) utilities.push({ value: 'export', label: jt('team.channels.rowMenu.export', 'Export conversation…'), action: () => doExport(teamId, column.conversationPage(sessionId), sessionId) });
+      const items = [...status, ...(renameEntry ? [renameEntry] : []), { separator: true }, ...utilities, ...(deleteEntry ? [{ separator: true }, deleteEntry] : [])];
+      const restoreTarget = fromRightClick && link ? link : button;
       menuFor = sessionId;
       button.setAttribute('aria-expanded', 'true');
-      menu.show({ ...where, items, ariaLabel: button.getAttribute('aria-label'), restoreFocusTo: button, onHide: () => {
-        menuFor = '';
-        const again = controlOf('conv-menu', sessionId);
-        if (again) again.setAttribute('aria-expanded', 'false');
-        if (again && !button.isConnected && again.ownerDocument.activeElement === again.ownerDocument.body) again.focus();
+      menu.show({ ...where, rootEl: restoreTarget, items, ariaLabel: button.getAttribute('aria-label'), restoreFocusTo: restoreTarget, onHide: () => {
+        if (menuFor === sessionId) menuFor = '';
+        const againBtn = controlOf('conv-menu', sessionId);
+        if (againBtn) againBtn.setAttribute('aria-expanded', 'false');
+        const fallback = fromRightClick ? (controlOf('conv-open', sessionId) || againBtn) : againBtn;
+        if (fallback && !restoreTarget.isConnected && fallback.ownerDocument.activeElement === fallback.ownerDocument.body) fallback.focus();
       } });
     }
-    // Right-click on a row. The keyboard's own contextmenu event (not button 2) after the key opened the menu is the same ask.
+    function openProjectMenu(team, projectId, where, opener) {
+      const menu = menuApi();
+      const teamId = team.team_id;
+      const state = projects().team(teamId);
+      const project = projects().project(teamId, projectId);
+      if (!menu || !tab.container() || !state || !project) return false;
+      const name = column.clean(project.name) || jt('team.projects.unnamed', 'A project');
+      const deleting = Boolean(state.deleting && state.deleting.has(projectId));
+      const writes = team.role !== 'read_only' && (project.role === 'admin' || project.role === 'writer' || project.role === 'owner');
+      const liveSubs = ((chat().team(teamId) || {}).channels || []).filter((r) => r && r.kind === 'project_sub' && r.project_id === projectId && !r.archived).length;
+      const chatWhy = deleting ? jt('team.projects.deletingReason', 'This project is being deleted.')
+        : (!writes ? jt('team.projects.chatReaderReason', 'Only {project}’s writers and admins can start chats.', { project: name })
+          : (creating.has(teamId) ? jt('team.projects.creatingConversation', 'A conversation is being created.') : ''));
+      const subWhy = deleting ? jt('team.projects.deletingReason', 'This project is being deleted.')
+        : (!writes ? jt('team.psub.readerReason', 'Only {project}’s writers and admins can add channels.', { project: name })
+          : (liveSubs >= column.PSUB_MAX ? jt('settings.team.reason.psubCap', 'This project has 16 channels, the most it can have.') : ''));
+      const ids = (state.projects || []).map((p) => p.id);
+      const collapse = column.anyOpen(teamId, team.member_id, ids);
+      const off = (why) => (why ? { disabled: true, description: why } : {});
+      const items = [
+        { value: 'conv-new', label: jt('team.projects.menuNewChat', 'New Project Chat'), ...off(chatWhy), action: () => { void newConversation(teamId, projectId); } },
+        { value: 'psub-new', label: jt('team.projects.menuNewSub', 'New sub-channel'), ...off(subWhy), action: () => { startSubChannel(teamId, projectId); } },
+        { value: 'project-home', label: jt('team.projects.menuHome', 'Open Project Home'), action: () => { void openProject(teamId, projectId, { view: 'home' }); } },
+        { value: 'project-settings', label: jt('team.projects.menuSettings', 'Project Settings'), action: () => { void openProject(teamId, projectId, { view: 'settings' }); } },
+        { separator: true },
+        { value: 'copy-name', label: jt('team.projects.menuCopyName', 'Copy project name'), action: () => { void copyToClipboard(name); } },
+        { value: 'toggle-all', label: collapse ? jt('team.projects.collapseAll', 'Collapse all projects') : jt('team.projects.expandAll', 'Expand all projects'),
+          action: () => { column.setAllOpen(teamId, team.member_id, ids, !collapse); render(); } },
+      ];
+      const key = column.projectPage(projectId);
+      const anchor = opener || projectOpenerOf(projectId);
+      menuFor = key;
+      menu.show({ ...where, rootEl: anchor, heading: name, items, ariaLabel: jt('team.projects.headerMenuLabel', 'Project options for {project}', { project: name }), restoreFocusTo: anchor, onHide: () => {
+        if (menuFor === key) menuFor = '';
+        const again = projectOpenerOf(projectId);
+        if (again && anchor && !anchor.isConnected && again.ownerDocument.activeElement === again.ownerDocument.body) again.focus();
+      } });
+      return true;
+    }
+    // Right-click on a conversation row or project header. The keyboard's own contextmenu event (not button 2) after the key opened the menu is the same ask.
     function onContextMenu(event) {
       const team = tab.container() ? selectedTeam() : null;
       const target = event.target && event.target.closest ? event.target : null;
-      const row = team && target ? target.closest('[data-conv-row]') : null;
-      if (!row || target.closest('input, textarea') || (event.button !== 2 && menuFor === row.dataset.convRow)) return;
-      event.preventDefault();
-      openMenu(team, row.dataset.convRow, { anchorX: event.clientX, anchorY: event.clientY });
+      if (!team || !target || target.closest('input, textarea')) return;
+      const row = target.closest('[data-conv-row]');
+      if (row) {
+        if (event.button !== 2 && menuFor === row.dataset.convRow) { event.preventDefault(); return; }
+        event.preventDefault();
+        openMenu(team, row.dataset.convRow, { anchorX: event.clientX, anchorY: event.clientY }, { fromRightClick: event.button === 2 });
+        return;
+      }
+      const proj = target.closest('[data-team-tab-action="project-open"]');
+      if (proj && proj.dataset.projectId && proj.dataset.projectUnjoined !== 'true') {
+        const key = column.projectPage(proj.dataset.projectId);
+        if (event.button !== 2 && menuFor === key) { event.preventDefault(); return; }
+        if (openProjectMenu(team, proj.dataset.projectId, { anchorX: event.clientX, anchorY: event.clientY }, proj)) event.preventDefault();
+      }
     }
     function onMenuKey(event, team) {
-      const row = event.target.closest ? event.target.closest('[data-conv-row]') : null;
-      if (!row || event.target.closest('input, textarea') || !((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu')) return false;
-      event.preventDefault();
-      const button = controlOf('conv-menu', row.dataset.convRow);
-      if (button) openMenu(team, row.dataset.convRow, { anchorEl: button });
-      return true;
+      if (!event.target || !event.target.closest || event.target.closest('input, textarea') || !((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu')) return false;
+      const row = event.target.closest('[data-conv-row]');
+      if (row) {
+        event.preventDefault();
+        const button = controlOf('conv-menu', row.dataset.convRow);
+        if (button) openMenu(team, row.dataset.convRow, { anchorEl: button });
+        return true;
+      }
+      const proj = event.target.closest('[data-team-tab-action="project-open"]');
+      if (proj && proj.dataset.projectId && proj.dataset.projectUnjoined !== 'true') {
+        if (openProjectMenu(team, proj.dataset.projectId, { anchorEl: proj }, proj)) { event.preventDefault(); return true; }
+      }
+      return false;
     }
-    function onRenameKey(event, team) {
-      const state = column.rowOf(team.team_id);
-      if (!state || state.mode !== 'rename') return;
-      if (event.type === 'input') { state.value = event.target.value; return; }
-      if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); void renameConversation(team.team_id); }
-      if (event.key === 'Escape') { event.preventDefault(); column.closeRow(team.team_id); render(); focusControl('conv-open', state.sessionId); }
-    }
-    // The field losing focus (still in the page) saves a changed name and otherwise closes; focus stays where the person put
-    // it. Decided after the focus has moved (a redraw inside the event would put the focus back on a node that is going).
-    function onFocusOut(event) {
-      const team = tab.container() ? selectedTeam() : null;
-      const state = team ? column.rowOf(team.team_id) : null;
-      if (!state || state.mode !== 'rename' || state.busy || !event.target || event.target.id !== column.RENAME_ID || !event.target.isConnected) return;
-      setTimeout(() => {
-        const root = tab.container();
-        const now = root ? root.querySelector('#' + column.RENAME_ID) : null;
-        if (column.rowOf(team.team_id) === state && !state.busy && !(now && now === root.ownerDocument.activeElement)) void renameConversation(team.team_id, { focus: false });
-      }, 0);
-    }
-
-    async function renameConversation(teamId, { focus = true } = {}) {
+    async function renameConversation(teamId) {
       const state = column.rowOf(teamId);
       if (!state || state.mode !== 'rename' || state.busy) return;
       const { sessionId } = state;
       const title = state.value.trim();
       const listed = listedConversation(teamId, sessionId);
-      if (!title || !listed || title === column.clean(listed.title)) { column.closeRow(teamId); render(); if (focus) focusControl('conv-open', sessionId); return; }
+      if (!title || !listed || title === column.clean(listed.title)) { column.closeRow(teamId); closeModal(true, 'save-noop'); return; }
       Object.assign(state, { busy: true, note: '' });
       render();
       const still = shownNow(teamId);
@@ -334,9 +449,10 @@
       if (!tab.container()) return;
       if (answer.ok) projects().reread(teamId);
       if (column.rowOf(teamId) !== state) return;
-      if (answer.ok) column.closeRow(teamId); else Object.assign(state, { busy: false, note: errorText(answer.error) });
+      if (answer.ok) { column.closeRow(teamId); if (still()) closeModal(true, 'saved'); else render(); return; }
+      Object.assign(state, { busy: false, note: errorText(answer.error) });
       render();
-      if (focus && still()) { const el = answer.ok ? controlOf('conv-open', sessionId) : tab.container().querySelector('#' + column.RENAME_ID); if (el) el.focus(); }
+      if (still()) focusModalField(column.RENAME_ID);
     }
 
     // Pin, Needs review, Resolve and their undoing: one call with only the field it changes. The row is not patched: the list
@@ -359,42 +475,38 @@
     async function deleteConversation(teamId, sessionId) {
       const state = column.rowOf(teamId);
       if (!state || state.sessionId !== sessionId || state.mode !== 'confirm' || state.busy) return;
-      const projectId = (listedConversation(teamId, sessionId) || {}).project_id;
-      state.busy = true;
+      const listed = listedConversation(teamId, sessionId);
+      const project = listed && projects().project(teamId, listed.project_id);
+      const team = selectedTeam();
+      const running = Boolean(projects().team(teamId)?.activity?.[sessionId]?.running);
+      if (!project || team?.team_id !== teamId || column.rowMenu({ role: project.role, owner: team.role === 'owner', running, teamRole: team.role })[1].disabled) {
+        column.closeRow(teamId); render(); return;
+      }
+      Object.assign(state, { busy: true, note: '' });
       render();
+      const still = shownNow(teamId);
       const answer = await projects().call('conversationDelete', { team_id: teamId, session_id: sessionId });
       if (!tab.container()) return;
       const mine = column.rowOf(teamId) === state;
       if (answer.ok) {
         if (mine) column.closeRow(teamId);
+        if (still()) closeModal(false, 'deleted');
         projects().reread(teamId);
         if (column.viewOf(teamId) === column.conversationPage(sessionId)) column.show(teamId, '');
         render();
-        // The row is going: the focus goes to its project's row, which stays.
-        const opener = [...tab.container().querySelectorAll('[data-team-tab-action="project-open"]')].find((el) => el.dataset.projectId === projectId);
-        if (opener && (selectedTeam() || {}).team_id === teamId) opener.focus();
+        const next = still() ? focusAfterDelete(teamId, listed.project_id, sessionId) : null;
+        if (next) next.focus();
         return;
       }
       if (!mine) return;
-      Object.assign(state, { mode: 'note', busy: false, note: errorText(answer.error) });
+      Object.assign(state, { busy: false, note: errorText(answer.error) });
       render();
-      focusControl('conv-open', sessionId);
     }
 
-    // The create and rename fields: typing is kept without a redraw; Enter creates or renames, Escape closes. The menu keys
-    // (Shift+F10, the Menu key) on a conversation row open its menu.
-    function onField(event) {
+    const onField = (event) => {
       const team = tab.container() ? selectedTeam() : null;
-      if (!team || !event.target) return;
-      if (event.type === 'keydown' && onMenuKey(event, team)) return;
-      if (event.target.id === column.RENAME_ID) { onRenameKey(event, team); return; }
-      if (event.target.id !== column.CREATE_ID) return;
-      const field = column.createOf(team.team_id);
-      if (!field) return;
-      if (event.type === 'input') { field.name = event.target.value; return; }
-      if (event.key === 'Enter') { event.preventDefault(); void createProject(team.team_id); }
-      if (event.key === 'Escape') { event.preventDefault(); column.closeCreate(team.team_id); render(); }
-    }
+      if (team && event.target && event.type === 'keydown') onMenuKey(event, team);
+    };
 
     // Row 175 F1: a toast, a palette row or a link asks for a conversation from outside the tab (renderer-team-notify.js).
     // The team is selected first (the intent does it). A list not read yet is waited for (at most LIST_WAIT_MS); then the
@@ -468,9 +580,14 @@
       sync: () => projects().sync(data().teams),
       hold: () => {
         const root = tab.container();
-        const listeners = root ? [['contextmenu', onContextMenu], ['focusout', onFocusOut]] : [];
-        for (const [type, handler] of listeners) root.addEventListener(type, handler);
-        return [projects().use(), projects().subscribe(onProjects), ...listeners.map(([type, handler]) => () => root.removeEventListener(type, handler))];
+        if (root) root.addEventListener('contextmenu', onContextMenu);
+        return [projects().use(), projects().subscribe(onProjects), ...(root ? [() => root.removeEventListener('contextmenu', onContextMenu)] : []),
+          () => {
+            if (menuFor) { menuFor = ''; menuApi()?.hide?.({ restoreFocus: false }); }
+            if (modalMeta) column.clearIdle(modalMeta.teamId);
+            modalMeta = null;
+            if (modal) { modal.dispose(); modal = null; }
+          }];
       },
     };
   }

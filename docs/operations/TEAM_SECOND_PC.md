@@ -1,6 +1,6 @@
 ---
 kind: operations-doc
-last_reviewed: 2026-11-15
+last_reviewed: 2026-12-16
 ---
 
 # Team: getting a second PC ready
@@ -109,12 +109,10 @@ a relay").
 With both PCs on the same Wi-Fi, every check passing on both, and the same `team_versions` line on
 both:
 
-1. **Host PC:** in Jenny, Settings > Team > Host a team: enter a team name and click Deploy.
-2. **Host PC:** under "Invite someone", click Create invite and send the code to the member by a
-   channel you trust.
-3. **Member PC:** Settings > Team > Join a team: paste the invite code and click Join.
-4. **Host PC:** the member appears as wanting to join, with the PC's label. Check with the member
-   that the label is theirs, then click Admit.
+1. **Host PC:** in Jenny, Settings > Team > Host a team: enter a team name and click **Start the team**.
+2. **Host PC:** under "Invite someone", click **Show a code** on **Someone on this network** to open a single-use ten-minute pairing code (or click **Create invite** to generate an invite code / picture and send it by a channel you trust).
+3. **Member PC:** Settings > Team > Join a team: type the pairing code digits (or paste the invite code / drop the invite picture) and join.
+4. **Host PC:** the member appears as wanting to join. Ask them to read the key on their screen, confirm it matches, then click **Admit**.
 5. **Both PCs:** send one message from the host to the member and one back, and check each arrives.
 
 If the member cannot reach the host, check [Firewall](#firewall) on the host first, then that both

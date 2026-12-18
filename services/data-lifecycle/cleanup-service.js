@@ -109,6 +109,7 @@ const KNOWN_USER_DATA_CHILDREN = Object.freeze([
   'Session Storage',
   'sessions',
   'sessions.json',
+  'settings-change-log.json', // settings-change-log-store.js (row 202 S2)
   'Shared Dictionary',
   'SharedStorage',
   'SharedStorage-wal',

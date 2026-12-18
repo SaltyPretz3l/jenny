@@ -1,19 +1,6 @@
-/* A team project's files as a tree (row 175 round 2, items 1-2, owner decision D13; mockup team-files-view).
- *
- * The explorer reads `projectFiles` (team.project.files.list) a page at a time (500 rows, in path order) and folds every
- * page read so far into a tree: folders first, then files, each sorted by name; a folder says how many files it holds
- * ("so far" while a later page could still add to it), a file its size. "Show 500 more" reads the next page until the
- * list is complete; a capped host list says so once it is. States in the tree's place: loading, empty, unavailable (the
- * project page's own sentence) and failed (Try again).
- * - Keys: Up/Down/Home/End move between the drawn rows (one row holds tabindex 0), Right opens a folder or moves into
- *   it, Left folds it or moves to its folder; Enter and Space are the row's own click: a folder folds, a file opens.
- *   A file row's menu (right-click, Shift+F10, Menu) is the inventory context menu: Open preview, Copy path, Copy name.
- * - Every name and path is host text: escaped where drawn, `dir="auto"`, never markup. Nothing is logged.
- * - The renderer-team-project-file-pane.js pane draws one explorer in the Team preview column and one in the workspace
- *   panel; `snapshot()` hands the read pages to the second so it reads nothing again.
- * - `open({ teamId, projectId, path?, projectName?, from })` dispatches the bubbling `team:file-preview` event with
- *   `{ kind: 'project-files', teamId, projectId, path, projectName }` from `from` (an element in the Team view); the Team
- *   tab opens the preview column on it. The project page's Browse files uses it; a path chip can use it next round. */
+/* A team project's files as a tree (row 175 round 2 D13; row 259 C12).
+ * Reads `projectFiles` a page at a time (500 rows), folds into folders-first tree with filename filter, Collapse all,
+ * keyboard navigation, and inventory context menus for files, folders, and empty tree area. Host text is escaped. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('../shell/renderer-settings-team-strings'), require('./renderer-team-files'));
@@ -37,10 +24,20 @@
   const TOAST_CHAR_MS = 60; // read-time allowance for each character past a short word or two
   const TOAST_SHORT_CHARS = 24;
   const TOAST_MAX_MS = 8000;
+  const INLINE_EDIT_MAX = 524_288;
+  const NON_TEXT_EXT = /\.(?:png|jpe?g|gif|webp|bmp|ico|pdf|zip|gz|tar|7z|rar|woff2?|ttf|otf|mp3|mp4|wav|webm|mov|exe|dll|so|dylib|bin|wasm)$/iu;
+  const IMAGE_TYPES = { 'image/png': ['png', () => jt('team.files.filterPng', 'PNG image')], 'image/jpeg': ['jpg', () => jt('team.files.filterJpeg', 'JPEG image')], 'image/gif': ['gif', () => jt('team.files.filterGif', 'GIF image')], 'image/webp': ['webp', () => jt('team.files.filterWebp', 'WebP image')] };
   const CHEV = '<svg class="team-ftree__chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
 
+  let nodeTextField;
   function inv() { return globalThis.inventory || {}; }
   function menuApi() { return (globalThis.inventory && globalThis.inventory.contextMenu) || globalThis.inventoryContextMenu || null; }
+  function textFieldFn() {
+    if (typeof globalThis.inventoryTextField === 'function') return globalThis.inventoryTextField;
+    if (typeof inv().textField === 'function') return inv().textField;
+    if (!nodeTextField && typeof require === 'function') { try { nodeTextField = require('../inventory/text-field'); } catch (_error) { nodeTextField = null; } }
+    return typeof nodeTextField === 'function' ? nodeTextField : null;
+  }
   const tag = () => (globalThis.jennyI18n && typeof globalThis.jennyI18n.tag === 'function' ? globalThis.jennyI18n.tag() : undefined) || undefined;
   const number = (n) => Number(n || 0).toLocaleString(tag());
   const nameOf = (path) => String(path).split('/').pop();
@@ -82,15 +79,21 @@
     return last.startsWith(folder + '/') || folder + '/' > last;
   }
 
-  /** The drawn rows: folders first, then files, open folders' children after them. */
-  function visibleRows(tree, expanded) {
+  function visibleRows(tree, expanded, filter = '') {
+    const q = String(filter || '').trim().toLowerCase();
     const out = [];
+    const hit = (item) => !q || item.name.toLowerCase().includes(q) || item.path.toLowerCase().includes(q);
+    const keepDir = (node) => !q || hit(node) || node.files.some(hit) || [...node.dirs.values()].some(keepDir);
     const walk = (node, depth) => {
       for (const dir of [...node.dirs.values()].sort(byName)) {
-        out.push({ kind: 'dir', path: dir.path, name: dir.name, depth, count: dir.count, open: expanded.has(dir.path) });
-        if (expanded.has(dir.path)) walk(dir, depth + 1);
+        if (!keepDir(dir)) continue;
+        const open = q ? (dir.files.some(hit) || [...dir.dirs.values()].some(keepDir) || expanded.has(dir.path)) : expanded.has(dir.path);
+        out.push({ kind: 'dir', path: dir.path, name: dir.name, depth, count: dir.count, open });
+        if (open) walk(dir, depth + 1);
       }
-      for (const file of [...node.files].sort(byName)) out.push({ kind: 'file', path: file.path, name: file.name, depth, size: file.size });
+      for (const file of [...node.files].sort(byName)) {
+        if (hit(file)) out.push({ kind: 'file', path: file.path, name: file.name, depth, size: file.size });
+      }
     };
     walk(tree.top, 0);
     return out;
@@ -134,19 +137,70 @@
     return ok;
   }
 
+  function saveDialogOf(host) {
+    const d = (host?.ownerDocument?.defaultView?.jennyShell || globalThis.window?.jennyShell)?.dialog;
+    return d && typeof d.saveFile === 'function' ? d.saveFile.bind(d) : null;
+  }
+
+  async function saveFileAnswer(host, path, answer) {
+    const saveFile = saveDialogOf(host);
+    const fail = () => { say(host, jt('team.files.saveFailed', 'Could not download this file.')); return { ok: false }; };
+    if (!saveFile || !answer || answer.ok !== true) return fail();
+    const name = nameOf(path);
+    const isImg = answer.image && typeof answer.image.data_base64 === 'string';
+    if (!isImg && typeof answer.text !== 'string') return fail();
+    const [ext, filterLabel] = isImg ? (IMAGE_TYPES[answer.image.mime] || IMAGE_TYPES['image/png']) : [];
+    const filterName = isImg ? filterLabel() : '';
+    const payload = isImg
+      ? { defaultName: name, title: jt('team.files.saveImageTitle', 'Save picture'), format: 'plain', filters: [{ name: filterName, extensions: [ext] }], content: answer.image.data_base64, encoding: 'base64' }
+      : { defaultName: name, title: jt('team.preview.download', 'Download'), format: 'plain', content: answer.text };
+    try {
+      const res = await saveFile(payload);
+      return !res || res.canceled ? { ok: true, canceled: true } : { ok: true, path: String(res.path || '') };
+    } catch (_error) { return fail(); }
+  }
+
+  function insertIntoComposer(doc, el, { text = '', path = '', teamId = '', projectId = '', onAskJenny = null } = {}) {
+    const value = String(text || '');
+    if (!value) return false;
+    if (typeof onAskJenny === 'function' && onAskJenny({ text: value, path, teamId, projectId }) !== false) return true;
+    const win = doc && doc.defaultView;
+    if (el && win && typeof win.CustomEvent === 'function' && el.dispatchEvent(new win.CustomEvent('team:ask-jenny', { bubbles: true, cancelable: true, detail: { text: value, path, teamId, projectId } })) === false) return true;
+    const input = doc && ['textarea[data-project-input="prompt"]', 'textarea.team-composer__input']
+      .flatMap((sel) => [...doc.querySelectorAll(sel)])
+      .find((node) => !node.disabled && !node.readOnly && !node.closest('[hidden]'));
+    if (!input) return false;
+    input.focus({ preventScroll: true });
+    const start = input.selectionStart ?? input.value.length;
+    const end = input.selectionEnd ?? start;
+    const before = input.value.slice(0, start);
+    const sep = value.includes('\n') ? (!before || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n') : (before && !/\s$/u.test(before) ? ' ' : '');
+    const insertion = sep + value;
+    let inserted;
+    try { inserted = Boolean(doc && typeof doc.execCommand === 'function') && doc.execCommand('insertText', false, insertion) === true; } catch (_error) { inserted = false; }
+    if (!inserted) {
+      if (typeof input.setRangeText === 'function') input.setRangeText(insertion, start, end, 'end');
+      else input.value = before + insertion + input.value.slice(end);
+      if (win && typeof win.Event === 'function') input.dispatchEvent(new win.Event('input', { bubbles: true }));
+    }
+    return true;
+  }
+
   // ------------------------------------------------------------ the explorer
 
   // `call(method, payload)`: the team store's call. `onOpen(path)`: a file was activated. `onChange()`: what is drawn
   // changed (the pane redraws its head). `toastHost()`: where Copy path / Copy name say so. `seed`: another explorer's
   // `snapshot()`.
-  function createExplorer({ teamId, projectId, projectName = '', call, onOpen = () => {}, onChange = () => {}, toastHost = () => null, seed = null }) {
+  function createExplorer({ teamId, projectId, projectName = '', call, onOpen = () => {}, onChange = () => {}, toastHost = () => null, seed = null,
+    writer = null, onEdit = null, onDownload = null, canDownload = null, onAskFile = null, onRefresh = null,
+    onNewFile = null, onUpload = null, writeReason = null, uploading = null, onViewChanges = null }) {
     const s = { status: 'loading', entries: [], next: 0, total: 0, capped: false, error: null, moreError: '', busy: false,
-      expanded: new Set(), selected: '', focus: '', token: 0, disposed: false, again: false };
+      expanded: new Set(), selected: '', focus: '', filter: '', token: 0, disposed: false, again: false };
     let tree = null;
     let host = null;
     if (seed && Array.isArray(seed.entries)) {
       Object.assign(s, { status: seed.status, entries: seed.entries.slice(), next: seed.next, total: seed.total, capped: seed.capped === true,
-        error: seed.error || null, expanded: new Set(seed.expanded || []), selected: seed.selected || '', focus: seed.selected || '' });
+        error: seed.error || null, expanded: new Set(seed.expanded || []), selected: seed.selected || '', focus: seed.selected || '', filter: seed.filter || '' });
     }
     const ids = { team_id: teamId, project_id: projectId };
     const folded = () => { if (!tree) tree = foldTree(s.entries); return tree; };
@@ -230,9 +284,20 @@
       return '<div class="team-ftree__foot"><p>' + escapeHtml(jt('team.projectFiles.capped', 'The team’s host lists the first 10,000 files. Download a copy of the project to see them all.')) + '</p></div>';
     }
 
+    function barHtml() {
+      const tf = textFieldFn();
+      const filter = tf ? tf({ className: 'team-ftree__filter', ariaLabel: jt('team.projectFiles.filterLabel', 'Filter files'),
+        placeholder: jt('team.projectFiles.filterPlaceholder', 'Filter files…'), spellcheck: false, value: s.filter, dataset: { 'ftree-filter': 'true' } }) : '';
+      const collapse = inv().actionButton({ variant: 'ghost', size: 'sm', className: 'team-ftree__collapse',
+        label: jt('team.projectFiles.collapseAll', 'Collapse all'), title: jt('team.projectFiles.collapseAllTitle', 'Collapse all folders'),
+        disabled: s.expanded.size === 0, dataset: { 'ftree-action': 'collapse-all' } });
+      return '<div class="team-ftree__bar" data-ftree-bar="true" style="display:flex;align-items:center;gap:6px;margin-bottom:6px">' + filter + collapse + '</div>';
+    }
+
     function treeHtml() {
-      const rows = visibleRows(folded(), s.expanded);
+      const rows = visibleRows(folded(), s.expanded, s.filter);
       if (!rows.some((row) => row.path === s.focus)) s.focus = rows.length ? rows[0].path : '';
+      if (!rows.length && s.filter.trim()) return stateHtml('', jt('team.projectFiles.noMatches', 'No matching files.'), '', true);
       const last = s.entries.length ? s.entries[s.entries.length - 1].path : '';
       const complete = s.next === null;
       const label = jt('team.projectFiles.treeLabel', 'Files in {project}', { project: projectName || jt('team.projects.unnamed', 'A project') });
@@ -246,7 +311,7 @@
         case 'unavailable': return stateHtml('', jt('team.projects.filesUnsupported',
           'This team’s host cannot give Jenny confined access to files yet, so Jenny can talk in this project but cannot read, change, upload or download its files. Conversations and the channel work.'));
         case 'failed': return stateHtml(words.errorText(s.error), '', '<br>' + actionBtn('retry', jt('team.chat.tryAgain', 'Try again')));
-        default: return treeHtml();
+        default: return barHtml() + '<div class="team-ftree__list" data-ftree-list="true">' + treeHtml() + '</div>';
       }
     }
 
@@ -270,9 +335,20 @@
     function paint() {
       if (!host || s.disposed) return;
       const doc = host.ownerDocument;
-      const had = host.contains(doc.activeElement) && doc.activeElement !== host;
-      host.innerHTML = html();
-      if (had && !focusRow(s.focus)) { const first = host.querySelector('button:not([disabled])'); if (first) first.focus(); }
+      const filterEl = host.querySelector('[data-ftree-filter="true"]');
+      const listEl = host.querySelector('[data-ftree-list="true"]');
+      const inFilter = Boolean(filterEl && doc.activeElement === filterEl);
+      if (s.status === 'ready' && listEl) {
+        const hadRow = listEl.contains(doc.activeElement);
+        listEl.innerHTML = treeHtml();
+        const collapseBtn = host.querySelector('[data-ftree-action="collapse-all"]');
+        if (collapseBtn) collapseBtn.disabled = s.expanded.size === 0;
+        if (hadRow && !inFilter && !focusRow(s.focus)) { const first = listEl.querySelector('button:not([disabled])'); if (first) first.focus(); }
+      } else {
+        const had = host.contains(doc.activeElement) && doc.activeElement !== host;
+        host.innerHTML = html();
+        if (had && !focusRow(s.focus)) { const first = host.querySelector('button:not([disabled])'); if (first) first.focus(); }
+      }
       onChange();
     }
 
@@ -331,18 +407,83 @@
       }
     }
 
-    function menu(row, point) {
-      const api = menuApi();
-      if (!api || typeof api.show !== 'function') return;
-      const path = row.dataset.ftreePath;
+    function collapseAll() {
+      if (s.expanded.size === 0) return false;
+      s.expanded.clear();
+      paint();
+      return true;
+    }
+
+    const triggerRefresh = () => (typeof onRefresh === 'function' ? onRefresh() : api.refresh());
+    const isEditable = (path) => {
+      const entry = s.entries.find((e) => e && e.kind === 'file' && e.path === path);
+      return Boolean(entry && Number(entry.size || 0) <= INLINE_EDIT_MAX && !NON_TEXT_EXT.test(path));
+    };
+    const hasDownload = () => (typeof onDownload === 'function' ? (typeof canDownload === 'function' ? Boolean(canDownload()) : true) : Boolean(saveDialogOf(host)));
+
+    async function downloadDirect(path) {
       const where = toastHost() || host;
-      api.show({ anchorEl: point ? null : row, anchorX: point ? point.x : 0, anchorY: point ? point.y : 0, rootEl: host, restoreFocusTo: row,
-        ariaLabel: jt('team.projectFiles.menuLabel', 'Actions for {name}', { name: nameOf(path) }),
-        items: [
-          { label: jt('team.projectFiles.openPreview', 'Open preview'), action: () => { onOpen(path); } },
-          { label: jt('team.projectFiles.copyPath', 'Copy path'), action: () => { void copyText(where, path, jt('team.projectFiles.pathCopied', 'Path copied')); } },
-          { label: jt('team.projectFiles.copyName', 'Copy name'), action: () => { void copyText(where, nameOf(path), jt('team.projectFiles.nameCopied', 'Name copied')); } },
-        ] });
+      let answer;
+      try { answer = await call('projectFileRead', { ...ids, path }); } catch (_error) { answer = null; }
+      if (!s.disposed) await saveFileAnswer(where, path, answer);
+    }
+
+    function askAboutFile(path) {
+      const where = toastHost() || host;
+      if (typeof onAskFile === 'function' && onAskFile(path) !== false) return;
+      const doc = host && host.ownerDocument;
+      if (insertIntoComposer(doc, host, { text: '@' + path + ' ', path, teamId, projectId })) return;
+      void copyText(where, '@' + path, jt('team.projectFiles.mentionCopied', 'File reference copied'));
+    }
+
+    const projectLabel = () => projectName || jt('team.projects.unnamed', 'A project');
+    const unavailableWhy = () => (s.status === 'unavailable' ? jt('team.projectFiles.unavailable', 'Project files are not available on this team’s host.') : '');
+    const writeWhy = () => unavailableWhy() || (typeof writeReason === 'function' ? String(writeReason() || '') : (typeof writer === 'function' && !writer() ? jt('team.projectFiles.editReader', 'Only writers can edit files in {project}.', { project: projectLabel() }) : ''));
+    const uploadWhy = () => writeWhy() || (typeof uploading === 'function' && uploading() ? jt('team.projectFiles.uploadBusyShort', 'Wait for the current upload to finish.') : '');
+    const editWhy = (path) => writeWhy() || (!isEditable(path) ? jt('team.projectFiles.editLimit', 'Only text files up to 512 KB can be edited here.') : '');
+    const off = (why) => (why ? { disabled: true, description: why } : {});
+
+    function writeItems(dir = '') {
+      const out = [];
+      if (typeof onNewFile === 'function') out.push({ value: 'new-file', label: jt('team.projectFiles.newFileMenu', 'New file…'), ...off(writeWhy()), action: () => onNewFile(dir) });
+      if (typeof onUpload === 'function') out.push({ value: 'upload', label: jt('team.projectFiles.uploadMenu', 'Upload…'), ...off(uploadWhy()), action: () => onUpload(dir) });
+      return out;
+    }
+    const treeMenuItems = (dir = '', withWrite = true) => {
+      const w = withWrite ? writeItems(dir) : [];
+      return [...w, ...(w.length ? [{ separator: true }] : []),
+        { value: 'refresh', label: jt('team.projectFiles.refresh', 'Refresh'), action: () => { void triggerRefresh(); } },
+        { value: 'collapse-all', label: jt('team.projectFiles.collapseAll', 'Collapse all'), disabled: s.expanded.size === 0, action: () => { collapseAll(); } }];
+    };
+    function menu(row, point) {
+      const m = menuApi();
+      if (!m || typeof m.show !== 'function') return;
+      const path = row.dataset.ftreePath, where = toastHost() || host;
+      const copyItems = [
+        { value: 'copy-path', label: jt('team.projectFiles.copyPath', 'Copy path'), action: () => { void copyText(where, path, jt('team.projectFiles.pathCopied', 'Path copied')); } },
+        { value: 'copy-name', label: jt('team.projectFiles.copyName', 'Copy name'), action: () => { void copyText(where, nameOf(path), jt('team.projectFiles.nameCopied', 'Name copied')); } },
+      ];
+      let items;
+      if (row.dataset.ftreeKind === 'dir') {
+        const openNow = s.expanded.has(path), w = writeItems(path);
+        items = [{ value: 'toggle', label: openNow ? jt('team.projectFiles.collapse', 'Collapse') : jt('team.projectFiles.expand', 'Expand'), action: () => toggle(path, !openNow) },
+          ...(w.length ? [{ separator: true }, ...w] : []), { separator: true }, ...copyItems, { separator: true }, ...treeMenuItems(path, false)];
+      } else {
+        items = [{ value: 'open', label: jt('team.projectFiles.openPreview', 'Open preview'), action: () => onOpen(path) },
+          ...(typeof onEdit === 'function' ? [{ value: 'edit', label: jt('team.projectFiles.edit', 'Edit'), ...off(editWhy(path)), action: () => onEdit(path) }] : []),
+          ...(hasDownload() ? [{ value: 'download', label: jt('team.preview.download', 'Download'), ...off(unavailableWhy()), action: () => { void (typeof onDownload === 'function' ? onDownload(path) : downloadDirect(path)); } }] : []),
+          ...(typeof onViewChanges === 'function' ? [{ value: 'view-changes', label: jt('team.projectFiles.viewInChanges', 'View in Changes'), ...off(unavailableWhy()), action: () => onViewChanges(path) }] : []),
+          ...copyItems, { value: 'ask-jenny', label: jt('team.projectFiles.askAboutFile', 'Ask Jenny about this file'), action: () => askAboutFile(path) }];
+      }
+      m.show({ anchorEl: point ? null : row, anchorX: point ? point.x : 0, anchorY: point ? point.y : 0, rootEl: host, restoreFocusTo: row,
+        ariaLabel: jt('team.projectFiles.menuLabel', 'Actions for {name}', { name: nameOf(path) }), items });
+    }
+
+    function emptyMenu(point) {
+      const m = menuApi();
+      if (!m || typeof m.show !== 'function') return;
+      m.show({ anchorX: point.x, anchorY: point.y, rootEl: host, restoreFocusTo: host,
+        ariaLabel: jt('team.projectFiles.treeMenuLabel', 'File list actions'), items: treeMenuItems('', true) });
     }
 
     function onClick(event) {
@@ -350,24 +491,43 @@
       if (!target || !host || !host.contains(target) || target.disabled) return;
       if (target.dataset.ftreeAction === 'more') { void more(); return; }
       if (target.dataset.ftreeAction === 'retry') { void load(); return; }
+      if (target.dataset.ftreeAction === 'collapse-all') { collapseAll(); return; }
       if (target.dataset.ftreePath) activate(target);
     }
+    function onInput(event) {
+      const target = event.target;
+      if (!target || !target.dataset || target.dataset.ftreeFilter !== 'true' || !host || !host.contains(target)) return;
+      s.filter = String(target.value || '');
+      paint();
+    }
     function onKeydown(event) {
+      if (event.target && event.target.dataset && event.target.dataset.ftreeFilter === 'true') {
+        if (event.key === 'Escape' && s.filter) { event.preventDefault(); event.stopPropagation(); s.filter = ''; event.target.value = ''; paint(); }
+        else if (event.key === 'ArrowDown') { const first = rowEls()[0]; if (first) { event.preventDefault(); focusRow(first.dataset.ftreePath); } }
+        return;
+      }
       const row = event.target && event.target.closest ? event.target.closest('.team-ftree__row') : null;
       if (!row || !host.contains(row)) return;
       if (isMenuKey(event)) {
-        if (row.dataset.ftreeKind === 'file') { event.preventDefault(); menu(row, null); }
+        event.preventDefault();
+        menu(row, null);
         return;
       }
       if (navigate(event.key, row)) event.preventDefault();
     }
     function onContextMenu(event) {
-      const row = event.target && event.target.closest ? event.target.closest('.team-ftree__row[data-ftree-kind="file"]') : null;
-      if (!row || !host.contains(row)) return;
+      if (!host || !host.contains(event.target)) return;
+      if (event.target.closest && event.target.closest('input, textarea')) return;
+      const row = event.target.closest ? event.target.closest('.team-ftree__row') : null;
+      if (row && host.contains(row)) {
+        event.preventDefault();
+        menu(row, { x: event.clientX, y: event.clientY });
+        return;
+      }
       event.preventDefault();
-      menu(row, { x: event.clientX, y: event.clientY });
+      emptyMenu({ x: event.clientX, y: event.clientY });
     }
-    const listeners = [['click', onClick], ['keydown', onKeydown], ['contextmenu', onContextMenu]];
+    const listeners = [['click', onClick], ['input', onInput], ['keydown', onKeydown], ['contextmenu', onContextMenu]];
 
     function unmount() {
       if (!host) return;
@@ -375,7 +535,7 @@
       host = null;
     }
 
-    return {
+    const api = {
       /** Draws into `container` (its listeners move with it); reads the first page when nothing was read yet. */
       mount(container) {
         unmount();
@@ -396,6 +556,7 @@
       },
       more,
       select,
+      collapseAll,
       focusRow,
       focusSelected: () => focusRow(s.selected) || focusRow(s.focus),
       /** Whether a loaded entry (file or folder) has this path, compared without case. */
@@ -405,9 +566,10 @@
       },
       counts: () => ({ status: s.status, loaded: s.entries.length, total: s.total, complete: s.next === null }),
       snapshot: () => ({ status: s.status, entries: s.entries.slice(), next: s.next, total: s.total, capped: s.capped, error: s.error,
-        expanded: [...s.expanded], selected: s.selected }),
+        expanded: [...s.expanded], selected: s.selected, filter: s.filter }),
       dispose() { if (s.disposed) return; s.disposed = true; s.token += 1; unmount(); },
     };
+    return api;
   }
 
   // ------------------------------------------------------------ the open entry
@@ -428,5 +590,5 @@
   }
 
   // PAGE and PATH_MAX are the host's list page (VIEW_LIMITS.pageSize) and path length; exported for the parity test.
-  return { KIND, PAGE, PATH_MAX, createExplorer, detailFor, open, foldTree, soFar, visibleRows, isPath, nameOf, parentOf, copyText, say, toastMs };
+  return { KIND, PAGE, PATH_MAX, createExplorer, detailFor, open, foldTree, soFar, visibleRows, isPath, nameOf, parentOf, copyText, say, toastMs, saveDialogOf, saveFileAnswer, insertIntoComposer };
 });

@@ -250,6 +250,7 @@ def test_neutralizing_config_arguments_are_stable_and_unique() -> None:
         "-c", "core.pager=cat",
         "-c", "log.showSignature=false",
         "-c", "core.quotePath=false",
+        "-c", "diff.relative=false",
         "-c", "credential.https://example.com.helper=",
         "-c", "diff.alpha.command=",
         "-c", "diff.zed.textconv=",

@@ -15,7 +15,7 @@ const PHONE = createDeviceActor({ deviceId: 'rdev_AAAAAAAAAAAAAAAA', transport: 
 function fakeBackend() {
   const sessions = new Map();
   const activeTurns = new Map();
-  const calls = { start: [], cancel: [], pause: [], resume: [], snapshot: [], work: [] };
+  const calls = { start: [], startOptions: [], logs: [], cancel: [], pause: [], resume: [], snapshot: [], work: [] };
   const state = {
     startError: null,
     cancelResult: true,
@@ -32,8 +32,12 @@ function fakeBackend() {
       listSessions: () => [...sessions.values()],
       getActiveTurn: (id) => activeTurns.get(id) || null,
     },
-    async startChatStream(payload) {
+    _emitServiceLog(level, event, details) {
+      calls.logs.push({ level, event, details });
+    },
+    async startChatStream(payload, options) {
       calls.start.push(payload);
+      calls.startOptions.push(options);
       if (state.startError) throw state.startError;
       return { streamId: 'stream_1', sessionId: payload.sessionId,
         identity: { sessionId: payload.sessionId, streamId: 'stream_1', turnId: 'turn_1', userMessageId: 'u1' } };
@@ -353,6 +357,18 @@ test('R5.2 review: in a chat with Computer Use or the browser on, a phone cannot
     assert.equal(fx.calls.pause.length, 1);
     await fx.h['chat.send'](PHONE, { session_id: 's1', text: 'summarise instead' });
     assert.equal(fx.calls.start[0].toolPreferences.families[family], false);
+    assert.deepEqual(fx.calls.startOptions[0], { remoteControl: true });
+    assert.deepEqual(fx.calls.logs.at(-1), {
+      level: 'INFO',
+      event: 'remote.chat.started',
+      details: {
+        sessionId: 's1',
+        streamId: 'stream_1',
+        turnId: 'turn_1',
+        deviceId: PHONE.device_id,
+        desktopOnlyFamiliesSuppressed: [family],
+      },
+    });
   }
 });
 

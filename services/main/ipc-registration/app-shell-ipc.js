@@ -1,3 +1,4 @@
+const path = require('node:path');
 const {
   applyWebSearchSecret,
   buildWebSearchSecretStatus,
@@ -89,7 +90,21 @@ function registerAppShellIpcHandlers(ipcMain, {
   });
 }
 
-function registerUiSettingsIpcHandlers(ipcMainLike, { shellConfigService, ipcAuthorization }) {
+function registerUiSettingsIpcHandlers(ipcMainLike, { shellConfigService, settingsChangeLogStore = null, log = null, ipcAuthorization }) {
+  let changeLogStore = settingsChangeLogStore;
+  function getChangeLogStore() {
+    if (changeLogStore) return changeLogStore;
+    const configPath = shellConfigService?.store?.filePath;
+    const userDataPath = typeof configPath === 'string' && configPath ? path.dirname(configPath) : '';
+    if (!userDataPath) return null;
+    const { createSettingsChangeLogStore } = require('../../settings-change-log-store');
+    changeLogStore = createSettingsChangeLogStore({
+      userDataPath,
+      getPrimaryHistory: () => shellConfigService?.getState?.()?.primaryChat?.history || [],
+      logger: typeof log === 'function' ? log : null,
+    });
+    return changeLogStore;
+  }
   registerIpcInvokeHandlers(ipcMainLike, {
     'chatUi.getState': () => shellConfigService.getChatUiState(),
     'chatUi.updateSettings': (_, patch) => {
@@ -112,6 +127,18 @@ function registerUiSettingsIpcHandlers(ipcMainLike, { shellConfigService, ipcAut
         // applies on next launch, so ignore.
       }
       return shellConfigService.getWindowUiState();
+    },
+    'settingsChangeLog.list': () => {
+      const store = getChangeLogStore();
+      return store ? store.list() : { ok: true, entries: [] };
+    },
+    'settingsChangeLog.record': (_, payload) => {
+      const store = getChangeLogStore();
+      return store ? store.record(payload) : { ok: false, recorded: 0, reason: 'unavailable' };
+    },
+    'settingsChangeLog.clear': () => {
+      const store = getChangeLogStore();
+      return store ? store.clear() : { ok: false, reason: 'unavailable' };
     },
   }, ipcAuthorization);
 }

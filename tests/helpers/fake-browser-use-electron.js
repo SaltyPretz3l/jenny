@@ -181,16 +181,24 @@ function createFakeMainWindow() {
   const webContents = createFakeBrowserWebContents(createFakeSession('main'), {});
   webContents.focusCalls = 0;
   webContents.focus = () => { webContents.focusCalls += 1; };
+  const emitter = new EventEmitter();
   let destroyed = false;
   const fake = {
     contentView,
     webContents,
     minimized: false,
     visible: true,
+    fullScreen: false,
     contentBounds: { x: 0, y: 0, width: 1600, height: 900 },
     getContentBounds: () => ({ ...fake.contentBounds }),
     isMinimized: () => fake.minimized,
     isVisible: () => fake.visible,
+    isFullScreen: () => fake.fullScreen,
+    setFullScreen(value) { fake.fullScreen = Boolean(value); },
+    on(event, listener) { emitter.on(event, listener); return fake; },
+    removeListener(event, listener) { emitter.removeListener(event, listener); return fake; },
+    emit(event, ...args) { return emitter.emit(event, ...args); },
+    listenerCount(event) { return emitter.listenerCount(event); },
     isDestroyed: () => destroyed,
     destroy() { destroyed = true; },
   };

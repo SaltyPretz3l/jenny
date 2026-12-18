@@ -209,6 +209,13 @@
   overflow-y: auto;
 }
 
+.subagent-monitor-body[data-subagent-page="list"] {
+  padding: var(--space-4) var(--space-6) var(--space-6);
+  color: var(--text-secondary);
+  font-size: var(--font-size-footnote);
+  line-height: 1.55;
+}
+
 .subagent-monitor-footer {
   display: block;
   flex: 0 0 auto;

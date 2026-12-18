@@ -69,16 +69,17 @@ test('host: switching off while models pass asks first; Cancel keeps it, Turn of
   assert.equal(text(group(h, 'models').querySelector('.team-relay-state')), '3 models are passing through this PC right now.');
   h.q('[data-inv-toggle="teamModelRelay"]').click();
   await flush();
-  const ask = group(h, 'models').querySelector('.team-set-confirm');
-  assert.equal(text(ask.querySelector('p')), 'Turn off model sharing? 3 models are passing through this PC right now, and they stop. Their offers end, so the senders have to offer them again after you turn this back on.');
-  assert.equal(h.sent('hostModelRelay').length, 0, 'asked, not done');
-  h.q('[data-team-action="confirm-cancel"]').click();
-  await flush();
   assert.equal(group(h, 'models').querySelector('.team-set-confirm'), null);
+  assert.equal(h.q('#teamModelRelay').getAttribute('aria-checked'), 'true', 'switch stays at saved on state while asking');
+  assert.equal(text(h.modal('.inv-step-modal-summary')), 'Turn off model sharing? 3 models are passing through this PC right now, and they stop. Their offers end, so the senders have to offer them again after you turn this back on.');
+  assert.equal(h.sent('hostModelRelay').length, 0, 'asked, not done');
+  h.modal('[data-step-modal-action="cancel"]').click();
+  await flush();
+  assert.equal(h.modal(), null);
   assert.equal(h.sent('hostModelRelay').length, 0);
   h.q('[data-inv-toggle="teamModelRelay"]').click();
   await flush();
-  h.q('[data-team-action="model-relay-confirm-off"]').click();
+  h.modal('[data-step-modal-action="model-relay-confirm-off"]').click();
   await flush();
   assert.deepEqual(h.sent('hostModelRelay').map((c) => c.payload), [{ flowing: 0 }]);
 });
@@ -91,18 +92,20 @@ test('host: an answer to the relay setting leaves the delete confirmation opened
   await flush();
   h.click('[data-team-action="del-open"]');
   await flush();
-  h.type('#teamDeleteName', 'Stu');
-  assert.ok(h.q('.team-del'), 'the delete confirmation is open');
+  const field = h.modal('#teamDeleteName');
+  field.value = 'Stu';
+  field.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  assert.ok(h.modal('.team-del'), 'the delete confirmation is open');
   gate.release({ ok: true });
   await flush();
-  assert.ok(h.q('.team-del'), 'still open after an accepted answer');
-  assert.equal(h.q('#teamDeleteName').value, 'Stu', 'the typed name stays');
+  assert.ok(h.modal('.team-del'), 'still open after an accepted answer');
+  assert.equal(h.modal('#teamDeleteName').value, 'Stu', 'the typed name stays');
   h.q('[data-inv-toggle="teamModelRelay"]').click();
   await flush();
-  assert.ok(h.q('.team-del'), 'the switch sends at once while nothing passes');
+  assert.ok(h.modal('.team-del'), 'the switch sends at once while nothing passes');
   gate.release({ ok: false, error: { reason: 'not_allowed' } });
   await flush();
-  assert.ok(h.q('.team-del'), 'still open after a refused answer');
+  assert.ok(h.modal('.team-del'), 'still open after a refused answer');
   assert.deepEqual(gate.calls, [{ flowing: 3 }, { flowing: 0 }]);
 });
 
@@ -111,12 +114,12 @@ test('host: an accepted Turn off closes its own question', async (t) => {
   const h = await ownerPage(t, { flowing: 2, passing: 3, live: true }, { hostModelRelay: gate.answer });
   h.q('[data-inv-toggle="teamModelRelay"]').click();
   await flush();
-  h.q('[data-team-action="model-relay-confirm-off"]').click();
+  h.modal('[data-step-modal-action="model-relay-confirm-off"]').click();
   await flush();
-  assert.ok(group(h, 'models').querySelector('.team-set-confirm'), 'asked and waiting');
+  assert.ok(h.modal('[role="dialog"]'), 'asked and waiting');
   gate.release({ ok: true });
   await flush();
-  assert.equal(group(h, 'models').querySelector('.team-set-confirm'), null);
+  assert.equal(h.modal(), null);
 });
 
 test('host: while off the rows are greyed with their reasons and the switch turns back on with 2', async (t) => {

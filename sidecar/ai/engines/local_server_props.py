@@ -330,6 +330,8 @@ def cap_thinking_budget(
         payload["reasoning_effort"] = off_effort
         return
     payload["chat_template_kwargs"] = {"enable_thinking": False}
+    if "reasoning_effort" in payload:
+        payload["reasoning_effort"] = "none"
 
 
 __all__ = [

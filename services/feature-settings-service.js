@@ -1,6 +1,6 @@
 const { buildFeatureFlags } = require('./feature-flags');
 const { normalizeSubagentRouting } = require('./subagent-routing-settings');
-const { normalizeMemorySettings } = require('./shell-config-normalizers');
+const { normalizeComputerUseMaxStepsPerTurn, normalizeMemorySettings } = require('./shell-config-normalizers');
 const { getReasoningEffortProfile } = require('../shared/reasoning-effort-profiles');
 const { WEB_SEARCH_PROVIDER_KEY_IDS } = require('./backend/secure-store');
 const { enabledModels, namespacedModelId } = require('./backend/api-provider-config');
@@ -145,6 +145,8 @@ function buildFeatureStatePayload({
 
   return {
     tools: resolveConfiguredTools(configState),
+    computerUseMaxStepsPerTurn: normalizeComputerUseMaxStepsPerTurn(configState.computerUseMaxStepsPerTurn),
+    computerUseMaxStepsRepaired: shellConfigService?.isComputerUseMaxStepsRepaired?.() === true,
     subagentRouting: normalizeSubagentRouting(configState.subagentRouting),
     subagentModelCatalogs: buildSubagentModelCatalogs(backendService),
     ...getLocalSubagentEngineSettingsState(backendService),
@@ -231,8 +233,9 @@ function buildFeatureStatePayload({
 // Routing preferences ride the next chat request; refreshing the stack here
 // would disrupt children already executing under their admitted selections.
 const RUNTIME_SETTINGS_KEYS = ['tools', 'webSearch', 'featureOverrides'];
-// memory stays out of RUNTIME_SETTINGS_KEYS: its policy rides each chat request.
-const FEATURE_SETTINGS_KEYS = [...RUNTIME_SETTINGS_KEYS, 'memory', 'subagentRouting', 'localSubagentEngine'];
+// memory and computerUseMaxStepsPerTurn stay out of RUNTIME_SETTINGS_KEYS: memory rides each chat request and computerUseMaxStepsPerTurn is Electron-owned.
+const FEATURE_SETTINGS_KEYS = [...RUNTIME_SETTINGS_KEYS, 'memory', 'subagentRouting', 'localSubagentEngine', 'computerUseMaxStepsPerTurn'];
+const SCALAR_FEATURE_SETTINGS_KEYS = new Set(['computerUseMaxStepsPerTurn']);
 const transactionTails = new WeakMap();
 let awaitedCommitService = null;
 
@@ -285,6 +288,12 @@ async function refreshUntilPublished(backendService, revision) {
 function collectWrittenSettings(previousState, nextState) {
   const written = [];
   for (const key of FEATURE_SETTINGS_KEYS) {
+    if (SCALAR_FEATURE_SETTINGS_KEYS.has(key)) {
+      const before = previousState?.[key];
+      const after = nextState?.[key];
+      if (before !== after) written.push({ key, subKey: null, before, after, existed: Object.hasOwn(previousState || {}, key) });
+      continue;
+    }
     const before = previousState?.[key] || {};
     const after = nextState?.[key] || {};
     for (const subKey of new Set([...Object.keys(before), ...Object.keys(after)])) {
@@ -302,6 +311,12 @@ function restoreWrittenSettings(shellConfigService, written) {
   const restored = shellConfigService.getState();
   let changed = false;
   for (const { key, subKey, before, after, existed } of written) {
+    if (subKey === null) {
+      if (restored[key] !== after) continue;
+      restored[key] = existed ? before : null;
+      changed = true;
+      continue;
+    }
     const section = { ...(restored[key] || {}) };
     if (JSON.stringify(section[subKey]) !== JSON.stringify(after)) {
       continue;

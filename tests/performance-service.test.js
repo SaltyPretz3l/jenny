@@ -59,7 +59,7 @@ function fixture({ telemetry = { schemaVersion: 1, showCounter: false, gpuWarnin
 test('getSnapshot answers settings, the session inference and the GPU snapshot', () => {
   const f = fixture();
   let result = f.service.getSnapshot({ schema_version: 1, session_id: 'sess_1' });
-  assert.deepEqual(Object.keys(result).sort(), ['gpu', 'inference', 'model_memory_split', 'ok', 'settings']);
+  assert.deepEqual(Object.keys(result).sort(), ['aggregate', 'gpu', 'inference', 'model_memory_split', 'ok', 'session_rollup', 'settings']);
   assert.deepEqual(result.model_memory_split, [], 'no source: an empty list');
   assert.equal(result.ok, true);
   assert.deepEqual(result.settings, { schema_version: 1, show_counter: false, gpu_warnings_enabled: true });
@@ -251,7 +251,11 @@ test('row 187 W2: while the counter is on, every new sample is news (the rail\'s
   f.service.noteGpuSample();
   f.advance(300);
   assert.equal(f.events.length, count + 1, 'the same sample twice is not news');
-  assert.equal(f.service.isCounterOn(), true);
+  assert.equal(f.service.isGpuMonitoringOn(), true);
+  f.service.updateSettings({ schema_version: 1, show_counter: false });
+  assert.equal(f.service.isGpuMonitoringOn(), true, 'warnings alone still monitor the GPU');
+  f.service.updateSettings({ schema_version: 1, gpu_warnings_enabled: false });
+  assert.equal(f.service.isGpuMonitoringOn(), false, 'both counter and warnings off: no GPU monitoring');
 });
 
 test('dispose stops listening, clears timers and disposes the sampler once', () => {

@@ -187,13 +187,15 @@ function projectHidden(toolName, input, label) {
 }
 
 // `options.sensitive`: the approval card already hid this change (a link to a credential file the path alone does not show).
+// `options.rootPath`: project root used to follow links in past tool rows (row 214 S7).
 function projectToolDiff(toolName, toolInput, options = {}) {
   if (toolName !== 'edit_file' && toolName !== 'write_file') return null;
   if (!toolInput || typeof toolInput !== 'object' || Array.isArray(toolInput)) return null;
   const path = firstString(toolInput.file_path, toolInput.path);
   if (path === undefined) return null;
   const label = pathLabel(path);
-  const diff = options.sensitive === true || isSensitiveWriteInput(toolInput)
+  const diff = options.sensitive === true
+    || isSensitiveWriteInput(toolInput, { rootPath: options.rootPath || null, sensitiveMemo: options.sensitiveMemo || null })
     ? projectHidden(toolName, toolInput, label)
     : (toolName === 'edit_file' ? projectEdit(toolInput, label) : projectWrite(toolInput, label));
   // A label that was cut or had characters removed is not the real destination: the diff is not whole.

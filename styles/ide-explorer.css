@@ -451,10 +451,10 @@
   height: 18px;
   padding: 0 4px;
   place-items: center;
-  color: var(--surface-input-background);
+  color: var(--widget-button-primary-color);
   font-weight: 500;
   background: var(--accent);
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
 }
 
 /* Split view W3-4 (2026-09-26): the Explorer stays on the Workspace folder;

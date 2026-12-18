@@ -1,6 +1,6 @@
 ---
 kind: operations-guide
-last_reviewed: 2026-11-03
+last_reviewed: 2026-12-16
 ---
 
 # Desktop Docker command sandbox
@@ -11,7 +11,7 @@ Jenny can run foreground commands in a disposable Linux Docker worker while Elec
 
 1. Install and start Docker independently. Jenny never installs Docker, changes Docker settings or prunes resources. On Windows, Docker Desktop must use its Linux engine with cgroup v2.
 2. Open Jenny and configure a tools workspace.
-3. Open Settings → Tools → Docker command sandbox and enable it. Turning it on starts in **Synced workspace**; profiles that already had it on keep **Isolated copy**. "Where commands run" switches between the two (row 106; see below).
+3. Open **Settings → Tools → Code and commands → Run commands in a sandbox** and enable it. Turning it on starts in **Synced workspace**; profiles that already had it on keep **Isolated copy**. "Where commands run" switches between the two (row 106; see below).
 4. Wait for Ready. Initial preparation builds the application-owned worker image locally from a digest-pinned Linux amd64 base and may download build dependencies. Subsequent commands have no network access. Required emulation must work on non-amd64 hosts.
 5. Chat and approve foreground commands normally. Existing current Electron auto/deny policy still applies. Plan/read-only mode prevents command admission.
 

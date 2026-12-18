@@ -316,6 +316,9 @@ const PARAM_SCHEMAS = Object.freeze({
   'team.project.message.react': object({ project_id: projectId, session_id: id, message_id: messageRef,
     key: { type: 'string', minLength: 1, maxLength: 32 }, on: { type: 'boolean' } },
   ['project_id', 'session_id', 'message_id', 'key', 'on']),
+  // Row 259 F13: send an existing teammate message to Jenny without posting a duplicate.
+  'team.project.message.ask_jenny': object({ project_id: projectId, session_id: id, message_id: messageRef },
+    ['project_id', 'session_id', 'message_id']),
   'team.project.typing': object({ project_id: projectId, session_id: id }, ['project_id', 'session_id']),
   // Row 223 C3 (server/team/shared-turn-queue.js): an ask waiting in the shared Next up queue, edited by its author,
   // removed or moved by its author or a project admin. `prompt` is counted in code points by the handler.
@@ -357,10 +360,11 @@ const PARAM_SCHEMAS = Object.freeze({
     ['project_id', 'board_id', 'batch']),
   'team.board.delete': object({ project_id: projectId, board_id: boardId }, ['project_id', 'board_id']),
   // Row 223 Phase 7 (board-card-add.js): one message becomes one card; the host reads the message itself.
+  // Optional `excerpt` (row 259 RC-01): narrows the pinned card to a client-selected excerpt validated against the source.
   'team.board.card_add': object({ project_id: projectId, board_id: boardId, source: { anyOf: [
     object({ kind: { const: 'message' }, channel_id: channelId, message_id: id }, ['kind', 'channel_id', 'message_id']),
     object({ kind: { const: 'conversation' }, session_id: id, message_id: id }, ['kind', 'session_id', 'message_id']),
-  ] } }, ['project_id', 'board_id', 'source']),
+  ] }, excerpt: { type: 'string', minLength: 1, maxLength: 4000 } }, ['project_id', 'board_id', 'source']),
   'team.board.restore': object({ project_id: projectId, board_id: boardId }, ['project_id', 'board_id']),
   // Row 151 slice T3: the batches after a rev, in the host's order.
   'team.board.sync': object({ project_id: projectId, board_id: boardId, after_rev: teamCount },
@@ -486,6 +490,8 @@ const PARAM_SCHEMAS = Object.freeze({
   ['project_id', 'path', 'text', 'expected_sha256']),
   'team.chat.catch_up': object({ channel_id: channelId, root_id: id }, ['channel_id']),
   'team.chat.catch_up_cancel': object({ channel_id: channelId, catch_up_id: { type: 'string', pattern: '^cu_[A-Za-z0-9_-]{16}$' } }, ['channel_id', 'catch_up_id']),
+  // Row 259 F13: send an existing channel/thread message to Jenny without posting a duplicate.
+  'team.chat.ask_jenny': object({ channel_id: channelId, message_id: id }, ['channel_id', 'message_id']),
   // Row 226: a channel's own Jenny settings (services/host/team-chat-jenny-prefs.js), at least one of the three.
   'team.chat.jenny_prefs': { ...object({ channel_id: channelId, model: { anyOf: [{ type: 'null' }, printable(256)] },
     reasoning_effort: { anyOf: [{ type: 'null' }, { enum: ['default', 'low', 'medium', 'high'] }] }, read_files: { type: 'boolean' } },
@@ -567,7 +573,7 @@ const WITHOUT_SESSION = new Set([
   'team.chat.channel_archive', 'team.chat.channel_delete', 'team.chat.psub_create', 'team.chat.promote_to_conversation',
   'team.project.settings.get', 'team.project.settings.set', 'team.execution.status', 'team.execution.set', 'team.project.execution.set', 'team.project.env.prepare', 'team.project.brief.get', 'team.project.decisions.list',
   'team.project.brief.set', 'team.project.decisions.add', 'team.project.decisions.update', 'team.project.decisions.archive',
-  'team.project.decisions.delete', 'team.project.decisions.restore', 'team.chat.catch_up', 'team.chat.catch_up_cancel', 'team.chat.jenny_prefs', 'team.chat.brief_get', 'team.chat.brief_set',
+  'team.project.decisions.delete', 'team.project.decisions.restore', 'team.chat.catch_up', 'team.chat.catch_up_cancel', 'team.chat.ask_jenny', 'team.chat.jenny_prefs', 'team.chat.brief_get', 'team.chat.brief_set',
   'team.chat.brief_run', 'team.project.create', 'team.project.rename', 'team.project.members.list',
   'team.project.members.add', 'team.project.members.setRole', 'team.project.members.remove', 'team.project.leave',
   'team.project.unjoined', 'team.project.join', 'team.project.delete', 'team.project.audit.read', 'team.node.register',

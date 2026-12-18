@@ -55,21 +55,27 @@ function fileAccessHandlers({ toolPermissionStore, backendService, pickFile }) {
   };
   const unavailable = () => refusal('unavailable', 'File access rules are unavailable in this window.');
   // Targets main offered to the renderer and that Save may take: the latest pick, recent removals.
-  // Each is `<kind>:<path>`, so a path picked as a file is never saved as a folder rule.
+  // Each is `<project>:<kind>:<path>`, so a path picked as a file is never saved as a folder rule.
   const offered = [];
-  const offer = (kind, target) => {
-    const key = `${kind}:${target}`;
+  const offer = (projectId, kind, target) => {
+    const key = `${projectId}:${kind}:${target}`;
     offered.splice(0, offered.length, ...offered.filter((entry) => entry !== key).slice(-15), key);
   };
   const kindOf = (request) => (request?.kind === 'folder' ? 'folder' : 'file');
   return {
-    'tools.listFileAccessRules': (_, request) => {
+    'tools.listFileAccessRules': async (_, request) => {
       const store = rules();
       if (!store) return unavailable();
       try {
         const authority = captureProject(trimmedId(request?.projectId));
-        return { ok: true, revision: store.revision, read_only_reason: store.readOnlyReason,
-          rules: store.list(authority.project_id, { rootPaths: [authority.root_path], rootId: authority.root_id }) };
+        // Capture revision and readOnlyReason with the same snapshot listAsync inspects so a
+        // concurrent mutation while disk probes are in flight still trips stale_revision.
+        const revision = store.revision;
+        const readOnlyReason = store.readOnlyReason;
+        const list = typeof store.listAsync === 'function'
+          ? await store.listAsync(authority.project_id, { rootPaths: [authority.root_path], rootId: authority.root_id })
+          : store.list(authority.project_id, { rootPaths: [authority.root_path], rootId: authority.root_id });
+        return { ok: true, revision, read_only_reason: readOnlyReason, rules: list };
       } catch (error) {
         return fromError(error);
       }
@@ -78,10 +84,12 @@ function fileAccessHandlers({ toolPermissionStore, backendService, pickFile }) {
       if (!rules() || typeof pickFile !== 'function') return unavailable();
       const kind = kindOf(request);
       try {
+        const projectId = trimmedId(request?.projectId);
+        captureProject(projectId);
         const picked = await pickFile({ properties: [kind === 'folder' ? 'openDirectory' : 'openFile', 'dontAddToRecent'] });
         const chosen = Array.isArray(picked?.filePaths) ? picked.filePaths[0] : '';
         if (picked?.canceled || typeof chosen !== 'string' || !chosen) return { ok: false, cancelled: true };
-        offer(kind, chosen);
+        offer(projectId, kind, chosen);
         return { ok: true, kind, path: chosen, name: require('node:path').basename(chosen) || chosen };
       } catch (error) {
         return fromError(error);
@@ -91,16 +99,19 @@ function fileAccessHandlers({ toolPermissionStore, backendService, pickFile }) {
       const store = rules();
       if (!store) return unavailable();
       const kind = kindOf(request);
-      if (typeof request?.path !== 'string' || !offered.includes(`${kind}:${request.path}`)) {
+      const projectId = trimmedId(request?.projectId);
+      const index = typeof request?.path === 'string' ? offered.indexOf(`${projectId}:${kind}:${request.path}`) : -1;
+      if (index < 0) {
         return refusal('not_offered', 'Choose it with Add… first.');
       }
       try {
         const rule = store.save({
-          authority: captureProject(trimmedId(request?.projectId)),
+          authority: captureProject(projectId),
           targetPath: request?.path,
           kind,
           expectedRevision: request?.expectedRevision,
         });
+        offered.splice(index, 1);
         return { ok: true, revision: store.revision, rule };
       } catch (error) {
         return fromError(error);
@@ -111,7 +122,7 @@ function fileAccessHandlers({ toolPermissionStore, backendService, pickFile }) {
       if (!store) return unavailable();
       try {
         const rule = store.remove({ id: trimmedId(request?.id), expectedRevision: request?.expectedRevision });
-        offer(rule.kind, rule.path);
+        offer(rule.project_id, rule.kind, rule.path);
         return { ok: true, revision: store.revision, removed: true, rule };
       } catch (error) {
         return fromError(error);

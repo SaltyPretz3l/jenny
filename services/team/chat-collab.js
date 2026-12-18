@@ -150,6 +150,9 @@ function checkedCatchUp(event) {
 // A Catch me up's answer: the id its frames will carry.
 const caughtUp = (reply) => (isCatchUpId(reply.catch_up_id) ? { ok: true, catch_up_id: reply.catch_up_id } : invalid());
 const cancelledRecap = (reply) => (typeof reply.cancelled === 'boolean' ? { ok: true, cancelled: reply.cancelled } : invalid());
+// Row 259 F13: Send an existing channel/thread message to Jenny -> { ok, message_id, root_id }.
+const jennyAsked = (reply, params) => (isMessageId(reply.message_id) && reply.message_id === params.message_id
+  && isMessageId(reply.root_id) ? { ok: true, message_id: reply.message_id, root_id: reply.root_id } : invalid());
 // Row 226: the channel's settings as the host stored them, and the revision of that change.
 const jennySet = (reply) => (Number.isSafeInteger(reply.rev) && reply.rev >= 0 && isJennySettings(reply.jenny)
   ? { ok: true, rev: reply.rev, jenny: { ...reply.jenny } } : invalid());
@@ -196,6 +199,7 @@ function createChatCollab({ cache, ready, direct, resync }) {
       chatPromote: (value) => run('team.chat.promote_to_conversation', value, promoted),
       chatCatchUp: (value) => run('team.chat.catch_up', value, caughtUp),
       chatCatchUpCancel: (value) => run('team.chat.catch_up_cancel', value, cancelledRecap),
+      chatAskJenny: (value) => run('team.chat.ask_jenny', value, jennyAsked),
       chatJennyPrefs: (value) => run('team.chat.jenny_prefs', value, jennySet),
       chatBriefGet: (value) => run('team.chat.brief_get', value, briefGot),
       chatBriefSet: (value) => run('team.chat.brief_set', value, briefSaved),

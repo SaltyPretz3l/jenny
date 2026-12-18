@@ -16,16 +16,25 @@
 // replaces the file in place keeps it readable (owner, 2026-12-15).
 
 const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { FileJsonStore } = require('../backend/file-json-store');
 const { isPlainObject } = require('../value-utils');
 const { normalizeProjectId } = require('../projects/project-schema');
+const {
+  MAX_PATH_CHARS,
+  expandHome,
+  foldFor,
+  hasJennyProfileMarkerBetween,
+  hasJennyProfileMarkerBetweenAsync,
+  inspectExternalTarget,
+  inspectExternalTargetAsync,
+  isSameOrWithin,
+  pathApi,
+  refusalMessage,
+} = require('./file-access-target');
 
 const FILE_ACCESS_SCHEMA_VERSION = 1;
 const MAX_FILE_ACCESS_RULES = 200;
-const MAX_PATH_CHARS = 4096;
 const RULE_KEYS = Object.freeze(['created_at', 'id', 'kind', 'path', 'project_id', 'root_id']);
 const DOCUMENT_KEYS = Object.freeze(['revision', 'rules', 'schema_version']);
 const RULE_ID_RE = /^far_[0-9a-f]{32}$/u;
@@ -43,64 +52,6 @@ class FileAccessRuleError extends Error {
 function hasExactKeys(value, keys) {
   const own = Object.keys(value).sort();
   return own.length === keys.length && own.every((key, index) => key === keys[index]);
-}
-
-function foldFor(platform) {
-  return platform === 'win32' ? (value) => value.toLowerCase() : (value) => value;
-}
-
-function pathApi(platform) {
-  return platform === 'win32' ? path.win32 : path.posix;
-}
-
-// Is `candidate` the root itself or inside it (by whole path components)?
-function isSameOrWithin(candidate, root, platform) {
-  const api = pathApi(platform);
-  // A relative or drive-relative spelling (`D:Ref`) is never inside anything.
-  if (!root || !api.isAbsolute(candidate)) return false;
-  const fold = foldFor(platform);
-  const relative = api.relative(fold(api.resolve(root)), fold(api.resolve(candidate)));
-  // `..notes.txt` is a name inside the root; only `..` itself or `..` plus a separator leaves it.
-  return relative === '' || (relative !== '..' && !relative.startsWith(`..${api.sep}`) && !api.isAbsolute(relative));
-}
-
-// `~`, `~/x` and `~\\x` name the user's home folder, as the sidecar reads them (desktop only).
-function expandHome(rawPath, homeDir = os.homedir()) {
-  if (typeof rawPath !== 'string' || !/^~(?:$|[\\/])/u.test(rawPath) || !homeDir) return rawPath;
-  return homeDir + rawPath.slice(1);
-}
-
-// The one target check, used when a rule is saved, when Settings lists it and on every read.
-// `kind` is 'file' or 'folder'. Returns { ok: true, path } with the real path, or { ok: false, reason }.
-function inspectExternalTarget(rawPath, {
-  kind = 'file', rootPaths = [], fsImpl = fs, platform = process.platform,
-} = {}) {
-  if (typeof rawPath !== 'string' || !rawPath || rawPath.length > MAX_PATH_CHARS || rawPath.includes('\0')) {
-    return { ok: false, reason: 'invalid_path' };
-  }
-  const api = pathApi(platform);
-  if (!api.isAbsolute(rawPath)) return { ok: false, reason: 'not_absolute' };
-  // UNC shares and device namespaces (\\server\share, \\?\, \\.\) are refused on Windows.
-  if (platform === 'win32' && /^[\\/]{2}/u.test(rawPath)) return { ok: false, reason: 'network_or_device_path' };
-  const normalized = api.resolve(rawPath);
-  if (rootPaths.some((root) => isSameOrWithin(normalized, root, platform))) return { ok: false, reason: 'inside_project' };
-  // A whole drive or filesystem root is not one folder of reference material.
-  if (kind === 'folder' && api.parse(normalized).root === normalized) return { ok: false, reason: 'too_broad' };
-  let real;
-  let status;
-  try {
-    real = fsImpl.realpathSync.native(normalized);
-    status = fsImpl.lstatSync(real);
-  } catch (error) {
-    return { ok: false, reason: error?.code === 'ENOENT' ? 'not_found' : 'unreadable' };
-  }
-  // A link or junction anywhere on the path resolves elsewhere: refused, not followed.
-  const fold = foldFor(platform);
-  if (fold(real) !== fold(normalized)) return { ok: false, reason: 'link_in_path' };
-  // The real path equals `normalized`, which was already checked against the roots above.
-  const plain = kind === 'folder' ? status.isDirectory() : status.isFile();
-  if (status.isSymbolicLink() || !plain) return { ok: false, reason: kind === 'folder' ? 'not_folder' : 'not_regular_file' };
-  return { ok: true, path: real };
 }
 
 function validRule(value) {
@@ -139,10 +90,12 @@ function displayName(rulePath, platform) {
 }
 
 class FileAccessRuleStore {
-  constructor(filePath, { logger = null, fsImpl = fs, platform = process.platform } = {}) {
+  constructor(filePath, { homeDir, userDataPath, appDataPath, localAppDataPath, logger = null, fsImpl = fs, fsPromises = null, platform = process.platform } = {}) {
     this._logger = typeof logger === 'function' ? logger : null;
     this._fs = fsImpl;
+    this._fsPromises = fsPromises;
     this._platform = platform;
+    this._protected = { homeDir, userDataPath, appDataPath, localAppDataPath };
     this._fold = foldFor(platform);
     this._store = new FileJsonStore(filePath, { logger: this._logger });
     this._document = emptyDocument();
@@ -174,8 +127,17 @@ class FileAccessRuleStore {
     return this._document.rules.filter((rule) => rule.project_id === projectId);
   }
 
-  _inspect(rule, rootPaths) {
-    return inspectExternalTarget(rule.path, { kind: rule.kind, rootPaths, fsImpl: this._fs, platform: this._platform });
+  _inspect(rule, rootPaths, { scanChildren = true } = {}) {
+    return inspectExternalTarget(rule.path, {
+      kind: rule.kind, rootPaths, ...this._protected, fsImpl: this._fs, platform: this._platform, scanChildren,
+    });
+  }
+
+  _inspectAsync(rule, rootPaths, { scanChildren = true } = {}) {
+    return inspectExternalTargetAsync(rule.path, {
+      kind: rule.kind, rootPaths, ...this._protected, fsImpl: this._fs, fsPromises: this._fsPromises,
+      platform: this._platform, scanChildren,
+    });
   }
 
   // Does `rule` name `target` (a file rule) or hold it (a folder rule)? Lexical, by whole components.
@@ -213,6 +175,30 @@ class FileAccessRuleStore {
     }));
   }
 
+  async listAsync(projectId, { rootPaths = [], rootId = '' } = {}) {
+    const rules = this._rulesFor(projectId);
+    const out = new Array(rules.length);
+    const concurrency = Math.min(4, rules.length);
+    let nextIndex = 0;
+    const worker = async () => {
+      while (nextIndex < rules.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        const rule = rules[index];
+        out[index] = {
+          id: rule.id,
+          kind: rule.kind,
+          path: rule.path,
+          name: displayName(rule.path, this._platform),
+          status: rootId && rule.root_id !== rootId ? 'folder_changed'
+            : (await this._inspectAsync(rule, rootPaths)).ok ? 'ok' : 'needs_review',
+        };
+      }
+    };
+    await Promise.all(Array.from({ length: concurrency }, worker));
+    return out;
+  }
+
   // `authority` is the project's captured authority (project_id, root_id, root_path).
   // `kind` is 'file' or 'folder'. A target that a rule of this project already names or holds is not saved
   // again: the error carries that rule.
@@ -222,11 +208,11 @@ class FileAccessRuleStore {
     }
     if (!RULE_KINDS.includes(kind)) throw new FileAccessRuleError('invalid_target', 'Unknown rule kind.');
     const target = inspectExternalTarget(targetPath, {
-      kind, rootPaths: [authority.root_path], fsImpl: this._fs, platform: this._platform,
+      kind, rootPaths: [authority.root_path], ...this._protected, fsImpl: this._fs, platform: this._platform,
     });
     if (!target.ok) {
       const code = target.reason === 'inside_project' || target.reason === 'too_broad' ? target.reason : 'invalid_target';
-      throw new FileAccessRuleError(code, `The ${kind} cannot be allowed (${target.reason}).`);
+      throw new FileAccessRuleError(code, refusalMessage(kind, target.reason));
     }
     const existing = this._rulesFor(authority.project_id)
       .find((rule) => rule.root_id === authority.root_id && this._covers(rule, target.path));
@@ -266,26 +252,77 @@ class FileAccessRuleStore {
   // must not reach into through a rule (the project folder and the chat's own root). `kinds` are the rule
   // kinds the calling tool may use: a listing or a search is covered only by a folder rule. A file rule is
   // answered with the file's real path; a folder rule with the folder's, and the sidecar checks the rest.
-  findCovering({ projectAuthority, requestedPath, rootPaths = [], kinds = RULE_KINDS }) {
+  _coveringCandidates({ projectAuthority, requestedPath, rootPaths = [], kinds = RULE_KINDS }) {
     if (this._readOnlyReason || !projectAuthority?.project_id || !projectAuthority.root_id) {
-      return { rule: null, reason: this._readOnlyReason ? 'rules_unavailable' : 'project_unbound' };
+      return { early: { rule: null, reason: this._readOnlyReason ? 'rules_unavailable' : 'project_unbound' } };
     }
     const roots = [projectAuthority.root_path, ...rootPaths].filter(Boolean);
     const api = pathApi(this._platform);
     if (typeof requestedPath !== 'string' || !requestedPath || !api.isAbsolute(requestedPath)) {
-      return { rule: null, reason: 'not_absolute' };
+      return { early: { rule: null, reason: 'not_absolute' } };
     }
     const wanted = api.resolve(requestedPath);
-    if (roots.some((root) => isSameOrWithin(wanted, root, this._platform))) return { rule: null, reason: 'inside_project' };
+    if (roots.some((root) => isSameOrWithin(wanted, root, this._platform))) {
+      return { early: { rule: null, reason: 'inside_project' } };
+    }
     const candidates = this._rulesFor(projectAuthority.project_id)
       .filter((entry) => entry.root_id === projectAuthority.root_id && kinds.includes(entry.kind)
         && this._covers(entry, wanted))
       // Every candidate is `wanted` or holds it, so the longest path is the most specific.
       .sort((left, right) => right.path.length - left.path.length);
+    return { candidates, roots, wanted };
+  }
+
+  findCovering(options) {
+    const resolved = this._coveringCandidates(options);
+    if (resolved.early) return resolved.early;
     let reason = 'no_rule';
-    for (const rule of candidates) {
-      const target = this._inspect(rule, roots);
-      if (target.ok) return { rule: { ...rule }, path: target.path, kind: rule.kind, reason: 'rule_matched' };
+    for (const rule of resolved.candidates) {
+      const target = this._inspect(rule, resolved.roots, { scanChildren: false });
+      if (target.ok) {
+        if (rule.kind === 'folder' && hasJennyProfileMarkerBetween(resolved.wanted, target.path, {
+          platform: this._platform, fsImpl: this._fs,
+        })) {
+          reason = 'too_broad';
+          continue;
+        }
+        return { rule: { ...rule }, path: target.path, kind: rule.kind, reason: 'rule_matched' };
+      }
+      reason = target.reason;
+    }
+    return { rule: null, reason };
+  }
+
+  _ruleStillActive(rule) {
+    return !this._readOnlyReason && this._document.rules.some((entry) => (
+      entry.id === rule.id
+      && entry.project_id === rule.project_id
+      && entry.root_id === rule.root_id
+      && entry.kind === rule.kind
+      && entry.path === rule.path
+    ));
+  }
+
+  async findCoveringAsync(options) {
+    const resolved = this._coveringCandidates(options);
+    if (resolved.early) return resolved.early;
+    let reason = 'no_rule';
+    for (const rule of resolved.candidates) {
+      const target = await this._inspectAsync(rule, resolved.roots, { scanChildren: false });
+      if (target.ok) {
+        if (rule.kind === 'folder' && await hasJennyProfileMarkerBetweenAsync(resolved.wanted, target.path, {
+          platform: this._platform, fsImpl: this._fs, fsPromises: this._fsPromises,
+        })) {
+          reason = 'too_broad';
+          continue;
+        }
+        // Re-verify after async disk inspection: a rule removed while the probe was in flight never grants.
+        if (this._ruleStillActive(rule)) {
+          return { rule: { ...rule }, path: target.path, kind: rule.kind, reason: 'rule_matched' };
+        }
+        reason = this._readOnlyReason ? 'rules_unavailable' : 'rule_revoked';
+        continue;
+      }
       reason = target.reason;
     }
     return { rule: null, reason };
@@ -299,5 +336,6 @@ module.exports = {
   MAX_FILE_ACCESS_RULES,
   expandHome,
   inspectExternalTarget,
+  inspectExternalTargetAsync,
   isSameOrWithin,
 };

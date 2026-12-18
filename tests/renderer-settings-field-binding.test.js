@@ -541,3 +541,30 @@ test('row 193 C5: Language is restart-required, so its row shows Restart to appl
   restartList.track(language.id, 'Language', 'en', 'en');
   assert.equal(paint().querySelector('.settings-field-tag'), null, 'reverting clears the tag');
 });
+
+test('row 202 S2: committed edits and reverts record before/after and who; failed writes and no-ops do not', async (t) => {
+  const recorded = [];
+  const prevShell = globalThis.jennyShell;
+  globalThis.jennyShell = { settingsChangeLog: { record: (entry) => { recorded.push(entry); return Promise.resolve({ ok: true }); } } };
+  const h = harness({ initial: { count: 4, nested: { flag: true } } });
+  t.after(() => { h.dispose(); globalThis.jennyShell = prevShell; });
+
+  h.change(D.count, '7');
+  await flush();
+  assert.deepEqual(recorded, [{ settingId: D.count.id, before: 4, after: 7, who: 'you' }]);
+
+  h.click('[data-setting-revert="bindTestCount"]');
+  await flush();
+  assert.deepEqual(recorded[1], { settingId: D.count.id, before: 7, after: 4, who: 'reset' });
+
+  // No-op does not record.
+  h.change(D.count, '4');
+  await flush();
+  assert.equal(recorded.length, 2);
+
+  // Refused write does not record.
+  h.setMode('reject');
+  h.toggle('bindTestFlag', false);
+  await flush();
+  assert.equal(recorded.length, 2);
+});

@@ -211,3 +211,125 @@ def test_the_null_device_is_not_a_path(root: Path, command: str, windows: bool, 
 
 def test_another_shells_null_device_is_an_ordinary_path(root: Path) -> None:
     assert find_out_of_root_argument("type /dev/null", root=str(root), windows=True) == "/dev/null"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat .env",
+        "head .env",
+        "type .env",
+        "grep -r KEY .env",
+        "cat config/private.key",
+        "cat .aws/credentials",
+        "cat .codex/auth.json",
+        "git show HEAD:.env",
+        "cd .aws && cat notes.txt",
+    ],
+)
+def test_jb068_sensitive_paths_escalate_allowed_commands_to_approval(
+    root: Path, command: str
+) -> None:
+    from sidecar.ai.tools.builtins.shell_path_scope import escalate_out_of_root
+    from sidecar.ai.tools.builtins.shell_security import CommandVerdict, classify_command
+
+    verdict = escalate_out_of_root(
+        classify_command(command), root=str(root), cwd=None, powershell=False
+    )
+    assert verdict.verdict is CommandVerdict.NEEDS_APPROVAL
+    assert "sensitive path" in verdict.reason
+
+
+def test_jb068_ordinary_in_root_reads_remain_allowed(root: Path) -> None:
+    from sidecar.ai.tools.builtins.shell_path_scope import escalate_out_of_root
+    from sidecar.ai.tools.builtins.shell_security import CommandVerdict, classify_command
+
+    for command in (
+        "cat README.md",
+        "grep -r hello src/app.py",
+        "git status",
+        # JB-098: core tier applies inside the workspace (never broad/external tier).
+        "cat locales/en/auth.json",
+        "cat src/.config/app.json",
+        "cat docs/secret-santa.md",
+        "grep x tests/test_credentials.py",
+    ):
+        verdict = escalate_out_of_root(
+            classify_command(command), root=str(root), cwd=None, powershell=False
+        )
+        assert verdict.verdict is CommandVerdict.ALLOWED, command
+
+
+def test_jb068_wildcard_matching_sensitive_file_escalates_while_code_glob_stays_allowed(
+    root: Path,
+) -> None:
+    from sidecar.ai.tools.builtins.shell_path_scope import escalate_out_of_root
+    from sidecar.ai.tools.builtins.shell_security import CommandVerdict, classify_command
+
+    (root / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    (root / "config").mkdir(exist_ok=True)
+    (root / "config" / "server.key").write_text("k: v\n", encoding="utf-8")
+    (root / "README.md").write_text("hi\n", encoding="utf-8")
+    for command in ("cat .en*", "head .en?", "cat config/ser*"):
+        verdict = escalate_out_of_root(
+            classify_command(command), root=str(root), cwd=None, powershell=False
+        )
+        assert verdict.verdict is CommandVerdict.NEEDS_APPROVAL, command
+    allowed = escalate_out_of_root(
+        classify_command("cat *.md"), root=str(root), cwd=None, powershell=False
+    )
+    assert allowed.verdict is CommandVerdict.ALLOWED
+
+
+def test_jb094_directory_implicit_windows_glob_and_quote_split_bypasses_escalate(
+    root: Path,
+) -> None:
+    from sidecar.ai.tools.builtins.shell_path_scope import find_sensitive_argument
+    from sidecar.ai.tools.builtins.shell_security import CommandVerdict
+    from sidecar.ai.tools.read_only_command_grant import (
+        READ_ONLY_SENSITIVE_PATH_REFUSAL,
+        read_only_command_refusal,
+    )
+
+    (root / ".env").write_text("KEY=secret\n", encoding="utf-8")
+    (root / "sub").mkdir(exist_ok=True)
+    (root / "sub" / ".env").write_text("KEY=subsecret\n", encoding="utf-8")
+    (root / "src" / "app.py").write_text("print('ok')\n", encoding="utf-8")
+
+    # Directory, value-flag, recursive-glob, and implicit operands when .env exists.
+    for command in (
+        "grep -r KEY .",
+        "grep -r KEY",
+        "grep -r -e KEY",
+        "rg -uu KEY",
+        "rg --hidden -e KEY",
+        "rg --hidden -m 5 KEY",
+        "grep -r KEY *",
+        "findstr /s KEY *",
+    ):
+        assert find_sensitive_argument(command, root=str(root), windows=True) is not None, command
+    # Windows cmd.exe glob matches dotfiles; quote/escape splitting unquotes to .env.
+    assert find_sensitive_argument("type *env", root=str(root), windows=True) is not None
+    assert find_sensitive_argument("type *", root=str(root), windows=True) is not None
+    assert find_sensitive_argument('cat ".e"nv', root=str(root), windows=True) is not None
+    assert find_sensitive_argument("cat '.e'nv", root=str(root), windows=False) is not None
+    assert find_sensitive_argument(r"cat \.env", root=str(root), windows=False) is not None
+
+    # Review finding 1: quote-joined out-of-root paths must still be caught by find_out_of_root_argument.
+    assert find_out_of_root_argument('cat "/etc"/passwd', root=str(root), windows=False) is not None
+    assert find_out_of_root_argument('cat ".."/secret', root=str(root), windows=False) is not None
+    assert (
+        find_out_of_root_argument('type "C:"\\Windows\\win.ini', root=str(root), windows=True)
+        is not None
+    )
+
+    # Clean subdirectories and default rg (which skips dotfiles) stay allowed.
+    assert find_sensitive_argument("grep -r KEY src", root=str(root), windows=True) is None
+    assert find_sensitive_argument("rg KEY", root=str(root), windows=True) is None
+
+    # JB-098: read-only mode explains sensitive-path refusal accurately.
+    refusal = read_only_command_refusal(
+        CommandVerdict.NEEDS_APPROVAL, reason="argument references a sensitive path: .env"
+    )
+    assert refusal == READ_ONLY_SENSITIVE_PATH_REFUSAL
+    assert "change files or run programs" not in refusal

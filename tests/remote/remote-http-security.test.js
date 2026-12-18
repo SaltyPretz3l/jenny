@@ -373,11 +373,9 @@ test('uploads are raw, capped per kind and owned by the device', async (t) => {
   assert.equal(badKind.status, 400);
   const empty = await call(ctx.port, { method: 'POST', path: `${API}/assets/upload`, headers, body: Buffer.alloc(0) });
   assert.equal(empty.status, 400);
-  const tooBig = await call(ctx.port, {
-    method: 'POST', path: `${API}/assets/upload`,
-    headers: { ...headers, 'x-jenny-asset-kind': 'file', 'Content-Length': REMOTE_LIMITS.UPLOAD_FILE_MAX_BYTES + 1 },
-  }).catch(() => ({ status: 413 }));
-  assert.equal(tooBig.status, 413);
+  const tooBig = await answerBeforeBody(ctx.port, { ...headers, 'x-jenny-asset-kind': 'file' },
+    REMOTE_LIMITS.UPLOAD_FILE_MAX_BYTES + 1);
+  assert.deepEqual(tooBig, { status: 413, connection: 'close' });
 
   const read = await call(ctx.port, { path: `${API}/assets/${stored.json.data.asset_id}`, headers: { Cookie: session.cookie } });
   assert.equal(read.status, 200);

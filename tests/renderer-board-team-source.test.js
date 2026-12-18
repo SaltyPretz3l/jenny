@@ -466,7 +466,7 @@ test('the page: picking a team project lists and opens its boards through the te
   h.calls.length = 0;
   h.page.pickProject(null);
   await flush();
-  assert.deepEqual([h.names(), h.page.getProjectId(), h.page.getTeamSource(), h.calls, h.listeners.size], [['Mine', 'Unseen'], 'project_alpha', null, [['boardClose', at(2)]], 0]);
+  assert.deepEqual([h.names(), h.page.getProjectId(), h.page.getTeamSource(), h.calls, h.listeners.size], [['Unseen', 'Mine'], 'project_alpha', null, [['boardClose', at(2)]], 0]);
 });
 
 test('the page: a reader sees a team board view-only, an unreadable one says why with nothing to press, and leaving the page closes the board', async (t) => {

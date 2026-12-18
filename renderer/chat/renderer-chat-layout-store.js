@@ -37,15 +37,15 @@
   const CLASS_MIN = Object.freeze({ compact: 280, wide: 320 });
   // The permanent detail views a record may name as the one last open, with their width class.
   const VIEW_CLASS = Object.freeze({
-    artifacts: 'wide', changes: 'wide', project: 'compact', runs: 'compact', terminal: 'wide', 'live-view': 'wide',
+    artifacts: 'wide', changes: 'wide', project: 'compact', runs: 'compact', helpers: 'compact', terminal: 'wide', 'live-view': 'wide',
   });
   const FALLBACK_VIEW = 'artifacts';
   // Rows 190 and 204: Session was one of the drawer's views, and the one an unknown view fell back to.
   const OLD_VIEW_CLASS = Object.freeze(Object.assign({ session: 'compact' }, VIEW_CLASS));
-  const HIDEABLE = Object.freeze(['runs', 'terminal', 'live-view']);
+  const HIDEABLE = Object.freeze(['runs', 'helpers', 'terminal', 'live-view']);
 
-  // Row 195: Tasks and Notes became one Project view, Helpers and Background tasks one Runs view.
-  const RENAMED_VIEWS = Object.freeze({ tasks: 'project', notes: 'project', helpers: 'runs', background: 'runs' });
+  // Row 195: Tasks and Notes became one Project view; Background tasks became Runs. Helpers is its own right-rail view.
+  const RENAMED_VIEWS = Object.freeze({ tasks: 'project', notes: 'project', background: 'runs' });
   const renamed = (id) => (Object.prototype.hasOwnProperty.call(RENAMED_VIEWS, id) ? RENAMED_VIEWS[id] : id);
   const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
   const isObj = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);

@@ -581,7 +581,7 @@ test('a settled turn without steps says its finished words and Details on one li
   assert.equal(dom.querySelector('.team-live-line'), null);
 });
 
-test('a turn with steps: the heading folds its lines, Details sits beside it; the running turn\u2019s lines are open', () => {
+test('a turn with steps: the heading folds its lines, Details sits beside it; a running turn uses a compact single live heading collapsed by default', () => {
   const settled = lineOf();
   const head = settled.dom.querySelector('.team-turn-line > button.team-steps__head[data-project-action="steps-toggle"]');
   assert.deepEqual([head.getAttribute('aria-expanded'), head.dataset.turnId, head.textContent.trim().length > 0], ['false', TURN, true]);
@@ -594,6 +594,7 @@ test('a turn with steps: the heading folds its lines, Details sits beside it; th
   const step = opened.querySelector('.team-steps__body:not([hidden]) .team-step .tool-call-row-header > button.tool-call-row-toggle[data-project-action="turn-step"]');
   assert.deepEqual([step.dataset.turnId, step.dataset.stepId, step.querySelector('.tool-call-name').textContent, step.querySelector('.team-step__path').textContent], [TURN, 'call_u', 'Read', 'index.html']);
   const running = lineOf({ stream: liveStream({ tools: [{ id: 'call_u', name: 'read_file', state: 'running' }] }) }).dom;
-  assert.equal(running.querySelector('.team-steps__head').getAttribute('aria-expanded'), 'true');
-  assert.ok(running.querySelector('.team-live-line[data-state="live"]'));
+  assert.equal(running.querySelector('.team-steps__head').getAttribute('aria-expanded'), 'false', 'running turn starts compact/collapsed (D2 A)');
+  assert.ok(running.querySelector('.team-turn-line--live[data-state="live"]'), 'single compact live work heading');
+  assert.equal(running.querySelector('.team-live-line'), null, 'no duplicate status bar while running tools');
 });

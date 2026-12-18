@@ -996,7 +996,7 @@ def test_context_builder_renders_availability_conditioned_delegation_contract(tm
         ],
     )
 
-    assert "## Read-only Delegation" in prompt
+    assert "## Delegation" in prompt
     assert "one context-heavy read-only investigation" in prompt
     assert "The harness owns child budgets, permissions" in prompt
     assert "`tool_observed` evidence as tool provenance" in prompt
@@ -1020,7 +1020,7 @@ def test_context_builder_omits_delegation_contract_when_tools_are_unavailable(tm
         ],
     )
 
-    assert "## Read-only Delegation" not in prompt
+    assert "## Delegation" not in prompt
 
 
 def test_context_builder_reports_requested_worktree_tools_as_tool_ids(tmp_path) -> None:

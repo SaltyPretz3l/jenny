@@ -711,13 +711,13 @@
 
 .inv-tooltip {
   position: fixed;
-  z-index: var(--z-popover);
-  max-width: 240px;
-  padding: var(--space-2) var(--space-4);
-  border-radius: var(--radius-sm);
-  background: var(--surface-popover-background);
-  border: 1px solid var(--border-default);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  z-index: var(--z-tooltip);
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 6px 10px;
+  border-radius: var(--radius-base);
+  background: var(--surface-tooltip-background);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-elevation-2);
   color: var(--text-primary);
   font-family: var(--font-family-body);
   font-size: var(--font-size-caption);

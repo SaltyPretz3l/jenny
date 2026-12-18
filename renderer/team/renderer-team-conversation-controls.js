@@ -37,7 +37,8 @@
   const inv = () => globalThis.inventory || {};
   const chipOf = (o) => (inv().chip || require('../inventory/chip'))(o);
   const popoverOf = (o) => (inv().popover || require('../inventory/popover'))(o);
-  const toggleOf = (o) => (inv().toggleSwitch || require('../inventory/toggle-switch').toggleSwitch)(o);
+  const toggleApi = () => (inv().toggleSwitch && typeof inv().toggleSwitch.setChecked === 'function' ? inv().toggleSwitch : require('../inventory/toggle-switch'));
+  const toggleOf = (o) => (typeof toggleApi() === 'function' ? toggleApi() : toggleApi().toggleSwitch)(o);
   const buttonOf = (o) => (inv().actionButton || require('../inventory/action-button'))(o);
   const segmentedOf = () => inv().segmentedControl || require('../inventory/segmented-control');
 
@@ -329,12 +330,25 @@
     // ---------------------------------------------------------- opening, closing, writing
 
     // A click outside this view's two controls closes its open popover (the focus stays where it was clicked); a click in
-    // another view's controls (the Board can hold more than one) closes it too.
+    // another view's controls (the Board can hold more than one) or in sibling chips (Plan, Board) closes it too.
     const away = (event) => {
       const t = event.target;
-      // A node the redraw just replaced (the chip that opened it) is no longer in any view: that click is this view's own.
-      if (t && t.closest && (!t.closest('.team-conv-ctl') || (t.isConnected && !o.root.contains(t)))) close(false);
+      if (t && t.closest && (!t.closest('.team-conv-ctl--tools, .team-conv-ctl--model') || (t.isConnected && !o.root.contains(t)))) close(false);
     };
+    // Keep a live Thinking segmented control in sync with the host's state (e.g. after a rejected or busy click).
+    function syncEffort() {
+      if (open !== 'model') return;
+      const pop = byId(ids.model);
+      const seg = pop && pop.querySelector('[data-inv-segmented="' + EFFORT_ID + '"]');
+      if (seg && segmentedOf().sync) segmentedOf().sync(seg, view().effort);
+    }
+    // Write a toolbar container's HTML while keeping any currently open Tools/Model control and its popover attached in place.
+    const barPatcher = () => (globalThis.rendererTeamComposerBar || (typeof require === 'function' ? require('./renderer-team-composer-bar') : null));
+    function writeSlot(container, html) {
+      const api = barPatcher();
+      if (api && typeof api.patchControlSlot === 'function') api.patchControlSlot(container, html, { open, doc, toggleApi: toggleApi(), segmentedApi: segmentedOf() });
+      else if (container) container.innerHTML = html;
+    }
     // The model menu's height limit, as in the local composer (menuRoomWatcher). It is kept on the view's root, because
     // the menu itself is written again with every redraw.
     const watchRoom = (globalThis.rendererComposerModelPickerUtils || require('../chat/renderer-composer-model-picker-utils'))
@@ -368,10 +382,12 @@
       }
       o.root.style.removeProperty(LIFT_PROPERTY);
     }
-    // The Thinking row has already selected and slid; the host is told.
+    // The Thinking row has already selected and slid; the host is told (or synced back if locked).
     function onEffort(event) {
       const d = event.detail;
-      if (d && d.id === EFFORT_ID && event.target.closest('.inv-popover') && view().locked !== true) void apply({ reasoning_effort: d.value });
+      if (!d || d.id !== EFFORT_ID || !event.target.closest('.inv-popover')) return;
+      if (view().locked === true) { syncEffort(); return; }
+      void apply({ reasoning_effort: d.value });
     }
     function toggle(kind) {
       if (open === kind) { close(true); return; }
@@ -386,16 +402,18 @@
       liftModel(kind === 'model');
       watchRoom(kind === 'model');
       const pop = byId(kind === 'tools' ? ids.tools : ids.model);
-      const first = pop ? pop.querySelector('.composer-model-picker-option.is-active:not([disabled]), button:not([disabled])') || pop : null;
+      const first = pop ? pop.querySelector('.composer-model-picker-option.is-active:not([disabled])')
+        || pop.querySelector('button[role="switch"]:not([disabled])')
+        || pop.querySelector('button:not([disabled])') || pop : null;
       if (first) first.focus({ preventScroll: true });
     }
 
     // The host's answer decides: a refusal says why in the box's note line and changes nothing here.
     async function apply(patch) {
       const v = view();
-      if (v.locked || o.busy()) return;
+      if (v.locked || o.busy()) { if (Object.hasOwn(patch, 'reasoning_effort')) syncEffort(); return; }
       const answer = await o.change(patch);
-      if (!answer || !answer.ok) return;
+      if (!answer || !answer.ok) { if (Object.hasOwn(patch, 'reasoning_effort')) syncEffort(); return; }
       const base = o.session();
       if (!base) return;
       const prev = overlay && overlay.base === base ? overlay.patch : {};
@@ -422,7 +440,8 @@
       if (on('[id="' + ids.pill + '"]')) { toggle('model'); return true; }
       const count = on('[data-pref-members]');
       if (count) { members = members === count.dataset.prefMembers ? null : count.dataset.prefMembers; o.redraw(); return true; }
-      const track = on('button[role="switch"][id^="' + pref('Switch-') + '"]');
+      const track = on('button[role="switch"][id^="' + pref('Switch-') + '"]')
+        || (on('.composer-tool-row') && !on('.composer-tool-members') && on('.composer-tool-row').querySelector('button[role="switch"][id^="' + pref('Switch-') + '"]'));
       if (track) { if (!track.disabled) void apply({ team_tools: { [track.id.slice(pref('Switch-').length)]: track.getAttribute('aria-checked') !== 'true' } }); return true; }
       const reset = on('[data-pref-reset]');
       if (reset) { if (!reset.disabled) void apply({ team_tools: { read: true, write: true } }); return true; }
@@ -444,7 +463,9 @@
       const wrap = (items, at, by) => items[(at + by + items.length) % items.length];
       const down = event.key === 'ArrowDown';
       const walk = list('[data-pref-model]:not([disabled]), button[role="switch"]:not([disabled]), [data-pref-reset]:not([disabled])');
-      const here = walk.indexOf(event.target.closest('[data-pref-model], button[role="switch"], [data-pref-reset]'));
+      const focusItem = event.target.closest('[data-pref-model], button[role="switch"], [data-pref-reset]')
+        || (event.target.closest('[data-pref-members]') && event.target.closest('.composer-tool-row')?.querySelector('button[role="switch"]:not([disabled])'));
+      const here = walk.indexOf(focusItem);
       if ((!down && event.key !== 'ArrowUp') || here < 0) return false;
       event.preventDefault();
       wrap(walk, here, down ? 1 : -1).focus({ preventScroll: true });
@@ -474,8 +495,8 @@
         notesMemo = { log, messages: list, length: list.length, notes: foldLog(log, stamps, { nameOf: o.nameOf, timeText: o.timeText }) };
         return notesMemo.notes;
       },
-      click, key,
-      dispose() { doc.removeEventListener('click', away); liftModel(false); watchRoom(false); open = null; },
+      click, key, writeSlot,
+      dispose() { doc.removeEventListener('click', away); o.root.removeEventListener('inv-segmented-change', onEffort); liftModel(false); watchRoom(false); open = null; },
     };
   }
 

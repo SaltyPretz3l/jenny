@@ -11,7 +11,7 @@
 const { PRIMARY_ERROR_CODES: CODES } = require('./backend/error-codes');
 const { CHANGE_ID } = require('./primary-settings-contract');
 const {
-  MODEL_PIN_MAX_CHARS, PRIMARY_ACTION_RULE_SHAPES, isRuleId, normalizeRuleTarget,
+  MODEL_PIN_MAX_CHARS, PRIMARY_ACTION_RULE_SHAPES, PRIMARY_CHAT_LIMITS, isRuleId, normalizeRuleTarget,
 } = require('./shell-config-primary-chat');
 const { isPlainObject } = require('./value-utils');
 
@@ -19,7 +19,7 @@ const SCHEMA_VERSION = 1;
 const ACTIVITY_DEFAULT_LIMIT = 60;
 const ACTIVITY_MAX_LIMIT = 200;
 const PROJECT_ID_MAX = 128;
-const MAX_CHILDREN_MAX = 3;
+const MAX_CHILDREN_MAX = PRIMARY_CHAT_LIMITS.max_children_per_turn_max;
 const RUN_MODES = Object.freeze(['ask', 'auto', 'plan', 'propose']);
 const PERMISSION_ID_PATTERN = /^lp_[0-9a-f]{32}$/u;
 const ISO_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/u;

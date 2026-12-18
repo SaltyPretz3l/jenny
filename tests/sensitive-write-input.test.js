@@ -197,3 +197,269 @@ test('a write through a link to a credentials folder is hidden on the stored row
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+// Row 214 S7: parked hidden-contents writes keep real-input digest binding and allow from parked list and phone.
+test('a parked sensitive write (direct or through a link) rebuilds its hidden exact approval with the real digest and allows from desktop or phone', async () => {
+  const { cardMayPark, takeParkedGrant, visibleInputDigest } = require('../services/backend/parked-approval-gate');
+  const { listParkedApprovals } = require('../services/backend/parked-approval-service');
+  const { ParkedDecisionStore } = require('../services/session-runtime/parked-decisions');
+  const { buildPersistedToolInputSnapshot } = require('../services/backend/tool-loop-input-sanitization');
+  const { buildToolCallPayload } = require('../services/backend/chat-stream-tool-payload-utils');
+  const { buildSensitiveWriteMeta } = require('../services/tools/sensitive-write-input');
+  const { createDeviceActor } = require('../services/remote/remote-policy');
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-s7-parked-'));
+  try {
+    fs.mkdirSync(path.join(root, '.ssh'));
+    linkDirectory(path.join(root, '.ssh'), path.join(root, 'shortcut'));
+    const storeDir = path.join(root, 'store');
+    const store = new ParkedDecisionStore(storeDir);
+
+    const directInput = { path: '.env', content: 'API_KEY=top-secret-value\nLINE=2\n' };
+    const linkInput = { path: 'shortcut/known_hosts', content: 'ssh-rsa AAAA-link-secret\n' };
+
+    for (const [index, [toolInput, callId]] of [[directInput, 'call_direct'], [linkInput, 'call_link']].entries()) {
+      const exact = buildExactApprovalPresentation('write_file', toolInput, { rootPath: root });
+      assert.equal(exact.sensitive, true);
+      const sensitiveWrite = buildSensitiveWriteMeta(toolInput, exact, visibleInputDigest);
+      const snapshot = buildPersistedToolInputSnapshot(hideSensitiveWriteInput(toolInput));
+      const service = {
+        parkedDecisions: store,
+        featureFlags: { deferred_approvals: true },
+        projectAuthority: { captureSession: () => ({ root_path: root }) },
+        sessionStore: {
+          getSessionSummary: () => ({ id: 'sess_1', run_mode: 'ask' }),
+          peekSessionMessages: () => [{
+            kind: 'tool_use',
+            tool_call: buildToolCallPayload({
+              callId,
+              toolName: 'write_file',
+              input: toolInput,
+              inputSnapshot: snapshot,
+              summary: `Write ${toolInput.path}`,
+              status: 'pending_approval',
+              approvalState: 'pending',
+              streamId: `stream_${index}`,
+              sensitiveWrite,
+            }),
+          }],
+        },
+        sessionRuntime: {
+          scheduler: { active: new Map([[`work_${index}`, { attempt: { stream_id: `stream_${index}` } }]]) },
+          store: { get: (id) => ({ work_id: id, status: 'running', attempt: { stream_id: `stream_${index}` } }) },
+        },
+      };
+      assert.equal(cardMayPark(service, {
+        sessionId: 'sess_1', toolName: 'write_file', input: toolInput, storedInput: snapshot.input,
+        requireExactRef: true, sensitiveWrite: true,
+      }), true, callId);
+      assert.equal(cardMayPark(service, {
+        sessionId: 'sess_1', toolName: 'write_file', input: toolInput, storedInput: snapshot.input,
+        requireExactRef: true, sensitiveWrite: false,
+      }), false, 'without sensitiveWrite a hidden row does not match');
+
+      const begun = store.begin({
+        trigger: 'away', session_id: 'sess_1', project_id: 'proj_1', work_id: `work_${index}`,
+        turn_id: `turn_${index}`, call_id: callId, tool_name: 'write_file', policy_decision_id: '',
+        decision_id: `dec_${index}`, visible_input_sha256: visibleInputDigest(toolInput),
+        preview: `Write ${toolInput.path}`, origin: { application_turn: '', label: '' },
+      });
+      store.confirm(begun.parked_id, { checkpoint_id: `cp_${index}`, effective_args_sha256: 'a'.repeat(64) });
+
+      const listed = listParkedApprovals(service, { session_id: 'sess_1' });
+      const row = listed.parked.find((item) => item.call_id === callId);
+      assert.ok(row && row.exact_approval);
+      assert.equal(row.exact_approval.sensitive, true);
+      assert.equal(row.exact_approval.sha256, exact.sha256);
+      assert.deepEqual(row.exact_approval.fields, [{ name: 'path', text: toolInput.path }]);
+      assert.equal(JSON.stringify(row).includes('secret'), false);
+
+      // Phone sees the parked hidden write with can_allow: true, zero contents, and resolves via real digest.
+      const answered = [];
+      const adapter = createRemoteDecisionAdapter({
+        backendService: {
+          pendingToolApprovals: new Map(),
+          pendingUserQuestions: new Map(),
+          listParkedApprovals: (filter) => listParkedApprovals(service, filter),
+          answerParkedApproval: async (req) => { answered.push(req); return { ok: true, status: 'approved' }; },
+        },
+        sessionAccess: { requireVisible: () => ({ id: 'sess_1' }), isVisible: () => true, listVisible: () => [{ id: 'sess_1' }] },
+      });
+      const phoneRow = adapter.listPending('sess_1').parked.find((item) => item.call_id === callId);
+      assert.equal(phoneRow.can_allow, true);
+      assert.equal(phoneRow.input_digest, exact.sha256);
+      assert.equal(phoneRow.exact.sensitive, true);
+      assert.equal(JSON.stringify(phoneRow).includes('secret'), false);
+
+      const phone = createDeviceActor({ deviceId: 'rdev_AAAAAAAAAAAAAAAA', transport: 'loopback_https', sessionEpoch: 'e1' });
+      await assert.rejects(
+        () => adapter.handlers['parked.resolve'](phone, {
+          parked_id: phoneRow.parked_id, call_id: callId, input_digest: '0'.repeat(64), decision: 'approve_once',
+        }),
+        /changed|stale|digest|mismatch/i,
+      );
+      const resolved = await adapter.handlers['parked.resolve'](phone, {
+        parked_id: phoneRow.parked_id, call_id: callId, input_digest: exact.sha256, decision: 'approve_once',
+      });
+      assert.deepEqual(resolved, { resolved: true, decision: 'approve_once' });
+      assert.deepEqual(answered, [{ parked_id: phoneRow.parked_id, decision: 'approve' }]);
+
+      // Resumed turn verifies the stored real-input digest against the real frozen input.
+      store.approve(begun.parked_id);
+      const grant = takeParkedGrant(service, {
+        streamId: `stream_${index}`, sessionId: 'sess_1', callId, toolName: 'write_file', input: toolInput,
+      });
+      assert.deepEqual(grant, { approved: true });
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Row 214 S7: rows rebuilt from stored events follow links to credentials files.
+test('rebuilt tool rows, diffs, and continuation projections follow links to a credentials folder', () => {
+  const { hideSensitiveDiff } = require('../services/tools/sensitive-write-input');
+  const {
+    settlePendingApprovalsForStream, settleUnfinishedToolsForStream,
+  } = require('../services/backend/chat-stream-tool-handling');
+  const { contextForBody, decisionProjection } = require('../services/backend/runtime-continuation-effects');
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-s7-rebuild-'));
+  try {
+    fs.mkdirSync(path.join(root, '.ssh'));
+    linkDirectory(path.join(root, '.ssh'), path.join(root, 'shortcut'));
+
+    // 1. hideSensitiveDiff strips hunks and hashes for a linked path when given rootPath.
+    const diff = hideSensitiveDiff(
+      { path: 'shortcut/known_hosts', hunks: [{ lines: ['+ssh-secret'] }], before_hash: 'aaa', after_hash: 'bbb', review_state: 'full' },
+      { path: 'shortcut/known_hosts' },
+      { rootPath: root },
+    );
+    assert.deepEqual(diff.hunks, []);
+    assert.equal(diff.truncation_reason, 'sensitive_path');
+    assert.equal(diff.before_hash, null);
+
+    // 2. settlePendingApprovalsForStream & settleUnfinishedToolsForStream hide linked writes when rebuilding tool_call.
+    const makeRow = (id, status, approvalState) => ({
+      id, kind: 'tool_use',
+      tool_call: {
+        call_id: `call_${id}`, tool_name: 'write_file', status, approval_state: approvalState,
+        parent_stream_id: 'stream_1',
+        input: { path: 'shortcut/known_hosts', content: 'SECRET_LINK_REBUILD=1\n' },
+      },
+    });
+    const stored = [makeRow('m_pending', 'pending_approval', 'pending'), makeRow('m_running', 'running', 'auto')];
+    const updates = [];
+    const emitted = [];
+    const service = {
+      currentModel: 'qwen4',
+      pendingToolApprovals: new Map(),
+      projectAuthority: { captureSession: () => ({ root_path: root }) },
+      sessionStore: {
+        getSessionMessages: () => stored,
+        peekSessionMessages: () => stored,
+        updateMessage: (_sid, id, patch) => { updates.push({ id, patch }); },
+        appendMessage: () => {},
+      },
+      emit: (_ch, evt) => { emitted.push(evt); },
+    };
+    assert.equal(settlePendingApprovalsForStream(service, 'sess_1', 'stream_1', 'cancelled'), 1);
+    settleUnfinishedToolsForStream(service, { resolvedSessionId: 'sess_1', streamId: 'stream_1', workspaceRoot: root }, 'interrupted');
+    const pendingUpdate = updates.find((entry) => entry.id === 'm_pending');
+    const runningUpdate = updates.find((entry) => entry.id === 'm_running');
+    assert.equal(pendingUpdate.patch.tool_call.input.content, HIDDEN_TEXT);
+    assert.equal(runningUpdate.patch.tool_call.input.content, HIDDEN_TEXT);
+    assert.equal(JSON.stringify([updates, emitted]).includes('SECRET_LINK_REBUILD'), false);
+
+    // 3. decisionProjection matches a hidden persisted input for a linked write using execution_context root.
+    const rawArgs = { path: 'shortcut/known_hosts', content: 'SECRET_LINK_REBUILD=1\n' };
+    const body = {
+      session_id: 'sess_1', turn_id: 'turn_1', stream_id: 'stream_1',
+      decision: { kind: 'approval', call_id: 'call_1' },
+      tool_batch: { calls: [{ call_id: 'call_1', tool_id: 'write_file', arguments: rawArgs }] },
+      frozen_first_input: { execution_context_payload: { tools_workspace_root: root } },
+    };
+    const event = {
+      event_id: 'turn_1:tool_use:0:stream_1', turn_id: 'turn_1', kind: 'tool_use', tool_call_id: 'call_1',
+      status: 'pending_approval',
+      payload: {
+        tool_name: 'write_file', parent_stream_id: 'stream_1', approval_id: 'approval_sess_1_stream_1_call_1',
+        input: { path: 'shortcut/known_hosts', content: HIDDEN_TEXT },
+      },
+    };
+    assert.equal(decisionProjection(event, contextForBody(body)), true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Row 214 S7 review fixes: fail-closed rebuildHiddenExactApproval, oversized symlinked write,
+// and writes into a missing subdirectory under a linked credentials folder.
+test('rebuildHiddenExactApproval fails closed on tampered path, tool, or bytes, and supports parked edit_file', () => {
+  const { buildSensitiveWriteMeta, rebuildHiddenExactApproval } = require('../services/tools/sensitive-write-input');
+  const { visibleInputDigest } = require('../services/backend/parked-approval-gate');
+
+  const editInput = { path: '.env', old_string: 'A=1', new_string: 'A=2' };
+  const exact = buildExactApprovalPresentation('edit_file', editInput);
+  const meta = buildSensitiveWriteMeta(editInput, exact, visibleInputDigest);
+  const expectedSha = visibleInputDigest(editInput);
+  const hiddenInput = hideSensitiveWriteInput(editInput);
+  const rebuilt = rebuildHiddenExactApproval(
+    'edit_file', { input: hiddenInput, sensitive_write: meta }, expectedSha, buildExactApprovalPresentation, { inputDigestFn: visibleInputDigest },
+  );
+  assert.ok(rebuilt && rebuilt.sensitive === true && rebuilt.sha256 === exact.sha256);
+
+  // Tampered displayed path fails closed against stored_sha256.
+  const tamperedPath = { ...hiddenInput, path: 'README.md' };
+  assert.equal(rebuildHiddenExactApproval(
+    'edit_file', { input: tamperedPath, sensitive_write: meta }, expectedSha, buildExactApprovalPresentation, { inputDigestFn: visibleInputDigest },
+  ), null);
+  // Non-write tool, wrong expected input digest, or out-of-range bytes all fail closed.
+  assert.equal(rebuildHiddenExactApproval(
+    'run_command', { input: hiddenInput, sensitive_write: meta }, expectedSha, buildExactApprovalPresentation, { inputDigestFn: visibleInputDigest },
+  ), null);
+  assert.equal(rebuildHiddenExactApproval(
+    'edit_file', { input: hiddenInput, sensitive_write: meta }, '0'.repeat(64), buildExactApprovalPresentation, { inputDigestFn: visibleInputDigest },
+  ), null);
+  assert.equal(rebuildHiddenExactApproval(
+    'edit_file', { input: hiddenInput, sensitive_write: { ...meta, bytes: 999999 } }, expectedSha, buildExactApprovalPresentation, { inputDigestFn: visibleInputDigest },
+  ), null);
+});
+
+test('oversized (>32 KiB) symlinked write and missing nested folder under a linked credentials dir stay hidden', () => {
+  const { buildSensitiveWriteMeta } = require('../services/tools/sensitive-write-input');
+  const { buildPersistedToolInputSnapshot } = require('../services/backend/tool-loop-input-sanitization');
+  const { visibleInputDigest } = require('../services/backend/parked-approval-gate');
+  const { projectToolDiff } = require('../services/remote/remote-diff-projector');
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-s7-large-link-'));
+  try {
+    fs.mkdirSync(path.join(root, '.ssh'));
+    linkDirectory(path.join(root, '.ssh'), path.join(root, 'shortcut'));
+
+    // Missing nested directory inside a linked credentials folder is still recognized.
+    assert.equal(
+      isSensitiveWriteInput({ path: 'shortcut/new-sub/deeper/id_ed25519', content: 'private-marker' }, { rootPath: root }),
+      true,
+    );
+
+    // Oversized (>32 KiB) write through a link marks exactApproval.sensitive without enabling Allow.
+    const bigInput = { path: 'shortcut/known_hosts', content: 'CANARY_OVERSIZED_991\n' + 'A'.repeat(40000) };
+    const exact = buildExactApprovalPresentation('write_file', bigInput, { rootPath: root });
+    assert.equal(exact.too_large, true);
+    assert.equal(exact.sensitive, true);
+    assert.equal(exact.sha256, undefined);
+    assert.equal(buildSensitiveWriteMeta(bigInput, exact, visibleInputDigest), null);
+
+    const persisted = buildPersistedToolInputSnapshot(bigInput, { rootPath: root });
+    assert.equal(persisted.input.content, HIDDEN_TEXT);
+    assert.equal(persisted.inputJson.includes('CANARY_OVERSIZED_991'), false);
+
+    const phoneDiff = projectToolDiff('write_file', bigInput, { sensitive: exact.sensitive === true });
+    assert.equal(phoneDiff.sensitive, true);
+    assert.equal(phoneDiff.unified, '');
+    assert.equal(JSON.stringify(phoneDiff).includes('CANARY_OVERSIZED_991'), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

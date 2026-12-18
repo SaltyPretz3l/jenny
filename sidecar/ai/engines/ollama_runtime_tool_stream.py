@@ -75,11 +75,13 @@ def _new_stream_state(
 ) -> _ToolStreamState:
     """Build the reasoning parser, the thinking guard and the turn state."""
     import sidecar.ai.engines.ollama_runtime as _or_hub
+    from sidecar.runtime.local_engine.request_context import thinking_action_loop_check
 
     reasoning_parser = engine._create_request_reasoning_parser()
     thinking_guard = (
         _or_hub.ThinkingRepetitionGuard(
-            max_chars=_or_hub.resolve_thinking_budget_chars(engine, max_tokens)
+            max_chars=_or_hub.resolve_thinking_budget_chars(engine, max_tokens),
+            action_loop_check=thinking_action_loop_check(engine),
         )
         if _or_hub._ollama_thinking_enabled(data.get("think")) or reasoning_parser is not None
         else None
@@ -102,12 +104,18 @@ def _decode_stream_line(state: _ToolStreamState, line: Any) -> Any:
         state.engine._record_first_chunk()
         state.first_chunk_logged = True
     try:
-        return json.loads(line)
-    except json.JSONDecodeError:
+        parsed = json.loads(line)
+    except (json.JSONDecodeError, RecursionError):
         state.malformed_line_count = _or_hub._note_malformed_stream_line(
             state.engine, state.malformed_line_count, line
         )
         return _MALFORMED
+    if not isinstance(parsed, dict):
+        state.malformed_line_count = _or_hub._note_malformed_stream_line(
+            state.engine, state.malformed_line_count, line
+        )
+        return _MALFORMED
+    return parsed
 
 
 def _handle_chunk(state: _ToolStreamState, chunk: Any) -> Generator[Any, None, _Flow]:
@@ -386,6 +394,20 @@ def _build_stream_result(
         has_tool_calls=bool(tool_calls),
     )
     finalizer.finish_reason = finish_reason
+    guard_reason = (
+        str(
+            getattr(state.thinking_guard, "first_trip_reason", "")
+            or getattr(state.thinking_guard, "stop_reason", "")
+            or ""
+        )
+        if state.thinking_budget_aborted and state.thinking_guard is not None
+        else ""
+    )
+    repetition_onset = (
+        getattr(state.thinking_guard, "repetition_onset_offset_chars", None)
+        if state.thinking_budget_aborted and state.thinking_guard is not None
+        else None
+    )
     return _or_hub.GenerationResult(
         content=final_content,
         tool_calls=tool_calls,
@@ -393,4 +415,6 @@ def _build_stream_result(
         thinking_text=final_thinking or "",
         usage=state.done_usage,
         inband_tool_call_parse_failed=inband_parse_failed,
+        thinking_guard_reason=guard_reason,
+        thinking_repetition_onset_chars=repetition_onset,
     )

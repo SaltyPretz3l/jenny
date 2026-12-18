@@ -141,7 +141,7 @@ def _try_parse_dict(text: str) -> dict | None:
     """Return the parsed object only when it is a ``dict``; else ``None``."""
     try:
         parsed = json.loads(text)
-    except (ValueError, json.JSONDecodeError):
+    except (ValueError, json.JSONDecodeError, RecursionError):
         return None
     return parsed if isinstance(parsed, dict) else None
 
@@ -483,7 +483,7 @@ def repair_json_payload(raw: str) -> HealResult:
     try:
         json.loads(raw)
         return HealResult(None, ())
-    except (ValueError, json.JSONDecodeError):
+    except (ValueError, json.JSONDecodeError, RecursionError):
         pass
 
     cleaned, wrap_tags = _strip_wrapping(raw)

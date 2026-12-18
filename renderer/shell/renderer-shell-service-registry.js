@@ -485,9 +485,7 @@
             homeRailResizer: homeDom.homeRailResizer || null, homeRailGrip: homeDom.homeRailGrip || null },
           callbacks: { appendClientLog: (...args) => appendClientLog(...args), clearPendingOrigin: (...args) => clearPendingOrigin(...args),
             activateWorkspaceSession: (...args) => activateWorkspaceSession(...args), setActiveView: (...args) => setActiveView(...args), renderAll: (...args) => renderAll(...args),
-            applyCompanionPayload: (...args) => applyCompanionPayload(...args),
-            // The ask pill opens chats through the same path the New Chat button uses.
-            handleCreateSession: (...args) => handleCreateSessionWithWorkspace(...args) },
+            applyCompanionPayload: (...args) => applyCompanionPayload(...args) },
         }) || null;
         if (dashboardController) {
           dashboardController.bind?.();

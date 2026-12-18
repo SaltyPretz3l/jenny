@@ -56,6 +56,7 @@ from sidecar.ai.tools.policy import ToolPolicyDecision
 from sidecar.ai.tools.read_only_command_grant import (
     READ_ONLY_COMMAND_GRANT,
     READ_ONLY_COMMAND_REFUSAL,
+    READ_ONLY_OUTSIDE_ROOT_REFUSAL,
     approval_grant_applies,
     is_read_only_command,
 )
@@ -413,11 +414,15 @@ def test_read_only_command_passes_the_read_only_dispatch_check(
 def test_other_commands_are_refused_with_the_read_only_commands_message(
     plan_mode: bool, root: Path
 ) -> None:
-    for command in ("npm test", "cat ../secret.txt"):
+    expected_refusals = (
+        ("npm test", READ_ONLY_COMMAND_REFUSAL),
+        ("cat ../secret.txt", READ_ONLY_OUTSIDE_ROOT_REFUSAL),
+    )
+    for command, expected in expected_refusals:
         remaining, outcomes = _prefilter(command, root, plan_mode=plan_mode)
         assert remaining == []
         assert outcomes[0].error_code == CMP_MODE_TOOL_BLOCKED
-        assert outcomes[0].output == READ_ONLY_COMMAND_REFUSAL
+        assert outcomes[0].output == expected
         assert outcomes[0].metadata["read_only_blocked"] is True
 
 

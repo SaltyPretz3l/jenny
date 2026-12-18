@@ -804,6 +804,26 @@ class UsageHistoryService extends EventEmitter {
     return null;
   }
 
+  // Cumulative persisted inference summaries across all retained turns for a chat
+  // (used by the Session panel's rollup disclosure for this chat + spawned children).
+  getSessionInferenceHistory(sessionId) {
+    const normalized = boundedText(sessionId, MAX_ID_CHARS);
+    if (!normalized) return null;
+    // Fast read path: rows are kept pruned/sorted on _commit; avoid per-tick pruneRows/structuredClone.
+    const rows = Array.isArray(this._rows) ? this._rows : [];
+    const turns = [];
+    const summaries = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i];
+      if (row.session_id !== normalized) continue;
+      const list = row.inference_performance?.summaries;
+      if (!Array.isArray(list) || list.length === 0) continue;
+      turns.push({ summaries: list });
+      for (const item of list) summaries.push(item);
+    }
+    return turns.length > 0 ? { turn_count: turns.length, turns, summaries } : null;
+  }
+
   getRollupSnapshot() {
     return this._rollup.snapshot();
   }

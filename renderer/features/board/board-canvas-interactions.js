@@ -47,8 +47,12 @@
     const doc = deps.document;
     const notify = typeof deps.notify === 'function' ? deps.notify : () => {};
     const element = surface.element;
+    const context = deps.context || {};
+    const teamSource = () => (typeof context.getTeamSource === 'function' ? context.getTeamSource() : null);
+    const resolveMenu = () => deps.contextMenu || globalThis.inventoryContextMenu || (typeof require === 'function' ? require('../../inventory/context-menu') : null);
     let gesture = null;
     let preview = null;
+    let menuOpen = false;
     let disposed = false;
 
     function zoom() { return surface.getView().zoom || 1; }
@@ -253,15 +257,124 @@
       if (done.kind === 'connect' && done.started) {
         const target = cardAt(boardPoint(event));
         end();
-        if (target && target.id !== done.id) {
-          void editor.connect(done.id, target.id).then((result) => {
-            if (result.ok) editor.selectConnector(result.id);
-            else if (result.reason === 'exists') notify(jt('board.connect.exists', 'Those two cards are already connected.'), { tone: 'info' });
-          });
-        }
+        if (target && target.id !== done.id) void connectCards(done.id, target.id);
         return;
       }
       end();
+    }
+
+    function connectCards(fromId, toId) {
+      return Promise.resolve(editor.connect(fromId, toId)).then((result) => {
+        if (result && result.ok) editor.selectConnector(result.id);
+        else if (result && result.reason === 'exists') notify(jt('board.connect.exists', 'Those two cards are already connected.'), { tone: 'info' });
+      });
+    }
+
+    async function addNoteAt(point) {
+      if (disposed || !editor.canEdit()) return;
+      const result = await editor.addNote({ x: Math.round(point.x - NOTE_SIZE.w / 2), y: Math.round(point.y - NOTE_SIZE.h / 2) });
+      if (result.ok && !disposed) host.startEdit(result.id, { fresh: true });
+    }
+
+    function cardLabel(card) {
+      const data = card && card.data ? card.data : {};
+      const raw = card.kind === 'note' ? String(data.text || '').split(/\r?\n/)[0]
+        : String(data.title || data.path || data.url || data.excerpt || '').split(/\r?\n/)[0];
+      const text = raw.replace(/\s+/g, ' ').trim();
+      if (!text) return jt('board.menu.untitledCard', 'Untitled {kind}', { kind: card.kind });
+      return text.length > 48 ? text.slice(0, 47) + '…' : text;
+    }
+
+    function copyableText(card) {
+      const data = card && card.data ? card.data : {};
+      if (card.kind === 'note') return String(data.text || '');
+      if (card.kind === 'chat') return String(data.excerpt || data.title || '');
+      if (typeof data.text === 'string') return data.text;
+      return null;
+    }
+
+    async function copyText(text) {
+      const view = doc.defaultView || globalThis;
+      const shell = (view && view.jennyShell) || globalThis.jennyShell || null;
+      const clip = (view && view.navigator && view.navigator.clipboard) || (globalThis.navigator && globalThis.navigator.clipboard) || null;
+      const write = (shell && shell.clipboard && typeof shell.clipboard.writeText === 'function' && shell.clipboard.writeText)
+        || (clip && typeof clip.writeText === 'function' && ((value) => clip.writeText(value))) || null;
+      let ok = false;
+      try { if (write) { await write(String(text)); ok = true; } } catch (_error) { ok = false; }
+      notify(ok ? jt('board.menu.copied', 'Copied.') : jt('board.menu.copyFailed', 'Could not copy.'), { tone: ok ? 'info' : 'warning' });
+    }
+
+    function hideMenu() {
+      if (!menuOpen) return;
+      menuOpen = false;
+      const menu = resolveMenu();
+      if (menu && typeof menu.hide === 'function') menu.hide({ restoreFocus: false });
+    }
+
+    function onContextMenu(event) {
+      if (disposed) return;
+      let target = event.target && event.target.closest ? event.target : null;
+      if (target === element && typeof doc.elementFromPoint === 'function') {
+        const hit = doc.elementFromPoint(event.clientX, event.clientY);
+        if (hit && hit.closest && element.contains(hit)) target = hit;
+      }
+      if (!target || target.closest('[data-board-editor], [data-board-chrome], .board-zoombar')) return;
+      const board = host.getBoard();
+      const menu = resolveMenu();
+      if (!board || !menu || typeof menu.show !== 'function') return;
+      const cardEl = target.closest('[data-card-id]');
+      const id = cardEl && surface.layer.contains(cardEl) ? cardEl.getAttribute('data-card-id') : '';
+      const card = id ? board.cards[id] : null;
+      const group = !card && id ? board.groups[id] : null;
+      const canEdit = editor.canEdit();
+      const readOnly = jt('board.tool.readOnly', 'This board cannot be changed.');
+      const team = teamSource();
+      let items;
+      let ariaLabel;
+      let restoreFocusTo = cardEl || element;
+      if (card) {
+        if (!editor.isSelected(id)) editor.select([id]);
+        const text = copyableText(card);
+        const others = Object.values(board.cards).filter((c) => c.id !== id).slice(0, 20);
+        const dupWhy = (team && typeof team.whyNot === 'function' ? team.whyNot('duplicate') : '') || (!canEdit ? readOnly : '');
+        const connectItem = !canEdit
+          ? { value: 'connect', label: jt('board.menu.connectTo', 'Connect to…'), disabled: true, description: readOnly }
+          : !others.length
+            ? { value: 'connect', label: jt('board.menu.connectTo', 'Connect to…'), disabled: true, description: jt('board.menu.connectNoTarget', 'Add another card to connect to.') }
+            : { value: 'connect', label: jt('board.menu.connectTo', 'Connect to…'), items: others.map((other) => ({ value: 'connect:' + other.id, label: cardLabel(other), action: () => void connectCards(id, other.id) })) };
+        items = [
+          ...(canEdit ? [{ value: 'edit', label: jt('board.menu.edit', 'Edit'), action: () => host.startEdit(id) }] : []),
+          ...(text !== null ? [{ value: 'copy-text', label: jt('board.menu.copyText', 'Copy text'), disabled: !text.trim(), action: () => void copyText(text) }] : []),
+          connectItem,
+          { value: 'duplicate', label: jt('board.bar.duplicate', 'Duplicate'), disabled: Boolean(dupWhy), description: dupWhy, action: () => void editor.duplicateSelected() },
+          ...(canEdit ? [{ separator: true }, { value: 'delete', label: jt('board.bar.delete', 'Delete'), danger: true, action: () => void editor.removeSelected() }] : []),
+        ];
+        ariaLabel = jt('board.menu.cardLabel', 'Card actions');
+      } else if (group) {
+        if (!editor.isSelected(id)) editor.select([id]);
+        const why = canEdit ? '' : readOnly;
+        items = [
+          { value: 'rename', label: jt('board.menu.renameGroup', 'Rename'), disabled: !canEdit, description: why, action: () => host.startEdit(id) },
+          { value: 'ungroup', label: jt('board.bar.ungroup', 'Ungroup'), disabled: !canEdit, description: why, action: () => void editor.ungroupSelected() },
+          { separator: true },
+          { value: 'delete', label: jt('board.bar.delete', 'Delete'), danger: true, disabled: !canEdit, description: why, action: () => void editor.removeSelected() },
+        ];
+        ariaLabel = jt('board.menu.groupLabel', 'Group actions');
+      } else {
+        const pt = boardPoint(event);
+        restoreFocusTo = element;
+        items = [
+          ...(canEdit ? [{ value: 'add-note', label: jt('board.menu.addNoteHere', 'Add note here'), action: () => void addNoteAt(pt) }, { separator: true }] : []),
+          { value: 'fit', label: jt('board.menu.fitToScreen', 'Fit to screen'), disabled: typeof host.fit !== 'function', action: () => { if (typeof host.fit === 'function') host.fit(); } },
+          { value: 'reset-view', label: jt('board.menu.resetView', 'Reset view'), disabled: typeof host.actualSize !== 'function', action: () => { if (typeof host.actualSize === 'function') host.actualSize(); } },
+        ];
+        ariaLabel = jt('board.menu.canvasLabel', 'Canvas actions');
+      }
+      if (!items.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      menuOpen = true;
+      menu.show({ anchorX: event.clientX, anchorY: event.clientY, rootEl: element.parentElement || element, ariaLabel, restoreFocusTo, items, onHide: () => { menuOpen = false; } });
     }
 
     // Only a web address leaves, through window.open: the main window's guard hands it to the system browser and
@@ -306,6 +419,7 @@
     element.addEventListener('pointerup', onPointerUp);
     element.addEventListener('pointercancel', onPointerCancel);
     element.addEventListener('dblclick', onDoubleClick);
+    element.addEventListener('contextmenu', onContextMenu);
     element.addEventListener('click', onLinkClick, true);
     element.addEventListener('auxclick', onLinkClick, true);
     doc.addEventListener('keydown', onEscape, true);
@@ -334,20 +448,21 @@
         if (disposed || !editor.canEdit()) return;
         const hit = connectors.hitTest(info.x, info.y, CLICK_TOLERANCE / zoom());
         if (hit) { editor.selectConnector(hit); host.openConnectorLabel(); return; }
-        const result = await editor.addNote({ x: Math.round(info.x - NOTE_SIZE.w / 2), y: Math.round(info.y - NOTE_SIZE.h / 2) });
-        if (result.ok && !disposed) host.startEdit(result.id, { fresh: true });
+        await addNoteAt(info);
       },
       // Parked (false): end any gesture, so no later Escape or pointer event finishes it.
-      setShown(isShown) { if (isShown === false) cancel(); },
+      setShown(isShown) { if (isShown === false) { cancel(); hideMenu(); } },
       dispose() {
         if (disposed) return;
         disposed = true;
         cancel();
+        hideMenu();
         element.removeEventListener('pointerdown', onPointerDown);
         element.removeEventListener('pointermove', onPointerMove);
         element.removeEventListener('pointerup', onPointerUp);
         element.removeEventListener('pointercancel', onPointerCancel);
         element.removeEventListener('dblclick', onDoubleClick);
+        element.removeEventListener('contextmenu', onContextMenu);
         element.removeEventListener('click', onLinkClick, true);
         element.removeEventListener('auxclick', onLinkClick, true);
         doc.removeEventListener('keydown', onEscape, true);

@@ -12,6 +12,7 @@ const {
 } = require('./helpers/team-settings-harness');
 
 const text = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+const mqa = (h, s) => (h.modal() ? [...h.modal().querySelectorAll(s)] : []);
 const RUNNING = (over = {}) => hostState({ key: 'ok', direct_port: 59230, internet: null, ...over });
 const owner = (t, host = RUNNING(), answers = {}) => {
   const h = harness({ host, teams: [snapshot()], answers });
@@ -69,8 +70,9 @@ test('Show a code shows five groups of three', async (t) => {
   h.click('[data-team-action="pair-open"]');
   await flush();
   assert.deepEqual(h.sent('hostPairOpen')[0].payload, { role: 'member' });
-  assert.deepEqual(h.qa('.team-pair__code span').map((span) => span.textContent), ['482', '190', '357', '716', '042']);
-  assert.equal(h.q('.team-pair__code').getAttribute('aria-label'), 'Pairing code');
+  assert.equal(h.q('.team-pair'), null);
+  assert.deepEqual(mqa(h, '.team-pair__code span').map((span) => span.textContent), ['482', '190', '357', '716', '042']);
+  assert.equal(h.modal('.team-pair__code').getAttribute('aria-label'), 'Pairing code');
 });
 
 test('the invite group: Role first and alone, then Someone on this network, then Someone elsewhere with the expiry and Create invite', async (t) => {
@@ -97,15 +99,25 @@ test('the open code: the pattern from the answer, the network line, Cancel in pl
   h.click('[data-team-action="pair-open"]');
   await flush();
   assert.deepEqual(h.sent('hostPairOpen')[0].payload, { role: 'read_only' });
-  const cells = h.qa('.team-pair__pattern i');
+  const cells = mqa(h, '.team-pair__pattern i');
   assert.equal(cells.length, 16);
-  assert.equal(h.q('.team-pair__pattern').getAttribute('aria-hidden'), 'true');
+  assert.equal(h.modal('.team-pair__pattern').getAttribute('aria-hidden'), 'true');
   assert.deepEqual(cells.map((cell) => cell.getAttribute('style')), PAIR_PATTERN.map((v) => `animation-delay:-${(v * 0.22).toFixed(2)}s;--pair-hue:${v % 4}`));
-  assert.match(text(h.q('.team-pair__main')), /This code is for the network at 192.168.1.20./);
-  assert.match(text(h.q('.team-pair__note')), /^Read these digits to them\. They type them under “Join a team”\. \d+:\d\d left$/);
+  assert.match(text(h.modal('.team-pair__main')), /This code is for the network at 192.168.1.20./);
+  assert.match(text(h.modal('.team-pair__note')), /^Read these digits to them\. They type them under “Join a team”\. \d+:\d\d left$/);
   assert.equal(h.q('[data-team-action="pair-open"]'), null);
+  assert.equal(text(h.q('[data-team-action="pair-show"]')), 'Show code');
   assert.equal(text(h.q('[data-team-action="pair-cancel"]')), 'Cancel');
-  assert.equal(h.q('.team-pair__warn'), null, 'nobody was refused');
+  assert.deepEqual(mqa(h, '[data-step-modal-action]').map(text), ['Cancel pairing', 'Close']);
+  assert.equal(h.modal('.team-pair__warn'), null, 'nobody was refused');
+  h.modal('[data-step-modal-action="close"]').click();
+  await flush();
+  assert.equal(h.modal(), null, 'Close hides the modal');
+  assert.equal(h.sent('hostPairCancel').length, 0, 'Close does not cancel the host pairing');
+  assert.equal(h.window.document.activeElement, h.q('[data-team-action="pair-show"]'));
+  h.click('[data-team-action="pair-show"]');
+  await flush();
+  assert.equal(mqa(h, '.team-pair__code span').length, 5, 'Show code reopens the modal');
 });
 
 test('the countdown ticks once a second from the expiry; its timer goes with the block and with a hidden page', async (t) => {
@@ -119,12 +131,12 @@ test('the countdown ticks once a second from the expiry; its timer goes with the
   await flush();
   h.click('[data-team-action="pair-open"]');
   await flush();
-  assert.equal(text(h.q('.team-pair__left')), '10:00 left');
+  assert.equal(text(h.modal('.team-pair__left')), '10:00 left');
   assert.equal(live.size, 1);
   t.mock.timers.tick(1000);
-  assert.equal(text(h.q('.team-pair__left')), '9:59 left');
+  assert.equal(text(h.modal('.team-pair__left')), '9:59 left');
   t.mock.timers.tick(59_000);
-  assert.equal(text(h.q('.team-pair__left')), '9:00 left');
+  assert.equal(text(h.modal('.team-pair__left')), '9:00 left');
   assert.equal(live.size, 1, 'one timer, not one for each redraw');
   Object.defineProperty(h.window.document, 'hidden', { value: true, configurable: true });
   t.mock.timers.tick(1000);
@@ -133,10 +145,10 @@ test('the countdown ticks once a second from the expiry; its timer goes with the
   h.window.document.dispatchEvent(new h.window.Event('visibilitychange'));
   assert.equal(live.size, 1, 'and it starts again when the page shows');
   t.mock.timers.tick(1000);
-  assert.equal(text(h.q('.team-pair__left')), '8:58 left', 'the hidden second counted');
-  h.click('[data-team-action="pair-cancel"]');
+  assert.equal(text(h.modal('.team-pair__left')), '8:58 left', 'the hidden second counted');
+  h.modal('[data-step-modal-action="pair-cancel"]').click();
   await flush();
-  assert.equal(h.q('.team-pair__left'), null);
+  assert.equal(h.modal(), null);
   assert.equal(live.size, 0, 'the block went, the timer with it');
 });
 
@@ -145,29 +157,34 @@ test('Cancel sends the pairing id, drops the code from the page and keeps it out
   await flush();
   h.click('[data-team-action="pair-open"]');
   await flush();
-  assert.equal(h.container.innerHTML.includes('<span>716</span>'), true);
+  assert.equal(h.container.innerHTML.includes('<span>716</span>'), false);
+  assert.equal(h.modal().innerHTML.includes('<span>716</span>'), true);
   assert.equal(h.logged.some((line) => line.includes(PAIR_CODE)), false);
   assert.equal(h.stored.some((line) => line.includes(PAIR_CODE)), false);
   assert.equal(JSON.stringify(h.section._live).includes(PAIR_CODE), false);
   h.click('[data-team-action="pair-cancel"]');
   await flush();
   assert.deepEqual(h.sent('hostPairCancel')[0].payload, { pair_id: PAIR_ID });
-  assert.equal(h.q('.team-pair'), null);
-  assert.equal(h.container.innerHTML.includes('<span>716</span>'), false);
+  assert.equal(h.modal(), null);
+  assert.equal(h.window.document.body.innerHTML.includes('<span>716</span>'), false);
   assert.equal(text(h.q('[data-team-action="pair-open"]')), 'Show a code');
   await pushHost(h, RUNNING({ pairing: pairing({ state: 'cancelled' }) }));
   assert.equal(h.q('[data-team-group="invite"] .team-set-note'), null, 'cancelled says nothing');
-  assert.equal(h.q('.team-pair'), null);
+  assert.equal(h.modal(), null);
 });
 
-test('a page drawn while a pairing is open asks the host for its code once, and shows it', async (t) => {
+test('a page drawn while a pairing is open stays quiet until Show code, then asks the host once', async (t) => {
   const h = owner(t, RUNNING({ pairing: pairing() }));
   await flush();
   assert.equal(h.sent('hostPairOpen').length, 0);
-  assert.deepEqual(h.sent('hostPairReveal').map((call) => call.payload), [{ pair_id: PAIR_ID }]);
-  assert.deepEqual(h.qa('.team-pair__code span').map((span) => span.textContent), ['482', '190', '357', '716', '042']);
-  assert.equal(h.qa('.team-pair__pattern i').length, 16);
+  assert.equal(h.modal(), null, 'does not auto-open on page entry');
+  assert.equal(text(h.q('[data-team-action="pair-show"]')), 'Show code');
   assert.equal(text(h.q('[data-team-action="pair-cancel"]')), 'Cancel');
+  h.click('[data-team-action="pair-show"]');
+  await flush();
+  assert.deepEqual(h.sent('hostPairReveal').map((call) => call.payload), [{ pair_id: PAIR_ID }]);
+  assert.deepEqual(mqa(h, '.team-pair__code span').map((span) => span.textContent), ['482', '190', '357', '716', '042']);
+  assert.equal(mqa(h, '.team-pair__pattern i').length, 16);
   await pushHost(h, RUNNING({ pairing: pairing({ refused: 1 }) }));
   assert.equal(h.sent('hostPairReveal').length, 1, 'a push does not ask again');
 });
@@ -181,16 +198,16 @@ test('the code leaves the page when its pairing leaves open, and the host stoppi
   await flush();
   const first = 'pair_0000000000000001';
   await pushHost(h, RUNNING({ pairing: pairing({ pair_id: first, state: 'handed_over' }) }));
-  assert.equal(h.qa('.team-pair__code span').length, 5, 'handed over: still shown');
+  assert.equal(mqa(h, '.team-pair__code span').length, 5, 'handed over: still shown');
   await pushHost(h, RUNNING({ pairing: pairing({ pair_id: first, state: 'used', expires_at: null }) }));
-  assert.equal(h.q('.team-pair'), null);
-  assert.equal(h.container.innerHTML.includes('<span>716</span>'), false);
+  assert.equal(h.modal(), null);
+  assert.equal(h.window.document.body.innerHTML.includes('<span>716</span>'), false);
   h.click('[data-team-action="pair-open"]');
   await flush();
-  assert.equal(h.qa('.team-pair__code span').length, 5);
+  assert.equal(mqa(h, '.team-pair__code span').length, 5);
   status = hostState({ state: 'stopped', pairing: null });
   await pushHost(h, status);
-  assert.equal(h.q('.team-pair'), null);
+  assert.equal(h.modal(), null);
 });
 
 test('keys without the code: once, twice, then a number, with the warn dot; the code still shows', async (t) => {
@@ -200,10 +217,10 @@ test('keys without the code: once, twice, then a number, with the warn dot; the 
   await flush();
   for (const [refused, words] of [[1, 'once'], [2, 'twice'], [3, '3 times']]) {
     await pushHost(h, RUNNING({ pairing: pairing({ refused }) }));
-    const warn = h.q('.team-pair__warn');
+    const warn = h.modal('.team-pair__warn');
     assert.equal(text(warn), `A PC without the code tried to connect, ${words}. The code still works. If nobody near you is trying to join, press Cancel.`);
     assert.ok(warn.querySelector('.status-dot--warn'));
-    assert.equal(h.qa('.team-pair__code span').length, 5);
+    assert.equal(mqa(h, '.team-pair__code span').length, 5);
   }
 });
 
@@ -263,27 +280,27 @@ test('Show as picture loads the module once; Hide closes it; the text invite sta
   h.click('[data-team-action="invite-create"]');
   await flush();
   assert.equal(seen.loads, 0, 'nothing loads before a picture is asked for');
-  const toggle = () => h.q('[data-team-action="pair-picture"]');
+  const toggle = () => h.modal('[data-team-action="pair-picture"]');
   assert.equal(text(toggle()), 'Show as picture');
   assert.equal(toggle().getAttribute('aria-expanded'), 'false');
-  assert.deepEqual([...h.q('.team-set-code').children].map((el) => el.tagName), ['CODE', 'BUTTON', 'BUTTON', 'P'], 'Copy, then the picture button');
+  assert.deepEqual([...h.modal('.team-set-code').children].map((el) => el.tagName), ['CODE', 'BUTTON', 'BUTTON', 'P'], 'Copy, then the picture button');
   toggle().click();
   await flush();
   assert.equal(text(toggle()), 'Hide picture');
   assert.equal(toggle().getAttribute('aria-expanded'), 'true');
-  assert.equal(h.q('.team-qr svg.team-qr__svg').getAttribute('aria-label'), 'The invite as a QR code');
+  assert.equal(h.modal('.team-qr svg.team-qr__svg').getAttribute('aria-label'), 'The invite as a QR code');
   assert.deepEqual(seen.draw, [CODE]);
-  assert.equal(text(h.q('.team-qr__note')), 'The same invite as a picture. Send it like a photo; they drop it on “Join a team”. A screenshot of it works too.');
-  assert.deepEqual(h.qa('.team-qr [data-team-action]').map(text), ['Copy picture', 'Save picture…']);
+  assert.equal(text(h.modal('.team-qr__note')), 'The same invite as a picture. Send it like a photo; they drop it on “Join a team”. A screenshot of it works too.');
+  assert.deepEqual(mqa(h, '.team-qr [data-team-action]').map(text), ['Copy picture', 'Save picture…']);
   toggle().click();
   await flush();
-  assert.equal(h.q('.team-qr'), null);
+  assert.equal(h.modal('.team-qr'), null);
   assert.equal(text(toggle()), 'Show as picture');
   toggle().click();
   await flush();
-  assert.ok(h.q('.team-qr'));
+  assert.ok(h.modal('.team-qr'));
   assert.deepEqual([seen.loads, seen.ensure], [1, 1], 'the module and its libraries were asked for once');
-  assert.equal(text(h.q('.team-set-code code')), CODE);
+  assert.equal(text(h.modal('.team-set-code code')), CODE);
 });
 
 test('Copy picture writes a PNG to the clipboard and says Copied; Save picture… hands the PNG to the save dialog as base64', async (t) => {
@@ -297,14 +314,14 @@ test('Copy picture writes a PNG to the clipboard and says Copied; Save picture�
   await flush();
   h.click('[data-team-action="invite-create"]');
   await flush();
-  h.click('[data-team-action="pair-picture"]');
+  h.modal('[data-team-action="pair-picture"]').click();
   await flush();
-  h.click('[data-team-action="pair-copy-picture"]');
+  h.modal('[data-team-action="pair-copy-picture"]').click();
   await flush();
   assert.equal(written.length, 1);
   assert.equal(written[0].parts['image/png'], seen.blob);
-  assert.equal(text(h.q('[data-team-action="pair-copy-picture"]')), 'Copied');
-  h.click('[data-team-action="pair-save-picture"]');
+  assert.equal(text(h.modal('[data-team-action="pair-copy-picture"]')), 'Copied');
+  h.modal('[data-team-action="pair-save-picture"]').click();
   await flush();
   assert.equal(saved.length, 1);
   assert.equal(saved[0].encoding, 'base64');
@@ -321,14 +338,14 @@ test('a refused copy and a refused save each say so under the buttons; a module 
   await flush();
   h.click('[data-team-action="invite-create"]');
   await flush();
-  h.click('[data-team-action="pair-picture"]');
+  h.modal('[data-team-action="pair-picture"]').click();
   await flush();
-  h.click('[data-team-action="pair-copy-picture"]');
+  h.modal('[data-team-action="pair-copy-picture"]').click();
   await flush();
-  assert.equal(text(h.q('.team-qr .team-set-note')), 'The picture could not be copied.');
-  h.click('[data-team-action="pair-save-picture"]');
+  assert.equal(text(h.modal('.team-qr .team-set-note')), 'The picture could not be copied.');
+  h.modal('[data-team-action="pair-save-picture"]').click();
   await flush();
-  assert.equal(text(h.q('.team-qr .team-set-note')), 'The picture could not be saved.');
+  assert.equal(text(h.modal('.team-qr .team-set-note')), 'The picture could not be saved.');
 });
 
 test('where the picture module cannot load, the button gives way to a sentence and the invite is still there', async (t) => {
@@ -337,13 +354,13 @@ test('where the picture module cannot load, the button gives way to a sentence a
   await flush();
   h.click('[data-team-action="invite-create"]');
   await flush();
-  h.click('[data-team-action="pair-picture"]');
+  h.modal('[data-team-action="pair-picture"]').click();
   await flush();
-  assert.equal(h.q('[data-team-action="pair-picture"]'), null);
-  assert.equal(text(h.q('.team-set-code .team-set-person__fact')), 'The picture could not be made.');
-  assert.equal(h.q('.team-qr'), null);
-  assert.equal(text(h.q('.team-set-code code')), CODE);
-  assert.ok(h.q('[data-team-action="copy-code"]'));
+  assert.equal(h.modal('[data-team-action="pair-picture"]'), null);
+  assert.equal(text(h.modal('.team-set-code .team-set-person__fact')), 'The picture could not be made.');
+  assert.equal(h.modal('.team-qr'), null);
+  assert.equal(text(h.modal('.team-set-code code')), CODE);
+  assert.ok(h.modal('[data-team-action="copy-code"]'));
 });
 
 // ------------------------------------------------------------------- join box
@@ -557,4 +574,5 @@ test('an answer without a usable code draws no code block', async (t) => {
   h.click('[data-team-action="pair-open"]');
   await flush();
   assert.equal(h.q('.team-pair'), null);
+  assert.equal(h.modal(), null);
 });

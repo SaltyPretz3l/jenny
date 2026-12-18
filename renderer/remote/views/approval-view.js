@@ -9,7 +9,7 @@ const {
 const { renderDiff } = require('./diff-view');
 const { renderMarkdown } = require('../remote-markdown');
 const {
-  describeItem, exactOf, itemKey, answerRequest, sendAnswer, noticeText, refusalText,
+  describeItem, exactOf, hiddenSummaryText, itemKey, answerRequest, sendAnswer, noticeText, refusalText,
 } = require('./inbox-view');
 
 
@@ -168,6 +168,9 @@ function createApprovalView(ctx) {
           if (exact.fields.length > 1) body.push(el(doc, 'p', { className: 'rp-note', text: field.name }));
           body.push(el(doc, 'pre', { className: 'rp-code', text: field.text }));
         }
+        if (exact.sensitive) {
+          body.push(el(doc, 'p', { className: 'rp-note', data: { role: 'hidden-contents' }, text: hiddenSummaryText(exact.hidden, jt) }));
+        }
       } else if (command) {
         body.push(el(doc, 'pre', { className: 'rp-code', text: command }));
       } else {
@@ -175,10 +178,10 @@ function createApprovalView(ctx) {
       }
       body.push(el(doc, 'p', { className: 'rp-note', text: whereLine(item, jt) }));
       body.push(el(doc, 'p', { className: 'rp-note', data: { role: 'desk-only' }, text: jt('remote.pwa.approval.alwaysOnDesktop', '“Always allow” is set on the desktop, not from a phone.') }));
-      const whole = (!exact || exact.complete) && !(diff && diff.truncated === true);
+      const whole = (!exact || exact.complete) && !(diff && diff.truncated === true && diff.sensitive !== true);
       if (exact && !exact.complete) body.push(el(doc, 'p', { className: 'rp-note', text: jt('remote.pwa.approval.tooLong', 'This command is too long to show whole here, so it can only be allowed on your PC.') }));
       const canAllow = item.can_allow !== false && whole;
-      if (item.can_allow === false || (diff && diff.sensitive === true)) body.push(el(doc, 'p', { className: 'rp-note', text: jt('remote.pwa.inbox.allowOnPc', 'This one can only be allowed on your PC.') }));
+      if (item.can_allow === false) body.push(el(doc, 'p', { className: 'rp-note', text: jt('remote.pwa.inbox.allowOnPc', 'This one can only be allowed on your PC.') }));
       const deny = track(button(doc, { id: 'deny', label: jt('remote.pwa.inbox.deny', 'Deny') }));
       const allow = track(button(doc, {
         id: 'allow-once', label: jt('remote.pwa.inbox.allowOnce', 'Allow once'), variant: 'primary', disabled: !canAllow,

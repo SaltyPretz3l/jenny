@@ -163,6 +163,7 @@ class DataLifecycleService extends EventEmitter {
     this.workspaceRestoreReview = null;
     this.workspaceRecoveryRoot = '';
     this.workspaceRecoveryPromise = null;
+    this._overviewInflight = null;
     void this._ensureWorkspaceRecovery().catch((error) => {
       this.logger?.('WARN', 'data_lifecycle.workspace_restore_recovery_deferred', {
         reason: String(error?.reason || 'workspace_restore_recovery_incomplete').slice(0, 80),
@@ -245,28 +246,37 @@ class DataLifecycleService extends EventEmitter {
   }
 
   async getOverview() {
-    // Started first: the walk is the slowest part (time-sliced, capped by its budget).
-    const storageModels = this.hasSeparateStorageRoot ? this._storageModelsSummary() : null;
-    await this._ensureWorkspaceRecovery();
-    const workspaceRoot = this._workspaceRoot();
-    const summaries = this.sessionStore?.listSessions?.() || [];
-    const portablePreferences = this.preferencesStore.read();
-    return this._result('', 'ready', {
-      counts: {
-        chats: Array.isArray(summaries) ? summaries.length : 0,
-        attachments: await countSessionAttachmentsAsync(this.sessionStore),
-        memory: [
-          path.join(this.userDataPath, 'sidecar-memory.db'),
-          this.runtimePath && path.join(this.runtimePath, 'jenny_memory.db'),
-        ].filter((candidate) => candidate && fs.existsSync(candidate)).length,
-        workspace: workspaceRoot ? countFiles(path.join(workspaceRoot, '.jenny')) : 0,
-      },
-      workspace: { available: Boolean(workspaceRoot), name: workspaceRoot ? path.basename(workspaceRoot) : '' },
-      freshProfile: loadRestoreService().isMeaningfullyFresh({ userDataPath: this.userDataPath, sessionStore: this.sessionStore }),
-      defaultArchiveRoot: buildDefaultArchiveRoot(this.documentsPath, process.env, this.userDataPath),
-      appearance: portablePreferences?.appearance || { paletteId: 'obsidian' },
-      ...(storageModels ? { storageModels: await storageModels } : {}),
-    });
+    if (this._overviewInflight) return this._overviewInflight;
+    const task = (async () => {
+      // Started first: the walk is the slowest part (time-sliced, capped by its budget).
+      const storageModels = this.hasSeparateStorageRoot ? this._storageModelsSummary() : null;
+      await this._ensureWorkspaceRecovery();
+      const workspaceRoot = this._workspaceRoot();
+      const summaries = this.sessionStore?.listSessions?.() || [];
+      const portablePreferences = this.preferencesStore.read();
+      return this._result('', 'ready', {
+        counts: {
+          chats: Array.isArray(summaries) ? summaries.length : 0,
+          attachments: await countSessionAttachmentsAsync(this.sessionStore),
+          memory: [
+            path.join(this.userDataPath, 'sidecar-memory.db'),
+            this.runtimePath && path.join(this.runtimePath, 'jenny_memory.db'),
+          ].filter((candidate) => candidate && fs.existsSync(candidate)).length,
+          workspace: workspaceRoot ? countFiles(path.join(workspaceRoot, '.jenny')) : 0,
+        },
+        workspace: { available: Boolean(workspaceRoot), name: workspaceRoot ? path.basename(workspaceRoot) : '' },
+        freshProfile: loadRestoreService().isMeaningfullyFresh({ userDataPath: this.userDataPath, sessionStore: this.sessionStore }),
+        defaultArchiveRoot: buildDefaultArchiveRoot(this.documentsPath, process.env, this.userDataPath),
+        appearance: portablePreferences?.appearance || { paletteId: 'obsidian' },
+        ...(storageModels ? { storageModels: await storageModels } : {}),
+      });
+    })();
+    this._overviewInflight = task;
+    try {
+      return await task;
+    } finally {
+      if (this._overviewInflight === task) this._overviewInflight = null;
+    }
   }
 
   async _flushCanonicalStores() {

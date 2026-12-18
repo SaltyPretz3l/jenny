@@ -249,3 +249,18 @@ def test_knowledge_docx_cursor_reaches_the_adapter_and_names_knowledge_view(corp
 
     assert seen == [{"path": "memo.docx", "cursor": "docx:0123456789abcdef:41"}]
     assert "call knowledge_view again" in _payload(result)["summary"]["continuation_hint"]
+
+
+def test_knowledge_view_refuses_sensitive_requested_name_and_linked_folder(corpus):
+    from sidecar.ai.error_codes import CMP_TOOL_POLICY_DENIED
+    from sidecar.ai.tools.contracts import ToolExecutionFailure
+    from tests.sidecar._platform_skips import make_dir_link
+
+    (corpus["root_a"] / ".ssh").mkdir()
+    (corpus["root_a"] / ".ssh" / "known_hosts").write_text("canary-kv-ssh\n", encoding="utf-8")
+    make_dir_link(corpus["root_a"] / "shortcut", corpus["root_a"] / ".ssh")
+
+    with pytest.raises(ToolExecutionFailure) as exc:
+        knowledge_view_tool({"path": "project-x/shortcut/known_hosts"}, _WORKSPACE)
+    assert exc.value.code == CMP_TOOL_POLICY_DENIED
+    assert "sensitive_path" in exc.value.message

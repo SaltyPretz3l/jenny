@@ -25,14 +25,23 @@ function fixture(t) {
       child_creation_hash: 'd'.repeat(64), reporting_consent_id: '11111111-1111-4111-8111-111111111111',
     },
   };
-  return { store, spec, service: { sessionStore: store, projectAuthority: { captureProject: (id) => ({ project_id: id }) } } };
+  const emitted = [];
+  return {
+    store, spec, emitted,
+    service: {
+      sessionStore: store,
+      projectAuthority: { captureProject: (id) => ({ project_id: id }) },
+      emitSessionsChanged: (event) => emitted.push(event),
+    },
+  };
 }
 
 test('linked-child creation flushes, projects bounded provenance and survives empty-session sweeping', (t) => {
-  const { store, spec, service } = fixture(t);
+  const { store, spec, service, emitted } = fixture(t);
   const created = createLinkedChildSession(service, spec);
   assert.equal(created.ok, true);
   assert.equal(store.hasPendingWrites(), false);
+  assert.deepEqual(emitted, [{ session_ids: [spec.childSessionId, spec.spawnedFrom.parent_session_id] }]);
   const child = store.getSession(spec.childSessionId);
   assert.equal(child.session_incarnation, spec.childIncarnation);
   assert.deepEqual(child.spawned_from, spec.spawnedFrom);

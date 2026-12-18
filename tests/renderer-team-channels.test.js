@@ -309,60 +309,66 @@ test('the menu for a member who did not make it, #team and an archived channel k
   assert.equal(item(h, 'delete').classList.contains('inv-context-menu-item--danger'), true);
 });
 
-test('Rename turns the name into a field: Enter sends the update with the row revision, Esc sends nothing', async (t) => {
+test('Rename opens a modal leaving the header intact: Enter sends with rev, Esc cancels, validation stays in modal', async (t) => {
   const h = await open({ team: asOwner() });
   t.after(h.restore);
   await show(h, DESIGN);
   await openMenu(h);
   await pick(h, 'rename');
-  const edit = head(h).querySelector('[data-chan-edit="name"]');
+  assert.ok(h.modal('[role="dialog"][aria-modal="true"]'));
+  assert.equal(head(h).querySelector('[data-chan-edit]'), null, 'no inline field in header');
+  assert.equal(head(h).querySelector('.team-head__name').textContent, '#design', 'header stays untouched');
+  const edit = h.modal('[data-chan-edit="name"]');
   assert.equal(edit.value, 'design');
   assert.equal(h.window.document.activeElement, edit);
-  assert.equal(head(h).querySelector('.team-head__hint').textContent, 'Enter saves · Esc cancels');
-  type(h, 'visual', edit);
-  key(h, edit, 'Escape');
+  assert.deepEqual([edit.selectionStart, edit.selectionEnd], [0, 6], 'channel name is selected');
+  assert.equal(h.modal('.team-head__hint').textContent, 'Enter saves · Esc cancels');
+  type(h, '#bad', edit);
+  key(h, h.modal('[data-chan-edit="name"]'), 'Enter');
+  await flush();
+  assert.equal(h.modal('.team-head__hint').dataset.error, 'true');
+  assert.match(h.modal('.team-head__hint').textContent, /Do not start/);
+  key(h, h.modal('[data-chan-edit="name"]'), 'Escape');
   await flush();
   assert.deepEqual(h.sent('chatChannelUpdate'), [], 'Esc sends nothing');
-  assert.equal(head(h).querySelector('[data-chan-edit]'), null);
-  assert.equal(head(h).querySelector('.team-head__name').textContent, '#design');
+  assert.equal(h.modal(), null);
   assert.equal(h.window.document.activeElement, optionsButton(h));
   await openMenu(h);
   await pick(h, 'rename');
-  const again = head(h).querySelector('[data-chan-edit="name"]');
-  type(h, '  visual  ', again);
-  key(h, again, 'Enter');
+  type(h, '  visual  ', h.modal('[data-chan-edit="name"]'));
+  key(h, h.modal('[data-chan-edit="name"]'), 'Enter');
   await flush();
   assert.deepEqual(sentOf(h, 'chatChannelUpdate'), [{ team_id: OTHER, channel_id: DESIGN, name: 'visual', expected_rev: 3 }]);
-  assert.equal(head(h).querySelector('[data-chan-edit]'), null, 'success closes the field; the push renames the row');
+  assert.equal(h.modal(), null, 'success closes the modal; the push renames the row');
   h.listeners.chat({ team_id: OTHER, type: 'channels', partial: true, channels: [{ ...DESIGN_ROW, name: 'visual', rev: 4 }] });
   await flush();
   assert.equal(head(h).querySelector('.team-head__name').textContent, '#visual');
   assert.deepEqual(names(h), ['team', 'visual', 'random']);
 });
 
-test('Edit topic turns the sub line into a field; a refusal keeps it open with the reason, a name that did not change sends nothing', async (t) => {
+test('Edit topic opens a modal leaving the header intact; a refusal keeps it open with the reason; unchanged sends nothing', async (t) => {
   const h = await open({ team: asOwner(), answers: { chatChannelUpdate: FAILURE('team_chat_stale') } });
   t.after(h.restore);
   await show(h, DESIGN);
   await openMenu(h);
   await pick(h, 'topic');
-  const edit = head(h).querySelector('[data-chan-edit="topic"]');
+  assert.equal(head(h).querySelector('[data-chan-edit]'), null);
+  const edit = h.modal('[data-chan-edit="topic"]');
   assert.equal(edit.value, 'Homepage and brand work');
   key(h, edit, 'Enter');
   await flush();
   assert.deepEqual(h.sent('chatChannelUpdate'), [], 'an unchanged topic is not sent');
-  assert.equal(head(h).querySelector('[data-chan-edit]'), null);
+  assert.equal(h.modal(), null);
   await openMenu(h);
   await pick(h, 'topic');
-  const field2 = head(h).querySelector('[data-chan-edit="topic"]');
-  type(h, 'Brand and web', field2);
-  key(h, field2, 'Enter');
+  type(h, 'Brand and web', h.modal('[data-chan-edit="topic"]'));
+  key(h, h.modal('[data-chan-edit="topic"]'), 'Enter');
   await flush();
   assert.deepEqual(sentOf(h, 'chatChannelUpdate'), [{ team_id: OTHER, channel_id: DESIGN, topic: 'Brand and web', expected_rev: 3 }]);
-  const kept = head(h).querySelector('[data-chan-edit="topic"]');
-  assert.ok(kept, 'the field stays open');
+  const kept = h.modal('[data-chan-edit="topic"]');
+  assert.ok(kept, 'the modal stays open');
   assert.equal(kept.value, 'Brand and web', 'with what was typed');
-  assert.match(head(h).querySelector('.team-head__hint').textContent, /^This channel changed while you were editing\./u);
+  assert.match(h.modal('.team-head__hint').textContent, /^This channel changed while you were editing\./u);
 });
 
 test('Archive sends on: true; Unarchive from the closed composer sends on: false and is disabled with its reason for a member', async (t) => {
@@ -516,19 +522,18 @@ test('a refused delete says why in the dialog and keeps it open', async (t) => {
   assert.match(dialog.querySelector('[role="alert"]').textContent, /Archive the channel first\./u);
 });
 
-test('a push while a field is open keeps what was typed and the keyboard focus', async (t) => {
+test('a push while a modal edit is open keeps what was typed and the keyboard focus', async (t) => {
   const h = await open({ team: asOwner() });
   t.after(h.restore);
   await show(h, DESIGN);
   await openMenu(h);
   await pick(h, 'rename');
-  const edit = head(h).querySelector('[data-chan-edit="name"]');
-  type(h, 'vis', edit);
+  type(h, 'vis', h.modal('[data-chan-edit="name"]'));
   const before = head(h).innerHTML;
   h.listeners.chat({ team_id: OTHER, type: 'channels', partial: true, channels: [{ ...DESIGN_ROW, notify: 'none' }] });
   await flush();
   assert.notEqual(head(h).innerHTML, before, 'the header was drawn again');
-  const again = head(h).querySelector('[data-chan-edit="name"]');
+  const again = h.modal('[data-chan-edit="name"]');
   assert.equal(again.value, 'vis');
   assert.equal(h.window.document.activeElement, again);
   key(h, again, 'Enter');
@@ -536,16 +541,20 @@ test('a push while a field is open keeps what was typed and the keyboard focus',
   assert.deepEqual(sentOf(h, 'chatChannelUpdate'), [{ team_id: OTHER, channel_id: DESIGN, name: 'vis', expected_rev: 3 }]);
 });
 
-test('switching channel while a field is open drops it without sending', async (t) => {
+test('switching channel or hiding the tab while an edit or delete modal is open drops it without sending', async (t) => {
   const h = await open({ team: asOwner() });
   t.after(h.restore);
   await show(h, DESIGN);
   await openMenu(h);
   await pick(h, 'topic');
-  assert.ok(head(h).querySelector('[data-chan-edit="topic"]'));
+  assert.ok(h.modal('[data-chan-edit="topic"]'));
   await show(h, RANDOM);
-  assert.equal(head(h).querySelector('[data-chan-edit]'), null);
+  assert.equal(h.modal(), null);
   assert.deepEqual(h.sent('chatChannelUpdate'), []);
+  await openMenu(h);
+  await pick(h, 'rename');
+  h.tab.hideTeamTab();
+  assert.equal(h.modal(), null);
 });
 
 test('a search result in a custom channel shows that channel first', async (t) => {

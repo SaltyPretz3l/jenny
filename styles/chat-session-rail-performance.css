@@ -177,3 +177,73 @@
 .session-rail-perf-use-row {
   color: var(--text-secondary);
 }
+
+/* D1 A: live combined throughput strip above the 2x2 grid (shown only while 2+ chats stream). */
+.session-rail-perf-aggregate {
+  display: grid;
+  gap: var(--space-1);
+  margin-block-end: var(--space-3);
+  padding-block: var(--space-3);
+  padding-inline: var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-2);
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.session-rail-perf-agg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.session-rail-perf-agg-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.session-rail-perf-live-dot {
+  inline-size: 6px;
+  block-size: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--status-fg-success, var(--accent-primary));
+}
+
+.session-rail-perf-agg-meta {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.session-rail-perf-agg-values {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  color: var(--text-primary);
+  font-size: var(--font-size-footnote);
+}
+
+.session-rail-perf-agg-rate {
+  font-weight: 600;
+}
+
+.session-rail-perf-agg-sub {
+  color: var(--text-secondary);
+}
+
+/* D2 A: closed session + spawned-chat rollup disclosure beneath the 2x2 grid. */
+.session-rail-perf-rollup {
+  margin-block-start: var(--space-3);
+  padding-inline: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+}

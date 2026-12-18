@@ -1,11 +1,11 @@
 {
   "index_html_lines": {
-    "baseline": 1799,
-    "note": "Lowered 2026-12-13 (row 191 C9: the setup hub boot script and the Settings setup-progress container retired). Goes down only. History: docs/history/complexity-ratchet-history.md."
+    "baseline": 1798,
+    "note": "Lowered 2026-12-16 (row 254: retired legacy renderer/chat/renderer-diff-hunks-render.js boot script). Goes down only. History: docs/history/complexity-ratchet-history.md."
   },
   "index_html_scripts": {
-    "baseline": 690,
-    "note": "Lowered 2026-12-13 (row 191 C9: the setup hub boot script retired). Goes down only. History: docs/history/complexity-ratchet-history.md."
+    "baseline": 689,
+    "note": "Lowered 2026-12-16 (row 254: retired legacy renderer/chat/renderer-diff-hunks-render.js boot script). Goes down only. History: docs/history/complexity-ratchet-history.md."
   },
   "raw_primitive_allowlist_budget": {
     "baseline": 33,

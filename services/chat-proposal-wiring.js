@@ -20,9 +20,20 @@ const { scheduleSlicedStartupReconcile } = require('./time-sliced-steps');
 
 function createLazyProposalStore(backendService) {
   const unavailable = { ok: false, reason: 'unavailable' };
+  let cachedSessionStore = null;
+  let cachedProposalStore = null;
   const withStore = (fn, fallback = unavailable) => {
     const store = backendService.sessionStore;
-    return store ? fn(createChatProposalStore(store)) : fallback;
+    if (!store) {
+      cachedSessionStore = null;
+      cachedProposalStore = null;
+      return fallback;
+    }
+    if (store !== cachedSessionStore) {
+      cachedSessionStore = store;
+      cachedProposalStore = createChatProposalStore(store);
+    }
+    return fn(cachedProposalStore);
   };
   return {
     read: (sessionId) => withStore((proposalStore) => proposalStore.read(sessionId)),

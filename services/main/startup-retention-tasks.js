@@ -5,6 +5,7 @@ const { createArtifactRetentionService } = require('../artifact-retention-servic
 const { payloadPathsFromMessages } = require('../backend/ipc-payload-retention');
 const { pruneLegacySessionFiles } = require('../backend/session-legacy-file-prune');
 const { pruneOrphanedProfileTemps } = require('../data-lifecycle/orphaned-profile-temps');
+const { cleanupObsoleteCompileCache } = require('./compile-cache-cleanup');
 
 // Message attachments only change through message mutations, and every message
 // mutation bumps updated_at (append/update/replace/truncate). Tool-result event
@@ -360,6 +361,27 @@ function scheduleStartupRetentionTasks({
       });
     };
     runInitialRetentionTaskWhenReady(backendService, pruneLegacyFiles, { setTimeoutRef, staggerMs: 12000 });
+    const profileRoot = path.dirname(legacySessionFilePath);
+    const sweepObsoleteCompileCache = () => {
+      Promise.resolve(cleanupObsoleteCompileCache({ userDataPath: profileRoot, log })).catch((err) => {
+        log('WARN', 'compile_cache.cleanup_failed', { error: String(err?.message || err) });
+      });
+    };
+    runInitialRetentionTaskWhenReady(backendService, sweepObsoleteCompileCache, { setTimeoutRef, staggerMs: 14000 });
+  }
+  if (typeof backendService?.sessionRuntime?.maintainTerminalDetail === 'function') {
+    // Periodic bounded retention slice (row 203 C2): ensures terminal compaction
+    // and tombstone pruning advance through populated stores during idle time
+    // without blocking startup or shortening retention windows.
+    const runRuntimeRetention = () => {
+      try {
+        backendService.sessionRuntime?.maintainTerminalDetail?.();
+      } catch (err) {
+        log('WARN', 'session_runtime.periodic_retention_failed', { error: String(err?.message || err) });
+      }
+    };
+    runInitialRetentionTaskWhenReady(backendService, runRuntimeRetention, { setTimeoutRef, staggerMs: 16000 });
+    unrefInterval(setIntervalRef(runRuntimeRetention, 30 * 60 * 1000));
   }
 }
 

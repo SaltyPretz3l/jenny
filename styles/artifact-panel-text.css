@@ -103,7 +103,7 @@
   gap: var(--space-1);
   padding: 2px var(--space-3);
   border: 1px solid var(--border-default);
-  border-radius: 999px;
+  border-radius: var(--radius-base);
   background: var(--bg-surface);
   color: var(--text-primary);
   font-size: var(--tl-font-meta);

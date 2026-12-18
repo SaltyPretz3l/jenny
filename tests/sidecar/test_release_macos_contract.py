@@ -30,6 +30,7 @@ def test_public_workflow_is_build_only_for_dispatch_and_verifies_before_upload()
     data = workflow()
     policy = load_script('scripts/checks/check_release_version_policy.py')
     assert policy._validate_public_release_safety(data) == []
+    assert data['jobs']['publish']['continue-on-error'] == "${{ matrix.release_platform != 'windows' }}"
     build = data['jobs']['build']
     assert "github.event_name == 'workflow_dispatch'" in build['if']
     assert "github.event_name == 'push'" in data['jobs']['prepare']['if']
@@ -48,7 +49,7 @@ def test_public_workflow_is_build_only_for_dispatch_and_verifies_before_upload()
 def test_release_policy_rejects_publication_regressions(mutation):
     data = copy.deepcopy(workflow())
     steps = data['jobs']['build']['steps']
-    upload = next(step for step in steps if 'release_assets.py upload' in step.get('run', ''))
+    upload = next(step for step in steps if step.get('name') == 'Hand off verified packages')
     verifier = next(step for step in steps if 'verify_macos_release.py' in step.get('run', ''))
     if mutation == 'unguarded':
         upload.pop('if')
@@ -141,7 +142,7 @@ def test_linux_prepackaged_publication_requires_smoke_and_public_push(mutation):
     elif mutation == 'ignored-smoke':
         smoke['continue-on-error'] = True
     else:
-        publish = next(step for step in steps if 'release_assets.py upload' in step.get('run', ''))
+        publish = next(step for step in steps if step.get('name') == 'Hand off verified packages')
         publish.pop('if')
     policy = load_script('scripts/checks/check_release_version_policy.py')
     assert policy._validate_public_release_safety(data)
@@ -159,6 +160,8 @@ def test_linux_publication_policy_accepts_job_rename_and_equivalent_flags():
     data = copy.deepcopy(workflow())
     job = data['jobs'].pop('build-linux')
     data['jobs']['linux-packages'] = job
+    data['jobs']['publish']['needs'].remove('build-linux')
+    data['jobs']['publish']['needs'].append('linux-packages')
     for step in job['steps']:
         step['run'] = step.get('run', '').replace(
             '--existing-artifacts --composition release', '--composition=release --existing-artifacts'
@@ -177,8 +180,8 @@ def test_linux_publication_cannot_bypass_verification_or_push_guard(mutation):
     elif mutation == 'late':
         steps.append(steps.pop(steps.index(smoke)))
     else:
-        publish = next(step for step in steps if 'release_assets.py upload' in step.get('run', ''))
-        publish['run'] = publish['run'].replace('--platform linux', '--platform=linux')
+        publish = next(step for step in steps if step.get('name') == 'Hand off verified packages')
+        publish['with']['name'] = 'verified-linux'
         publish.pop('if')
     policy = load_script('scripts/checks/check_release_version_policy.py')
     assert policy._validate_public_release_safety(data)
@@ -197,8 +200,8 @@ def test_upload_checks_survive_job_rename_and_same_step_reordering(job_name, mar
     verification = next(step for step in steps if marker in step.get('run', ''))
     steps.remove(verification)
     if mutation == 'same-step-late':
-        upload = next(step for step in steps if 'release_assets.py upload' in step.get('run', ''))
-        upload['run'] += '\n' + verification['run']
+        upload = next(step for step in steps if step.get('name') == 'Hand off verified packages')
+        upload['run'] = verification['run']
     policy = load_script('scripts/checks/check_release_version_policy.py')
     assert policy._validate_public_release_safety(data)
 
@@ -223,3 +226,43 @@ def test_lipo_arch_check_names_the_binary_before_the_operation(tmp_path, monkeyp
     lipo = [argv for argv in calls if argv[0] == 'lipo']
     assert lipo == [['lipo', str(binary), '-verify_arch', 'arm64']
                     for binary in [app_binary, sidecar]]
+
+
+@pytest.mark.parametrize("mutation", ["write", "persist", "missing-dependency", "wrong-artifact", "unguarded"])
+def test_publishing_is_isolated_from_build_dependencies(mutation):
+    data = workflow()
+    jobs = data["jobs"]
+    if mutation == "write":
+        jobs["build"]["permissions"] = {"contents": "write"}
+    elif mutation == "persist":
+        checkout = next(s for s in jobs["build-linux"]["steps"] if "checkout@" in s.get("uses", ""))
+        checkout.pop("with")
+    elif mutation == "missing-dependency":
+        jobs["publish"]["needs"].remove("build-linux")
+    elif mutation == "wrong-artifact":
+        jobs["publish"]["steps"][1]["with"]["name"] = "unverified"
+    else:
+        jobs["publish"].pop("if")
+    policy = load_script("scripts/checks/check_release_version_policy.py")
+    assert policy._validate_public_release_safety(data)
+
+
+def test_jb077_and_jb081_workflow_triggers_sha_pins_and_https_proto() -> None:
+    hosted = yaml.safe_load((ROOT / ".github/workflows/hosted.yml").read_text(encoding="utf-8"))
+    on_block = hosted.get("on", hosted.get(True, {}))
+    assert "push" in on_block and "main" in on_block["push"]["branches"]
+
+    data = copy.deepcopy(workflow())
+    data["jobs"]["publish"]["steps"][0]["uses"] = "actions/checkout@v4"
+    policy = load_script("scripts/checks/check_release_version_policy.py")
+    violations = policy._validate_public_release_safety(data)
+    assert any("full commit SHA" in item for item in violations)
+
+    for rel in (
+        ".github/workflows/release.yml",
+        ".github/workflows/ci-linux-package.yml",
+        ".github/workflows/hosted.yml",
+    ):
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        assert "--proto 'https'" not in text, rel
+        assert "--proto '=https' --proto-redir '=https'" in text, rel

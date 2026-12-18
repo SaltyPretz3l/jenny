@@ -26,7 +26,7 @@
  * and members, E22) opens the create field in place. Every name is drawn escaped, bidi isolated (dir="auto") and cut
  * by CSS; a name the host gave longer than 80 characters is cut here too.
  *
- * Shared by the project views (no script file of their own): `button` and `confirmBlock`, `plain` (host text with
+ * Shared by the project views (no script file of their own): `button`, `plain` (host text with
  * bidi and zero-width characters removed and cut, for an approval's summary and a saved path), and the checks main
  * makes before it sends (services/team/ipc-methods.js and the host's rules), mirrored so the person reads the
  * matching sentence: `checkName`, `checkFolder`, `checkReason`. tests/team-project-rules-client.test.js pins them
@@ -76,11 +76,6 @@
     return inv().actionButton({ label, variant, size: 'sm', title, disabled, dataset: { 'project-action': action, ...dataset },
       ...(ariaLabel ? { ariaLabel } : {}), ...(ariaDescription ? { ariaDescription } : {}) });
   }
-  // The one confirm of the project views: a named group, its sentence, its buttons (the first is focused on open).
-  function confirmBlock(label, text, actions, className = 'team-set-confirm') {
-    return '<div class="' + className + '" role="group" aria-label="' + escapeHtml(label) + '"><p dir="auto">' + escapeHtml(text) + '</p><div class="team-set-inline">' + actions + '</div></div>';
-  }
-
   // Writes `html` into `el`, keeping a field named in `keepIds` that is already there (its node, value, caret, IME
   // composition and undo): the nodes around it are replaced, the field and its ancestors stay, their attributes (all
   // but a field's value) taken from the new markup. With no such field, or none in the new markup, it is a plain write.
@@ -177,16 +172,16 @@
     return kept === undefined ? index === 0 : kept;
   }
   function toggle(teamId, memberId, projectId, index) { prefs.setProjectOpen(teamId, foldKey(memberId, projectId), !isOpen(teamId, memberId, projectId, index)); }
+  function anyOpen(teamId, memberId, projectIds) { return (projectIds || []).some((id, index) => isOpen(teamId, memberId, id, index)); }
+  function setAllOpen(teamId, memberId, projectIds, open) { for (const id of projectIds || []) prefs.setProjectOpen(teamId, foldKey(memberId, id), open === true); }
   // A project gone from this member's list: its fold goes too.
   function pruneFolds(teamId, memberId, projectIds) { prefs.pruneProjects(teamId, memberId + '|', projectIds); }
   // The project's Resolved fold: shut until the member opens it.
   const resolvedOpen = (teamId, memberId, projectId) => prefs.resolvedOpen(teamId, foldKey(memberId, projectId));
   function toggleResolved(teamId, memberId, projectId) { prefs.setResolvedOpen(teamId, foldKey(memberId, projectId), !resolvedOpen(teamId, memberId, projectId)); }
   function createOf(teamId) { return creating.get(teamId) || null; }
-  // The field shows its section whatever the fold says, so opening it unfolds the section for good (the heading then tells the truth).
   function openCreate(teamId) {
     if (!creating.has(teamId)) creating.set(teamId, { name: '', error: '', busy: false });
-    if (prefs.read(teamId).folds.projects) prefs.write(teamId, { folds: { projects: false } });
   }
   function closeCreate(teamId) { creating.delete(teamId); }
   // A team left or gone: its pages and its field go; the folds are the member's own and stay on this PC.
@@ -194,12 +189,20 @@
   function rowOf(teamId) { return rowing.get(teamId) || null; }
   function openRow(teamId, sessionId, mode, value = '') { rowing.set(teamId, { sessionId, mode, value, busy: false, note: '' }); }
   function closeRow(teamId) { rowing.delete(teamId); }
+  // Drops any non-busy create, rename or delete modal state for a team (status error notes stay on their row).
+  function clearIdle(teamId) {
+    const field = creating.get(teamId);
+    if (field && !field.busy) creating.delete(teamId);
+    const row = rowing.get(teamId);
+    if (row && row.mode !== 'note' && !row.busy) rowing.delete(teamId);
+  }
 
-  // What the row's menu offers this member (role: the project role, the team owner counts as an admin). A choice the
-  // member may not use stays, disabled, with the reason.
-  function rowMenu({ role, owner = false, running = false }) {
-    const admin = owner || role === 'admin' || role === 'owner';
-    const mayRename = admin || role === 'writer';
+  // What the row's menu offers this member (role: the project role, the team owner counts as an admin; a read-only team
+  // member may neither rename nor delete). A choice the member may not use stays, disabled, with the reason.
+  function rowMenu({ role, owner = false, running = false, teamRole = '' }) {
+    const readOnly = teamRole === 'read_only';
+    const admin = !readOnly && (owner || role === 'admin' || role === 'owner');
+    const mayRename = !readOnly && (admin || role === 'writer');
     let reason = '';
     if (!admin) reason = jt('team.projects.deleteAdmins', 'Only the project’s admins can delete');
     else if (running) reason = jt('team.projects.deleteRunning', 'A turn is running. Stop it first');
@@ -296,27 +299,13 @@
       dataset: { 'team-tab-action': 'conv-menu', 'session-id': row.session_id, 'project-id': project.id }, trustedHtml: DOTS });
   }
 
-  function deleteConfirm(state, title, project) {
-    const label = jt('team.projects.deleteConversation', 'Delete conversation');
-    const cancel = jt('team.projects.cancel', 'Cancel');
-    const dataset = (action) => ({ 'team-tab-action': action, 'session-id': state.sessionId });
-    const sentence = jt('team.projects.deleteConversationConfirm', 'Delete “{title}” for everyone in {project}? This cannot be undone.', { title, project: clean(project.name) });
-    return '<div class="team-row__confirm" role="group" aria-label="' + escapeHtml(label) + '"><p dir="auto">' + escapeHtml(sentence) + '</p><div>'
-      + inv().actionButton({ label: jt('team.projects.convDelete', 'Delete'), variant: 'danger', size: 'sm', title: label, dataset: dataset('conv-delete-yes'), disabled: state.busy })
-      + inv().actionButton({ label: cancel, variant: 'ghost', size: 'sm', title: cancel, dataset: dataset('conv-delete-no') }) + '</div></div>';
-  }
-
-  // The row: its link and menu button, or the rename field in their place; a delete confirm and a refusal's sentence under it.
+  // The row: its link and menu button, plus a status refusal's sentence under it (rename and delete open in a modal).
   function conversationRow(pv, row, project) {
     const title = clean(row.title) || jt('team.projects.untitled', 'Untitled conversation');
     const state = pv.rowing && pv.rowing.sessionId === row.session_id ? pv.rowing : null;
-    const rename = state && state.mode === 'rename';
-    const inside = rename
-      ? globalThis.inventoryTextField({ id: RENAME_ID, value: state.value, ariaLabel: jt('team.projects.convNameLabel', 'Conversation name'), maxLength: TITLE_MAX, disabled: state.busy })
-      : conversationLink(pv, row, title) + conversationMenuButton(row, project, title);
-    return '<div class="team-row--conv' + (rename ? ' team-inline-name' : '') + '" data-conv-row="' + escapeHtml(row.session_id) + '" data-team-status="' + lifecycle.statusOf(row) + '">' + inside + '</div>'
-      + (state && state.mode === 'confirm' ? deleteConfirm(state, title, project) : '')
-      + (state && state.note ? '<p class="team-set-note team-proj__note" role="status">' + escapeHtml(state.note) + '</p>' : '');
+    const inside = conversationLink(pv, row, title) + conversationMenuButton(row, project, title);
+    return '<div class="team-row--conv" data-conv-row="' + escapeHtml(row.session_id) + '" data-team-status="' + lifecycle.statusOf(row) + '">' + inside + '</div>'
+      + (state && state.mode === 'note' && state.note ? '<p class="team-set-note team-proj__note" role="status">' + escapeHtml(state.note) + '</p>' : '');
   }
 
   // What a folded project shows of its rows, and what the Projects heading adds up over every joined project: its
@@ -410,7 +399,7 @@
     const defaultLabel = jt('team.projects.defaultChannel', 'general');
     const defaultTitle = jt('team.projects.defaultChannelTitle', '#general in {project}', { project: name });
     const channel = listed ? helpers.channelRow(listed, { name: defaultLabel, title: defaultTitle }) : loadingChannelRow(channelId, name);
-    const writes = row.role === 'admin' || row.role === 'writer' || row.role === 'owner';
+    const writes = pv.teamRole !== 'read_only' && (row.role === 'admin' || row.role === 'writer' || row.role === 'owner');
     const addChannel = !deleting ? newChannelButton(pv, row, name, writes) : '';
     const kids = channel + subRows(pv, row, helpers) + chatRows(pv, row)
       + (writes && !deleting ? rowButton('conv-new', { name: jt('team.projects.newChat', 'New chat'), disabled: pv.making === true,
@@ -431,32 +420,96 @@
       + '</div></div>';
   }
 
-  function createHtml(pv) {
-    const field = pv.create;
-    if (!field) return '';
-    const label = jt('team.projects.nameLabel', 'Project name');
-    const create = jt('team.projects.create', 'Create');
+  // Modal descriptor for the active rail overlay (New project, conversation Rename or Delete), or null when none applies.
+  function modalSpec(pv, handlers = {}) {
+    if (!pv || !pv.loaded) return null;
     const cancel = jt('team.projects.cancel', 'Cancel');
-    return '<div class="team-inline-name" data-team-project-create>' + globalThis.inventoryTextField({ id: CREATE_ID, value: field.name, ariaLabel: label, placeholder: label, maxLength: NAME_MAX, disabled: field.busy })
-      + inv().actionButton({ label: create, variant: 'primary', size: 'sm', title: jt('team.projects.createTitle', 'Create this project'), dataset: { 'team-tab-action': 'project-create' }, disabled: field.busy })
-      + inv().actionButton({ label: cancel, variant: 'ghost', size: 'sm', title: cancel, dataset: { 'team-tab-action': 'project-create-cancel' } }) + '</div>'
-      + (field.error ? '<p class="team-set-note team-proj__note" role="status">' + escapeHtml(field.error) + '</p>' : '');
+    const wrap = (meta, spec) => ({
+      meta,
+      spec: {
+        ...spec,
+        onInput: (event) => {
+          const t = event.target;
+          if (!t) return;
+          if (meta.kind === 'create' && t.id === CREATE_ID) { const f = creating.get(meta.teamId); if (f) f.name = t.value; }
+          if (meta.kind === 'rename' && t.id === RENAME_ID) { const r = rowing.get(meta.teamId); if (r && r.mode === 'rename') r.value = t.value; }
+        },
+        onAction: (id) => {
+          if (id === 'create' && handlers.onCreate) { handlers.onCreate(meta.teamId); return true; }
+          if (id === 'save' && handlers.onRename) { handlers.onRename(meta.teamId); return true; }
+          if (id === 'delete' && handlers.onDelete) { handlers.onDelete(meta.teamId, meta.sessionId); return true; }
+        },
+        onClose: () => {
+          if (meta.kind === 'create') creating.delete(meta.teamId);
+          else { const r = rowing.get(meta.teamId); if (r && r.mode === meta.kind && r.sessionId === meta.sessionId) rowing.delete(meta.teamId); }
+          if (handlers.onClosed) handlers.onClosed(meta);
+        },
+        restoreFocus: () => (handlers.restoreFocus ? handlers.restoreFocus(meta) : null),
+      },
+    });
+    if (pv.create && pv.mayCreate) {
+      const label = jt('team.projects.nameLabel', 'Project name');
+      return wrap({ kind: 'create', teamId: pv.teamId, sessionId: '', projectId: '' }, {
+        id: 'team-project-create', key: 'create:' + pv.teamId, sig: JSON.stringify(['create', Boolean(pv.create.busy), pv.create.error || '']),
+        title: jt('team.projects.new', 'New project'),
+        bodyHtml: '<div class="team-modal-form">'
+          + globalThis.inventoryTextField({ id: CREATE_ID, label, value: pv.create.name, ariaLabel: label, placeholder: label, maxLength: NAME_MAX, disabled: pv.create.busy })
+          + (pv.create.error ? '<p class="team-set-note" role="status">' + escapeHtml(pv.create.error) + '</p>' : '') + '</div>',
+        submitAction: 'create', initialFocus: 'field', canClose: () => !pv.create.busy,
+        actions: [{ id: 'cancel', label: cancel, disabled: pv.create.busy },
+          { id: 'create', label: jt('team.projects.create', 'Create'), variant: 'primary', disabled: pv.create.busy }],
+      });
+    }
+    const state = pv.rowing;
+    if (!state || (state.mode !== 'rename' && state.mode !== 'confirm')) return null;
+    const project = pv.projects.find((entry) => pv.conversationsOf(entry.id).some((c) => c.session_id === state.sessionId)) || null;
+    const row = project ? pv.conversationsOf(project.id).find((c) => c.session_id === state.sessionId) : null;
+    if (!row || !project) return null;
+    const allowed = rowMenu({ role: project.role, owner: pv.teamRole === 'owner', running: Boolean(pv.activity[row.session_id]?.running), teamRole: pv.teamRole })
+      .find((item) => item.id === (state.mode === 'rename' ? 'rename' : 'delete'));
+    if (!state.busy && allowed && allowed.disabled) return null;
+    const meta = { kind: state.mode, teamId: pv.teamId, sessionId: state.sessionId, projectId: project.id };
+    if (state.mode === 'rename') {
+      const label = jt('team.projects.convNameLabel', 'Conversation name');
+      return wrap(meta, {
+        id: 'team-conversation-rename', key: 'rename:' + pv.teamId + ':' + state.sessionId,
+        sig: JSON.stringify(['rename', Boolean(state.busy), state.note || '']),
+        title: jt('team.conv.rename', 'Rename this conversation'),
+        bodyHtml: '<div class="team-modal-form">'
+          + globalThis.inventoryTextField({ id: RENAME_ID, label, value: state.value, ariaLabel: label, maxLength: TITLE_MAX, disabled: state.busy })
+          + (state.note ? '<p class="team-set-note" role="status">' + escapeHtml(state.note) + '</p>' : '') + '</div>',
+        selectText: true, submitAction: 'save', initialFocus: 'field', canClose: () => !state.busy,
+        actions: [{ id: 'cancel', label: cancel, disabled: state.busy },
+          { id: 'save', label: jt('team.projects.save', 'Save'), variant: 'primary', disabled: state.busy }],
+      });
+    }
+    const title = clean(row.title) || jt('team.projects.untitled', 'Untitled conversation');
+    const sentence = jt('team.projects.deleteConversationConfirm', 'Delete “{title}” for everyone in {project}? This cannot be undone.', { title, project: clean(project.name) });
+    return wrap(meta, {
+      id: 'team-conversation-delete', key: 'delete:' + pv.teamId + ':' + state.sessionId, tone: 'danger',
+      title: jt('team.projects.deleteConversation', 'Delete conversation'),
+      bodyHtml: '<p class="team-modal__copy" dir="auto">' + escapeHtml(sentence) + '</p>'
+        + (state.note ? '<p class="team-set-note" role="alert">' + escapeHtml(state.note) + '</p>' : ''),
+      canClose: () => !state.busy,
+      actions: [{ id: 'cancel', label: cancel, disabled: state.busy },
+        { id: 'delete', label: jt('team.projects.convDelete', 'Delete'), variant: 'primary', disabled: state.busy }],
+    });
   }
 
   // The section, or '' while the team is not online. `pv` is `columnView`'s; `helpers`: the tab view's
   // `channelRow(channel, { name, title, meta })` and `folded` (the member folded the section). Folded, the heading
-  // stands alone with what waits inside; an open create field or a load error shows the section anyway.
+  // stands alone with what waits inside; a load error shows the section anyway (New project opens in a modal).
   function sectionHtml(pv, helpers = {}) {
     if (!pv || (!pv.loaded && !pv.error)) return ''; // drawn once the list is read
     const add = pv.mayCreate ? iconButton('project-new', jt('team.projects.new', 'New project'), PLUS) : '';
-    const folded = helpers.folded === true && !pv.error && !pv.create;
+    const folded = helpers.folded === true && !pv.error;
     const head = sectionHead({ key: 'projects', text: jt('team.projects.heading', 'Projects'), folded, ...(folded ? projectTotals(pv) : {}), add });
     if (folded) return '<div class="team-projects" data-team-projects data-folded="true">' + head + '</div>';
     let body;
     if (pv.error) body = '<p class="team-set-note team-proj__note" role="status">' + escapeHtml(pv.error) + '</p>';
     else {
       const rows = pv.projects.map((row, index) => projectBlock(pv, row, index, helpers)).join('') + pv.unjoined.map((row) => unjoinedBlock(pv, row)).join('');
-      body = createHtml(pv) + (rows || (pv.create ? '' : '<p class="team-col-empty">' + escapeHtml(jt('team.projects.none', 'No shared projects yet.')) + '</p>'));
+      body = rows || '<p class="team-col-empty">' + escapeHtml(jt('team.projects.none', 'No shared projects yet.')) + '</p>';
     }
     return '<div class="team-projects" data-team-projects>' + head + body + '</div>';
   }
@@ -467,7 +520,7 @@
   function columnView({ team, state, current = '', channelRows = [], errorText = () => '', making = false }) {
     if (!team || team.state !== 'online') return null;
     const mayCreate = team.role === 'owner' || team.role === 'member';
-    if (!state) return { teamId: team.team_id, mayCreate, loaded: false };
+    if (!state) return { teamId: team.team_id, teamRole: team.role || '', mayCreate, loaded: false };
     const byChannel = new Map((channelRows || []).filter(Boolean).map((row) => [row.channel_id, row]));
     const order = new Intl.Collator(globalThis.jennyI18n?.tag?.() || undefined, { sensitivity: 'base', numeric: true });
     const subs = new Map(); // project id -> { live, archived } sub-channel rows, each in name order
@@ -479,14 +532,16 @@
     for (const both of subs.values()) for (const list of [both.live, both.archived]) list.sort((a, b) => order.compare(String(a.name || ''), String(b.name || '')));
     const none = Object.freeze({ live: Object.freeze([]), archived: Object.freeze([]) });
     const joined = new Set((state.projects || []).map((row) => row.id));
-    // A row whose conversation is no longer listed loses its state.
+    // A row whose conversation is no longer listed loses its state; create drops if permission was lost.
+    let create = createOf(team.team_id);
+    if (create && !mayCreate) { closeCreate(team.team_id); create = null; }
     let open = rowOf(team.team_id);
     if (open && !(state.conversations || []).some((row) => row.session_id === open.sessionId)) { closeRow(team.team_id); open = null; }
     return {
-      teamId: team.team_id, me: team.member_id, mayCreate, current, making, loaded: Array.isArray(state.projects),
+      teamId: team.team_id, me: team.member_id, teamRole: team.role || '', mayCreate, current, making, loaded: Array.isArray(state.projects),
       error: state.error && !state.projects ? errorText(state.error) : '',
       projects: state.projects || [], unjoined: team.role === 'owner' ? state.unjoined.filter((row) => !joined.has(row.project_id)) : [],
-      activity: state.activity || {}, requests: state.requests || {}, deleting: state.deleting || new Set(), create: createOf(team.team_id), rowing: open,
+      activity: state.activity || {}, requests: state.requests || {}, deleting: state.deleting || new Set(), create, rowing: open,
       conversationsOf: (projectId) => state.conversations.filter((row) => row.project_id === projectId),
       channelRowOf: (id) => byChannel.get(id) || null,
       subsOf: (projectId) => subs.get(projectId) || none,
@@ -514,14 +569,9 @@
     });
   }
 
-  // The create and rename fields keep their caret at the end after the lists were written again under them.
-  function afterWrite(root) {
-    for (const id of [CREATE_ID, RENAME_ID]) {
-      const input = root && root.querySelector ? root.querySelector('#' + id) : null;
-      if (input && input.ownerDocument.activeElement === input && typeof input.setSelectionRange === 'function') input.setSelectionRange(input.value.length, input.value.length);
-    }
-  }
+  // Retained for renderer-team-tab.js; create and rename fields now live in the shared modal host.
+  function afterWrite() {}
 
-  return { PROJECT, CHEVRON, FOLD, PICK, CREATE_ID, RENAME_ID, TITLE_MAX, PSUB_MAX, clean, plain, button, confirmBlock, withFacts, unreadOf, sectionHead, writeKeeping, checkName, checkFolder, checkReason, isPage, projectPage, conversationPage, idOf, viewOf, show, isFresh, settle,
-    toggle, pruneFolds, resolvedOpen, toggleResolved, createOf, openCreate, closeCreate, rowOf, openRow, closeRow, rowMenu, forgetTeam, sectionHtml, waitingIn, jumpEntries, columnView, afterWrite };
+  return { PROJECT, CHEVRON, FOLD, PICK, CREATE_ID, RENAME_ID, TITLE_MAX, PSUB_MAX, clean, plain, button, withFacts, unreadOf, sectionHead, writeKeeping, checkName, checkFolder, checkReason, isPage, projectPage, conversationPage, idOf, viewOf, show, isFresh, settle,
+    toggle, anyOpen, setAllOpen, pruneFolds, resolvedOpen, toggleResolved, createOf, openCreate, closeCreate, rowOf, openRow, closeRow, clearIdle, rowMenu, forgetTeam, modalSpec, sectionHtml, waitingIn, jumpEntries, columnView, afterWrite };
 });

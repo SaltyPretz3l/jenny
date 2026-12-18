@@ -152,10 +152,6 @@
     const retry = one.button ? '<div class="team-set-after">' + retryButton(vm, one.button) + '</div>' : '';
     if (one.line) body += '<div class="team-relay-state">' + inv().statusRow({ tone: one.line[0], message: one.line[1], compact: true }) + retry + '</div>';
     else body += retry;
-    if (!one.on && !one.disabled && vm.confirm === CONFIRM) {
-      body += view.confirmBlock(vm, jt('settings.team.exec.confirm', 'Turn on project commands? Jenny will be able to run commands in a locked box on this PC, once a project’s admin turns them on for that project and a person allows each one. The box has no internet and reaches nothing on this PC except a copy of that project’s files.'),
-        'exec-confirm-on', jt('settings.team.exec.turnOn', 'Turn on'), { variant: 'primary', busyKey: BUSY });
-    }
     const allow = execution ? execution.allow_dep_prepare === true : false;
     let depsReason = '';
     if (vm.forceLocal === true) depsReason = words.forceLocalText();
@@ -232,16 +228,27 @@
     });
   }
 
-  function focusIn(ctx, selector) {
-    const body = ctx.body();
-    const el = body && body.querySelector('[data-team-group="' + GROUP + '"] ' + selector);
-    if (el && typeof el.focus === 'function') el.focus({ preventScroll: true });
-  }
-
-  function closeConfirm(ctx) {
-    ctx.setConfirm('');
-    ctx.render(true);
-    focusIn(ctx, '#' + SWITCH);
+  function modalSpec(vm, data, ctx, m) {
+    const fileSpec = files.modalSpec(vm, data, ctx, m);
+    if (fileSpec) return fileSpec;
+    if (vm.confirm !== CONFIRM) return null;
+    const host = data.host;
+    const hosted = vm.hosted;
+    if (!hosted || !hosted.owner || !vm.online || !host || !host.file_tools) return null;
+    const teamId = hosted.team && hosted.team.team_id;
+    const execution = teamId ? current(data, teamId) : null;
+    const one = rowOne(vm, execution, false);
+    if (one.on || one.disabled) return null;
+    return {
+      key: CONFIRM,
+      tone: 'default',
+      title: jt('settings.team.exec.onTitle', 'Turn on project commands?'),
+      summary: jt('settings.team.exec.confirm', 'Turn on project commands? Jenny will be able to run commands in a locked box on this PC, once a project’s admin turns them on for that project and a person allows each one. The box has no internet and reaches nothing on this PC except a copy of that project’s files.'),
+      actions: [m.cancel(), m.action('exec-confirm-on', jt('settings.team.exec.turnOn', 'Turn on'), { variant: 'primary', busyKey: BUSY })],
+      initialFocus: 'cancel',
+      onAction: (id) => { if (id === 'exec-confirm-on') { setExecution(ctx, teamId, { enabled: true }); return true; } },
+      restoreFocus: m.focusAny(['#' + SWITCH, '[data-team-group="' + GROUP + '"] .settings-group-heading']),
+    };
   }
 
   // A click on the page. True when it was one of this group's.
@@ -256,29 +263,21 @@
         if (execution.enabled === true) setExecution(ctx, teamId, { enabled: false });
         else ctx.setConfirm(ctx.confirm() === CONFIRM ? '' : CONFIRM);
       }
+      if (typeof event.stopPropagation === 'function') event.stopPropagation();
       ctx.render(true); // the shared toggle handler flips the switch it was given; the page draws the state
-      if (ctx.confirm() === CONFIRM) focusIn(ctx, '[data-team-action="confirm-cancel"]');
       return true;
     }
     const deps = closest('[data-inv-toggle="' + DEPS_SWITCH + '"]');
     if (deps) {
       if (!deps.disabled && execution && execution.enabled === true) setExecution(ctx, teamId, { allow_dep_prepare: execution.allow_dep_prepare !== true });
+      if (typeof event.stopPropagation === 'function') event.stopPropagation();
       ctx.render(true);
       return true;
     }
-    const cancel = closest('[data-team-group="' + GROUP + '"] [data-team-action="confirm-cancel"]');
-    if (cancel) { closeConfirm(ctx); return true; }
     const action = closest('[data-team-action="exec-confirm-on"], [data-team-action="exec-retry"]');
     if (!action || action.disabled) return false;
     if (!teamId) return true;
     setExecution(ctx, teamId, action.getAttribute('data-team-action') === 'exec-retry' ? { retry: true } : { enabled: true });
-    return true;
-  }
-
-  // Escape in this group's question closes it and puts focus back on the switch that opened it.
-  function onEscape(event, ctx) {
-    if (event.key !== 'Escape' || ctx.confirm() !== CONFIRM || !event.target || !event.target.closest || !event.target.closest('[data-team-group="' + GROUP + '"] .team-set-confirm')) return false;
-    closeConfirm(ctx);
     return true;
   }
 
@@ -291,5 +290,5 @@
     files.reset();
   }
 
-  return { hostGroup, onClick: (event, ctx) => onClick(event, ctx) || files.onClick(event, ctx), onEscape, after, reset };
+  return { hostGroup, modalSpec, onClick: (event, ctx) => onClick(event, ctx) || files.onClick(event, ctx), after, reset };
 });

@@ -50,6 +50,15 @@ RECALL_DEADLINE_SECONDS = 0.1
 _MAX_RECALL_QUERY_TOKENS = 32
 _CURSOR_PREFIX = "v2."
 _MAX_CURSOR_CHARS = 256
+_SQLITE_TRANSIENT_PRIMARY_CODES = frozenset({5, 6})  # SQLITE_BUSY, SQLITE_LOCKED
+
+
+def _is_transient_sqlite_error(error: sqlite3.DatabaseError) -> bool:
+    code = getattr(error, "sqlite_errorcode", None)
+    if isinstance(code, int) and (code & 0xFF) in _SQLITE_TRANSIENT_PRIMARY_CODES:
+        return True
+    message = str(error).lower()
+    return "locked" in message or "busy" in message
 
 
 def _scope_predicate(
@@ -399,8 +408,9 @@ class _ApprovedMemoriesMixin:
                     ).fetchall()
                     if rows:
                         return rows
-                except sqlite3.DatabaseError:
-                    self._recall_index_available = False
+                except sqlite3.DatabaseError as error:
+                    if not _is_transient_sqlite_error(error):
+                        self._recall_index_available = False
         searchable = "lower(title || ' ' || lesson_text || ' ' || source_excerpt)"
         predicates = " OR ".join(
             f"instr({searchable}, ?) > 0" for _token in bounded_tokens

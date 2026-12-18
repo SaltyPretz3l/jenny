@@ -545,3 +545,26 @@ test('S3: the Files, Changes and thread panes scroll on their own and do not han
   for (const pane of ['.team-preview__body', '.team-col-thread__scroll']) assert.match(named, new RegExp(pane.replace('.', '\\.')), pane + ' keeps its scroll: ' + named);
   for (const rule of panes) assert.ok(rule.declarations.some(([prop, value]) => /^overflow(-y)?$/.test(prop) && value === 'auto'), rule.selector + ' scrolls on its own');
 });
+
+test('UI-03: side column segmented tab strip stays mounted in place across tab clicks so the pill slide animation plays', async (t) => {
+  const m = mount(t, { open: opened({ threads: [summary('tm1', 'message', 1)] }), filesSupported: true, answers: { conversationThreadRead: threadAnswer('tm1', 'message', [reply(R1, DOT, 'Hi')]),
+    projectFiles: { ok: true, entries: [], next_cursor: null, total: 0, capped: false },
+    projectChangesList: { ok: true, changes: [], more: false } } });
+  await flush();
+  click(m, row(m, 'messageId', 'tm1').querySelector('.team-thread-link'));
+  await flush();
+  const group = m.q('.team-col__tabs');
+  assert.ok(group, 'side panel segmented switcher mounted');
+  click(m, tab(m, 'work'));
+  await flush();
+  assert.equal(m.q('.team-col__tabs'), group, 'switching to Work keeps the exact same .inv-segmented DOM node');
+  assert.equal(tab(m, 'work').getAttribute('aria-checked'), 'true');
+  click(m, tab(m, 'thread'));
+  await flush();
+  assert.equal(m.q('.team-col__tabs'), group, 'switching back to Thread keeps the exact same .inv-segmented DOM node');
+  assert.equal(tab(m, 'thread').getAttribute('aria-checked'), 'true');
+  assert.ok(pane(m, 'thread').textContent.includes('Hi'), 'first click back to Thread preserves the open thread instead of resetting to the list');
+  click(m, tab(m, 'thread'));
+  await flush();
+  assert.ok(pane(m, 'thread').querySelector('.team-col-thread__list'), 're-clicking the already-active Thread tab returns to the thread list');
+});

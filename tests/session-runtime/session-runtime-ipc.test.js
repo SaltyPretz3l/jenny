@@ -15,7 +15,6 @@ const METHOD_PATHS = [
   'projects.list',
   'projects.create',
   'projects.rename',
-  'projects.bindRoot',
   'projects.assignSession',
   'projects.adoptWorkspace',
   'projects.delete',
@@ -37,9 +36,8 @@ test('preload contract exposes the closed project and permission-review invoke s
   await bridge.projects.list();
   await bridge.projects.create({ name: 'Alpha' });
   await bridge.projects.rename({ project_id: 'project_alpha', name: 'Beta' });
-  await bridge.projects.bindRoot({
-    project_id: 'project_alpha', root_path: 'G:\\workspace', expected_root_revision: 1,
-  });
+  // JB-087: desktop bridge never exposes bindRoot (renderer must never supply a root path).
+  assert.equal(bridge.projects.bindRoot, undefined);
   await bridge.projects.assignSession({ session_id: 'sess_one', project_id: 'project_alpha' });
   await bridge.projects.adoptWorkspace({ session_id: 'sess_one' });
   await bridge.projects.delete({ project_id: 'project_alpha' });
@@ -50,9 +48,7 @@ test('preload contract exposes the closed project and permission-review invoke s
   await bridge.permissionReview.resolve({ review_id: 'review_one', decision: 'dismiss' });
 
   assert.deepEqual(calls.map(([channel]) => channel), METHOD_PATHS.map((path) => getBridgeChannel(path)));
-  assert.deepEqual(calls[3][1], {
-    project_id: 'project_alpha', root_path: 'G:\\workspace', expected_root_revision: 1,
-  });
+  assert.deepEqual(calls[3][1], { session_id: 'sess_one', project_id: 'project_alpha' });
 });
 
 test('desktop registration forwards snake-case payloads and denies untrusted senders', async () => {
@@ -82,6 +78,7 @@ test('desktop registration forwards snake-case payloads and denies untrusted sen
     },
   });
   assert.deepEqual(channels, METHOD_PATHS.map((path) => getBridgeChannel(path)));
+  assert.equal(handlers.has('projects:bind-root'), false);
 
   const create = handlers.get(getBridgeChannel('projects.create'));
   assert.equal((await create({ trusted: false }, { name: 'Blocked' })).authorized, false);

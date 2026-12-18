@@ -126,18 +126,20 @@ test('the tab number\'s label: any mix reads as one sentence, the landed labels 
   assert.equal(badgeLabel(1, 2, 1, 1), 'Team: 1 channel mentions you, 1 unread conversation, 1 always-allow request waits for you, 2 people want to join');
 });
 
-test('create in place: the plus opens a field, Enter creates, the new project opens on its empty Home', async (t) => {
+test('New project: the plus opens a modal dialog, Enter creates, the new project opens on its empty Home', async (t) => {
   const { h, push } = await openProjects({ answers: { projectCreate: (p) => ({ ok: true, project_id: P3, name: p.name, channel: true }) } });
   t.after(h.restore);
   h.view.q('[data-team-tab-action="project-new"]').click();
-  const field = h.view.q('#teamProjectNewName');
+  assert.ok(h.modal('[role="dialog"][aria-modal="true"]'), 'opens in a centered modal dialog');
+  assert.equal(h.view.q('#teamProjectNewName'), null, 'no inline create field in the sidebar');
+  const field = h.modal('#teamProjectNewName');
   assert.equal(h.window.document.activeElement, field, 'the field has the focus');
   field.value = 'docs-rewrite';
   field.dispatchEvent(new h.window.Event('input', { bubbles: true }));
   field.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   await flush();
   assert.deepEqual(h.sent('projectCreate').map((c) => c.payload), [{ team_id: OTHER, name: 'docs-rewrite' }]);
-  assert.equal(h.view.q('#teamProjectNewName'), null, 'the field closed');
+  assert.equal(h.modal(), null, 'the modal closed');
   assert.ok(region(h), 'the page frame is shown before the list names it');
   push({ kind: 'projects', ...listAnswer({ projects: [project(P3, 'docs-rewrite', 'admin'), ...listAnswer().projects] }) });
   await flush();
@@ -146,20 +148,29 @@ test('create in place: the plus opens a field, Enter creates, the new project op
   assert.equal(h.view.q('.team-head__name').textContent, 'docs-rewrite');
 });
 
-test('create refused: the sentence stays under the field; an empty name sends nothing', async (t) => {
+test('create refused: the sentence stays inside the modal; empty sends nothing; Cancel restores focus and hideTab disposes', async (t) => {
   const { h } = await openProjects({ answers: { projectCreate: { ok: false, error: { reason: 'team_project_exists' } } } });
   t.after(h.restore);
   h.view.q('[data-team-tab-action="project-new"]').click();
-  h.view.q('[data-team-tab-action="project-create"]').click();
+  h.modal('[data-step-modal-action="create"]').click();
   await flush();
   assert.equal(h.sent('projectCreate').length, 0);
-  assert.match(h.view.q('.team-projects').textContent, /Use 1 to 80 characters/);
-  const field = h.view.q('#teamProjectNewName');
+  assert.match(h.modal().textContent, /Use 1 to 80 characters/);
+  const field = h.modal('#teamProjectNewName');
+  assert.equal(h.window.document.activeElement, field);
   field.value = 'jenny-site';
   field.dispatchEvent(new h.window.Event('input', { bubbles: true }));
-  h.view.q('[data-team-tab-action="project-create"]').click();
+  h.modal('[data-step-modal-action="create"]').click();
   await flush();
-  assert.match(h.view.q('.team-projects').textContent, /That project already exists/);
+  assert.match(h.modal().textContent, /That project already exists/);
+  assert.doesNotMatch(h.view.q('.team-projects').textContent, /That project already exists/);
+  h.modal('[data-step-modal-action="cancel"]').click();
+  assert.equal(h.modal(), null);
+  assert.equal(h.window.document.activeElement, h.view.q('[data-team-tab-action="project-new"]'));
+  h.view.q('[data-team-tab-action="project-new"]').click();
+  assert.ok(h.modal());
+  h.tab.hideTeamTab();
+  assert.equal(h.modal(), null, 'hideTeamTab disposes an open modal');
 });
 
 test('the team owner not in a project: a muted row with its tooltip, and Add myself joins as an admin', async (t) => {
@@ -415,7 +426,7 @@ test('a new project: Upload files offers a folder, Download a copy is greyed wit
       pending_approvals: [], pending_questions: [], live_projection: null, control: null } } } });
   t.after(h.restore);
   h.view.q('[data-team-tab-action="project-new"]').click();
-  const field = h.view.q('#teamProjectNewName');
+  const field = h.modal('#teamProjectNewName');
   field.value = 'docs-rewrite';
   field.dispatchEvent(new h.window.Event('input', { bubbles: true }));
   field.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
@@ -528,15 +539,15 @@ test('row 221 C5: the Projects heading folds the section: folded, the heading al
   assert.ok(open.querySelector('h3 [data-team-tab-action="project-new"]'));
 });
 
-test('row 221 C5: an open create field or a load error shows the section though it is folded', async (t) => {
+test('row 221 C5: an open create modal leaves a folded section folded; a load error still shows it', async (t) => {
   const { h } = await openProjects();
   t.after(h.restore);
   const { column } = view();
   column.openCreate(OTHER);
   t.after(() => column.closeCreate(OTHER));
   const creating = dom(h, column.sectionHtml(view().pv, helpers({ folded: true })));
-  assert.ok(creating.querySelector('#teamProjectNewName'), 'the field is shown');
-  assert.equal(creating.querySelector('button.team-label-fold').getAttribute('aria-expanded'), 'true');
+  assert.equal(creating.querySelector('#teamProjectNewName'), null, 'no inline field in the column');
+  assert.equal(creating.querySelector('button.team-label-fold').getAttribute('aria-expanded'), 'false');
   column.closeCreate(OTHER);
   const failed = dom(h, column.sectionHtml(view({ error: 'Could not load projects.' }).pv, helpers({ folded: true })));
   assert.match(failed.textContent, /Could not load projects\./);

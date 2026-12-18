@@ -1,27 +1,7 @@
 /* Team tab: a shared conversation's right-hand column (row 221 C5; row 223 Phase 2, spec C2 and C4).
- *
- * The column sits beside the chat, the dock and the message box (the conversation's `data-work` grid), at
- * `--team-side-w` with the tab frame's grip, and never covers them; below 900 px and in the Board's narrow column it is
- * a sheet over the chat. In a conversation it has a tab strip (the inventory segmented control): Work (Jenny's work in
- * one turn, renderer-team-turn-pop.js), Changes (the files Jenny and teammates changed, with Revert, renderer-team-project-changes.js;
- * greyed with Files when the host has no project files), Files (the project's file pane, renderer-team-project-file-pane.js)
- * and Thread (renderer-team-project-thread.js). The Board's column has no strip: Work, and (row 223 closeout, D3 A) a thread, which takes
- * the column's place with a "Back to chat" bar (Esc goes back too); nothing of it is remembered, that memory is the Team tab's.
- *
- * - What opens it: a turn's Details or Show Jenny's work opens Work; Files (the head button, a path chip or a file
- *   from Jenny's work: every project-files `team:file-preview` from inside the conversation) opens Files; a reply count,
- *   Reply in thread (the row's toolbar, its menu, R on a focused row, a plan's or an approval's foot) or the Thread tab
- *   opens Thread. Opening it says so to the Team tab (`team:work-panel`), which closes its own Files column; that column
- *   opening (an attachment's preview) closes this one.
- * - Esc (not in a field; an open change goes back to its list first) and the strip's close button close it; the focus goes back to what opened it, else to the
- *   turn's Details, else to the box. The tab last used is remembered per conversation while the app runs: opening the
- *   conversation again shows Files or the thread it was on.
- * - Thread counts: one `createThreadCounts` per conversation, from the snapshot's `threads` and each
- *   `team_conv_thread_changed`; rows, plans and approvals read them here. Readers see counts and open threads; only a
- *   writer gets Reply in thread and the thread's box (the host enforces it). Bring into chat puts the excerpt at the
- *   message box's caret and fires its input event (the draft is saved; nothing is sent).
- * - What this PC has read of each thread (renderer-team-thread-marks.js): a link, a foot and the Thread list say "N new" for replies not
- *   opened yet, the open thread is read at once, and the rows' links are marked in the DOM after each draw (the log caches their markup). */
+ * Sits beside the chat (`data-work` grid) with a segmented tab strip (Work, Changes, Files, Thread), or overlays the
+ * narrow Board column with Work and Thread ("Back to chat"). Remembers the last non-Work tab per conversation while the
+ * app runs, manages thread counts/read marks (`renderer-team-thread-marks.js`), and bridges Find & Files updates. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-team-message-row'), require('./renderer-team-project-landing'));
@@ -39,11 +19,12 @@
   const actionButton = (o) => (inv().actionButton || nodeButton || (nodeButton = require('../inventory/action-button')))(o);
   function lazy(global, file) { if (globalThis[global]) return globalThis[global]; try { return require(file); } catch (_error) { return null; } }
   // The inventory's segmented control: the app's global (a function), or under Node the module's.
-  function segmentedHtml(opts) {
-    if (typeof inv().segmentedControl === 'function') return inv().segmentedControl(opts);
+  function segmentedApi() {
+    if (typeof inv().segmentedControl === 'function') return inv().segmentedControl;
     const m = lazy('inventorySegmentedControl', '../inventory/segmented-control');
-    return m && typeof m.segmentedControl === 'function' ? m.segmentedControl(opts) : '';
+    return typeof m === 'function' ? m : (m && typeof m.segmentedControl === 'function' ? m.segmentedControl : null);
   }
+  function segmentedHtml(opts) { const fn = segmentedApi(); return fn ? fn(opts) : ''; }
 
   const REPLY_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10v6H7l-3 2.5V10H3z"/></svg>';
   const BACK_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg>';
@@ -153,7 +134,7 @@
         let asked = false; let left = false; // an edit in the Files tab is asked about before another tab takes its place
         filePane.leave({ then: () => { left = true; if (asked) { leavingFiles = true; try { show(next, from); } finally { leavingFiles = false; } } } });
         asked = true;
-        if (!left) return;
+        if (!left) { const seg = segmentedApi(); if (seg && typeof seg.sync === 'function') seg.sync(tabsEl(), tab); return; }
       }
       announceOpen();
       // Row 249 D2: Work never returns the focus to a control another tab (Files, Changes, a thread) was opened from.
@@ -220,6 +201,7 @@
       pane('files').setAttribute('aria-label', jt('team.projectFiles.label', 'Files in {project}', { project: o.projectName() || jt('team.projects.unnamed', 'A project') }));
       if (filePane) { filePane.show(path || '', line); if (filesStale) { filesStale = false; filePane.refresh(); } }
       else filePane = panes.createPane({ el: pane('files'), teamId: o.teamId, projectId: o.projectId, projectName: o.projectName(), call: o.call, mode: 'column', path: path || '', line, onClose: close,
+        onViewChanges: (p) => { openChanges({ scope: 'project', path: p }); },
         writes: t.mayWrite ? { mayWrite: t.mayWrite, online: t.online || (() => true) } : null }); // row 223 Phase 6: edit, new file and upload
     }
     function openFiles(path, from, line) {
@@ -347,7 +329,8 @@
       panel = Thread.createThreadPanel({ host: pane('thread'), doc, call: t.call, counts, me: t.me, mayWrite: t.mayWrite, online: t.online, nameOf: t.nameOf, roleOf: t.roleOf,
         timeText: t.timeText, markdown: t.markdown, errorText: t.errorText, rootInfo, onShow: board ? null : showInChat, onBring: bring, people: t.people || undefined,
         marks: marks ? { seen: (id) => marks.seen(id, counts.of(id)), fresh: (id, summary) => marks.fresh(id, summary) } : undefined,
-        onOpen: (id, kind) => keep({ tab: 'thread', root: { id, kind } }), createReactions: t.createReactions || null, files: t.files || undefined, stage: t.stage || undefined });
+        onOpen: (id, kind) => keep({ tab: 'thread', root: { id, kind } }), onAfterDraw: () => { if (typeof o.onFindRefresh === 'function') o.onFindRefresh(true); },
+        createReactions: t.createReactions || null, files: t.files || undefined, stage: t.stage || undefined });
       return panel;
     }
     function openThread(rootId, kind, from) {
@@ -405,17 +388,27 @@
       const sig = [tab, turns, files].join('|');
       if (sig === stripSig) return;
       stripSig = sig;
-      const held = strip.contains(doc.activeElement);
-      const scrolled = tabsEl() ? tabsEl().scrollLeft : 0; // the strip is drawn again: it keeps its place until the choice needs another
-      const close = jt('team.turn.close', 'Close (Esc)');
-      strip.innerHTML = segmentedHtml({ id: stripId, className: 'inv-segmented--compact team-col__tabs', value: tab, ariaLabel: jt('team.column.label', 'Side panel'), options: [
+      const opts = [
         { value: 'work', label: jt('team.column.work', 'Work'), disabled: !turns, tooltip: turns ? undefined : jt('team.column.workNone', 'Jenny’s work shows here once she has answered') },
         { value: 'changes', label: jt('team.column.changes', 'Changes'), disabled: !files, tooltip: files ? jt('team.column.changesTip', 'Files changed in this chat, and a way to put them back') : jt('team.column.filesNone', 'This team’s host has no project files') },
         { value: 'files', label: jt('team.column.files', 'Files'), disabled: !files, tooltip: files ? undefined : jt('team.column.filesNone', 'This team’s host has no project files') },
-        { value: 'thread', label: jt('team.column.thread', 'Thread') }] })
-        + actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: close, title: close, dataset: { 'col-action': 'close' }, trustedHtml: msgRow.CLOSE_ICON });
-      if (tabsEl()) tabsEl().scrollLeft = scrolled;
-      if (held) { const on = strip.querySelector('.inv-segmented-option[aria-checked="true"]') || strip.querySelector('button'); if (on) on.focus({ preventScroll: true }); }
+        { value: 'thread', label: jt('team.column.thread', 'Thread') }];
+      const group = tabsEl();
+      if (!group) {
+        const close = jt('team.turn.close', 'Close (Esc)');
+        strip.innerHTML = segmentedHtml({ id: stripId, className: 'inv-segmented--compact team-col__tabs', value: tab, ariaLabel: jt('team.column.label', 'Side panel'), options: opts })
+          + actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: close, title: close, dataset: { 'col-action': 'close' }, trustedHtml: msgRow.CLOSE_ICON });
+      } else {
+        for (const opt of opts) {
+          const btn = group.querySelector('.inv-segmented-option[data-value="' + opt.value + '"]');
+          if (!btn) continue;
+          btn.disabled = Boolean(opt.disabled);
+          if (opt.disabled) btn.setAttribute('aria-disabled', 'true'); else btn.removeAttribute('aria-disabled');
+          if (opt.tooltip) btn.title = opt.tooltip; else btn.removeAttribute('title');
+        }
+        const seg = segmentedApi();
+        if (seg && typeof seg.sync === 'function') seg.sync(group, tab);
+      }
       revealTab();
     }
     function paintWork(model) {
@@ -458,6 +451,9 @@
       const openNow = Boolean(tab);
       for (const name of ['work', 'changes', 'files', 'thread']) { const el = pane(name); if (el) el.hidden = name !== tab; }
       host.hidden = !openNow;
+      const threadNow = tab === 'thread';
+      if (threadNow !== wasThread && typeof o.onFindRefresh === 'function') o.onFindRefresh(true);
+      wasThread = threadNow;
       // Beside the chat the column is a grid column (the conversation's `data-work`). The Board's column is narrow: there
       // the panel covers it, and what is behind it cannot be reached.
       host.parentElement.toggleAttribute('data-work', openNow);
@@ -496,7 +492,12 @@
     }
     function onStripClick(event) {
       const option = event.target.closest && event.target.closest('.inv-segmented-option');
-      if (option && strip && strip.contains(option) && !option.disabled) { pick(option.dataset.value, option); return; }
+      if (option && strip && strip.contains(option) && !option.disabled) {
+        // Re-clicking the already-selected Thread option returns to the thread list (segmented-control.js treats re-click as a no-op).
+        if (option.dataset.value === 'thread' && tab === 'thread') threadTab(option);
+        else if (!doc.__invSegmentedHandlersInstalled && !uninstallStrip) pick(option.dataset.value, option);
+        return;
+      }
       const closer = event.target.closest && event.target.closest('[data-col-action="close"]');
       if (closer && strip && strip.contains(closer)) close();
     }
@@ -542,7 +543,14 @@
     root.addEventListener('team:file-preview', onPreview);
     doc.addEventListener('team:file-preview', onShellPreview);
     if (board) host.addEventListener('click', onBack);
-    if (strip) { strip.addEventListener('click', onStripClick); strip.addEventListener('inv-segmented-change', onStripChange); }
+    let wasThread = false;
+    let uninstallStrip = null;
+    if (strip) {
+      const seg = segmentedApi();
+      strip.addEventListener('click', onStripClick);
+      if (!doc.__invSegmentedHandlersInstalled && seg && typeof seg.initSegmentedHandlers === 'function') uninstallStrip = seg.initSegmentedHandlers(strip);
+      strip.addEventListener('inv-segmented-change', onStripChange);
+    }
     // Row 223 Phase 6: a write, an upload or a revert in this project; an open Files tab reads again (a hidden one when shown).
     // A burst of pushes (a turn writing many files) reads the open Files tab once, a quarter second after the last.
     let filesTimer = null;
@@ -567,6 +575,7 @@
         doc.removeEventListener('team:file-preview', onShellPreview);
         if (board) host.removeEventListener('click', onBack);
         if (strip) { strip.removeEventListener('click', onStripClick); strip.removeEventListener('inv-segmented-change', onStripChange); strip.removeEventListener('scroll', stripCues, true); }
+        if (typeof uninstallStrip === 'function') { uninstallStrip(); uninstallStrip = null; }
         if (sizer) sizer.disconnect();
         if (typeof offChanges === 'function') offChanges();
         clearTimeout(filesTimer);

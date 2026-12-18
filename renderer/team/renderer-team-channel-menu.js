@@ -38,7 +38,11 @@
   const CHANNELS_MAX = 32; // the host's bound on live custom channels
   const BUTTON_ID = 'teamChannelMenuButton';
   const WHY_ID = 'teamChannelMenuWhy';
+  const EDIT_ID = 'team-channel-edit';
   const DELETE_ID = 'team-channel-delete';
+  const EDIT_FIELD_ID = 'teamChannelEditField';
+  // Resolved lazily at call time: this module also loads in manifest.teamChat without teamModal.
+  const teamModal = () => globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('./renderer-team-modal') : null);
   const DOTS = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r=".9"/><circle cx="8" cy="8" r=".9"/><circle cx="12.5" cy="8" r=".9"/></svg>';
 
   const isChannelRow = (row) => Boolean(row) && (row.kind === 'team' || row.kind === 'channel' || row.kind === 'project_sub' || row.kind === 'project');
@@ -181,16 +185,8 @@
 
   // ------------------------------------------------------------ in-place edit
 
-  // The header's markup while a rename or topic edit is open: { name, sub } (each null when it stays as it was).
-  function editHtml(edit) {
-    if (!edit || typeof globalThis.inventoryTextField !== 'function') return null;
-    const hint = '<span class="team-head__hint"' + (edit.error ? ' data-error="true"' : '') + '>'
-      + escapeHtml(edit.error || jt('team.channels.edit.hint', 'Enter saves · Esc cancels')) + '</span>';
-    const field = (label, max, extra) => globalThis.inventoryTextField({ className: 'team-head__edit' + extra, value: edit.value, ariaLabel: label,
-      maxLength: max, spellcheck: false, dataset: { 'chan-edit': edit.field, 'team-tab-action': 'channel-edit' } });
-    if (edit.field === 'name') return { name: field(jt('team.channels.edit.nameLabel', 'Channel name'), NAME_MAX * 2, ''), sub: hint };
-    return { name: null, sub: field(jt('team.channels.edit.topicLabel', 'Channel topic'), TOPIC_MAX, ' team-head__edit--topic') + hint };
-  }
+  // Retained for renderer-team-tab-view.js; rename and topic now open in the shared modal so the header stays untouched.
+  function editHtml() { return null; }
 
   // ------------------------------------------------------------- controller
 
@@ -200,15 +196,38 @@
   function createChannelUi(deps) {
     const folds = new Map(); // team id -> the Archived group is open (kept for the session)
     let edit = null; // { teamId, channelId, field, initial, value, error, busy }
+    let del = null; // { teamId, channelId, name, shownId, busy, error }
     let menuOn = false;
     let menuKey = '';
     let dialog = null;
+    let lastDoc = null;
     let brief = null; // the open daily brief form: { teamId, channelId, view }
     const doc = () => deps.container().ownerDocument;
     const menuApi = () => (globalThis.inventory && globalThis.inventory.contextMenu) || globalThis.inventoryContextMenu || null;
-    const stepModal = () => (globalThis.inventory && globalThis.inventory.stepModal) || globalThis.inventoryStepModal || null;
-    const buttonEl = () => deps.container().querySelector('#' + BUTTON_ID);
+    const buttonEl = () => { const r = deps.container && deps.container(); return r ? r.querySelector('#' + BUTTON_ID) : null; };
     const focusButton = () => { const el = buttonEl(); if (el && typeof el.focus === 'function') el.focus({ preventScroll: true }); };
+    const updateDialog = (spec) => { if (dialog) dialog.update(spec); };
+    const closeDialog = (restore, reason) => { if (dialog) dialog.close({ restore, reason }); };
+    function ensureModal() {
+      if (dialog) return dialog;
+      const mod = teamModal();
+      const r = deps.container && deps.container();
+      if (!mod || !r || !r.ownerDocument) return null;
+      lastDoc = r.ownerDocument;
+      dialog = mod.createModalHost({ id: DELETE_ID, doc: () => deps.container()?.ownerDocument || lastDoc });
+      return dialog;
+    }
+    // A throw from a modal call must not leave its controls disabled for the rest of the dialog's life.
+    async function runModalCall(state, isCurrent, specFn, method, payload) {
+      state.busy = true;
+      updateDialog(specFn());
+      let answer = null;
+      try { answer = await manage(method, payload); }
+      finally {
+        if (isCurrent() && !(answer && answer.ok)) { state.busy = false; updateDialog(specFn()); }
+      }
+      return isCurrent() ? answer : null;
+    }
     const nameOf = (teamId) => (id) => { const m = id ? deps.chat().member(teamId, id) : null; return m && m.display_name ? m.display_name : ''; };
     const manage = (method, payload) => deps.chat().manageChannel(method, payload);
     const rowOf = (teamId, channelId) => deps.chat().channel(teamId, channelId);
@@ -216,11 +235,41 @@
     // A sub-channel's project ({ name, role }) as this member holds it; null for any other row.
     const projectOfRow = (teamId, row) => (row && (row.kind === 'project_sub' || row.kind === 'project') ? deps.channels.projectInfo(teamId, row.channel_id) : null);
     const actionsOf = (row, team, names) => channelActions(row, team, names, projectOfRow(team.team_id, row));
-    // The column rows' own menu (renderer-team-channel-row-menu.js): Rename shows that channel first, then the same edit.
+    const COPIED_MS = 1800;
+    let copied = null;
+    function clearToast() {
+      if (!copied) return;
+      clearTimeout(copied.timer);
+      if (copied.el && copied.el.parentNode) copied.el.remove();
+      copied = null;
+    }
+    function showToast(text) {
+      const root = deps.container && deps.container();
+      if (!root || !text) return;
+      clearToast();
+      const host = root.querySelector('.team-main') || root;
+      const el = root.ownerDocument.createElement('div');
+      el.className = 'team-copied';
+      el.innerHTML = '<div class="inv-toast" role="status" aria-live="polite"><div class="inv-toast__body"><div class="inv-toast__message">'
+        + escapeHtml(text) + '</div></div></div>';
+      host.appendChild(el);
+      const mine = { el, timer: 0 };
+      mine.timer = setTimeout(() => { el.remove(); if (copied === mine) copied = null; }, COPIED_MS);
+      copied = mine;
+    }
+    // The column rows' own menu (renderer-team-channel-row-menu.js): Rename/Topic/Brief show that channel first.
     const rowMenus = globalThis.rendererTeamChannelRowMenu || (typeof require === 'function' ? require('./renderer-team-channel-row-menu') : null);
     const rowMenu = rowMenus ? rowMenus.createRowMenu({ container: deps.container, team: deps.team, chat: deps.chat, channels: deps.channels, channelActions: actionsOf, nameOf,
-      show: (teamId, channelId) => deps.show(teamId, channelId), rename: (team, row) => { deps.show(team.team_id, row.channel_id); startEdit(team, row, 'name'); },
-      archive: (team, row, on) => archive(team, row, on), note: (text) => { deps.live().errors.head = text; deps.render(); } }) : null;
+      show: (teamId, channelId) => deps.show(teamId, channelId),
+      rename: (team, row) => { deps.show(team.team_id, row.channel_id); startEdit(team, row, 'name'); },
+      editTopic: (team, row) => { deps.show(team.team_id, row.channel_id); startEdit(team, row, 'topic'); },
+      briefWhy: (row, team) => briefWhy(row, team),
+      openBrief: (team, row) => { deps.show(team.team_id, row.channel_id); openBrief(team, row); },
+      archive: (team, row, on) => archive(team, row, on),
+      deleteChannel: (team, row) => askDelete(team, row),
+      exportConversation: typeof deps.exportChannel === 'function' ? (team, row) => deps.exportChannel(team.team_id, row.channel_id) : null,
+      toast: showToast,
+      note: (text) => { deps.live().errors.head = text; deps.render(); } }) : null;
 
     function closeMenu() {
       if (!menuOn) return;
@@ -237,10 +286,21 @@
     function read(team, channelId, row) {
       if (rowMenu) rowMenu.attach();
       const key = keyOf(team, channelId, row);
-      if (edit && (!team || edit.teamId !== team.team_id || edit.channelId !== channelId || !row || row.archived)) edit = null;
+      const online = Boolean(team && (!team.state || team.state === 'online'));
+      if (edit && (!online || edit.teamId !== team.team_id || edit.channelId !== channelId || !row || row.archived || (!edit.busy && Boolean(actionsOf(row, team, nameOf(team.team_id))[edit.field])))) {
+        edit = null;
+        if (!del) closeDialog(false, 'stale');
+      }
+      if (del) {
+        const target = online && del.teamId === team.team_id ? rowOf(del.teamId, del.channelId) : null;
+        const stale = !online || del.teamId !== team.team_id || !target || !target.archived
+          || (!del.busy && del.shownId && del.shownId !== channelId)
+          || (!del.busy && Boolean(actionsOf(target, team, nameOf(team.team_id)).delete));
+        if (stale) { del = null; if (!edit) closeDialog(false, 'stale'); }
+      }
       if (menuOn && menuKey !== key) closeMenu();
       if (brief && (!team || brief.teamId !== team.team_id || brief.channelId !== channelId || !row || row.archived || !brief.view.alive())) closeBrief(false);
-      return { edit, menuOpen: menuOn, foldOpen: Boolean(team && folds.get(team.team_id)) };
+      return { edit: null, menuOpen: menuOn, foldOpen: Boolean(team && folds.get(team.team_id)) };
     }
 
     // ------------------------------------------------------------- the menu
@@ -252,7 +312,7 @@
       const api = menuApi();
       if (!row || !isChannelRow(row) || !api || typeof api.show !== 'function') return;
       const can = actionsOf(row, team, nameOf(teamId));
-      const title = '#' + deps.channels.channelName(channelId);
+      const title = '#' + deps.channels.channelName(channelId, teamId);
       const projectName = ((projectOfRow(teamId, row) || {}).name) || jt('team.psub.thisProject', 'this project');
       menuOn = true;
       menuKey = keyOf(team, channelId, row);
@@ -286,40 +346,61 @@
 
     // ------------------------------------------------------------ edit, archive
 
+    function editSpec() {
+      if (!edit || typeof globalThis.inventoryTextField !== 'function') return null;
+      const isName = edit.field === 'name';
+      const label = isName ? jt('team.channels.edit.nameLabel', 'Channel name') : jt('team.channels.edit.topicLabel', 'Channel topic');
+      const field = globalThis.inventoryTextField({ id: EDIT_FIELD_ID, label, value: edit.value, ariaLabel: label,
+        maxLength: isName ? NAME_MAX * 2 : TOPIC_MAX, spellcheck: false, disabled: edit.busy, dataset: { 'chan-edit': edit.field } });
+      const hint = '<p class="team-head__hint"' + (edit.error ? ' data-error="true" role="alert"' : '') + '>'
+        + escapeHtml(edit.error || jt('team.channels.edit.hint', 'Enter saves · Esc cancels')) + '</p>';
+      return {
+        id: EDIT_ID, key: 'edit:' + edit.teamId + ':' + edit.channelId + ':' + edit.field,
+        title: isName ? jt('team.channels.menu.rename', 'Rename channel') : jt('team.channels.menu.topic', 'Edit topic'),
+        bodyHtml: '<div class="team-modal-form">' + field + hint + '</div>',
+        selectText: isName, submitAction: 'save', initialFocus: 'field', canClose: () => !edit || !edit.busy,
+        actions: [{ id: 'cancel', label: jt('team.channels.delete.cancel', 'Cancel'), disabled: edit.busy },
+          { id: 'save', label: jt('common.save', 'Save'), variant: 'primary', disabled: edit.busy }],
+        onInput: (event) => {
+          const el = event.target;
+          if (!edit || !el || !el.dataset || !el.dataset.chanEdit) return;
+          edit.value = el.value;
+          if (edit.error) editError('');
+        },
+        onAction: (actionId) => { if (actionId === 'save') { void commit(); return true; } },
+        onClose: () => { edit = null; },
+        restoreFocus: () => buttonEl(),
+      };
+    }
+
     function startEdit(team, row, field) {
+      if (!row || row.archived) return;
+      const host = ensureModal();
+      if (!host) return;
+      del = null;
       const initial = field === 'name' ? String(row.name || '') : String(row.topic || '');
       edit = { teamId: team.team_id, channelId: row.channel_id, field, initial, value: initial, error: '', busy: false };
-      deps.render();
-      const input = deps.container().querySelector('[data-chan-edit]');
-      if (input) { input.focus(); input.select(); }
+      host.open(editSpec());
     }
 
-    function cancelEdit() { edit = null; deps.render(); focusButton(); }
-
-    // The reason, beside the open field (patched in place: the header is not drawn again while the person types).
-    function editError(text) {
-      if (!edit) return;
-      edit.error = text;
-      const hint = deps.container().querySelector('.team-head__hint');
-      if (hint) { hint.textContent = text || jt('team.channels.edit.hint', 'Enter saves · Esc cancels'); if (text) hint.dataset.error = 'true'; else delete hint.dataset.error; }
-      deps.syncHead();
-    }
+    const cancelEdit = () => { edit = null; if (!del) closeDialog(true, 'cancel'); };
+    const editError = (text) => { if (!edit) return; edit.error = text; updateDialog(editSpec()); };
 
     async function commit() {
       const e = edit;
       if (!e || e.busy) return;
       const row = rowOf(e.teamId, e.channelId);
       const value = e.field === 'name' ? normalizeName(e.value) : normalizeTopic(e.value);
-      if (!row || value === (e.field === 'name' ? normalizeName(e.initial) : normalizeTopic(e.initial))) { cancelEdit(); return; }
+      if (!row || row.archived || value === (e.field === 'name' ? normalizeName(e.initial) : normalizeTopic(e.initial))) { cancelEdit(); return; }
       if (e.field === 'name') {
         const problem = value ? nameProblem(value, rowsOf(e.teamId), e.channelId, row.kind === 'project_sub' ? { projectId: row.project_id } : null) : jt('team.channels.nameEmpty', 'Give the channel a name.');
         if (problem) { editError(problem); return; }
       } else if (length(value) > TOPIC_MAX) { editError(jt('team.channels.topicLong', 'Up to {count} characters.', { count: TOPIC_MAX })); return; }
-      e.busy = true;
-      const answer = await manage('chatChannelUpdate', { team_id: e.teamId, channel_id: e.channelId, [e.field]: value, expected_rev: Number.isSafeInteger(row.rev) ? row.rev : 0 });
-      if (edit !== e) return;
-      e.busy = false;
-      if (answer.ok) { edit = null; deps.render(); focusButton(); } else editError(failText(answer));
+      const answer = await runModalCall(e, () => edit === e, editSpec, 'chatChannelUpdate', { team_id: e.teamId, channel_id: e.channelId, [e.field]: value, expected_rev: Number.isSafeInteger(row.rev) ? row.rev : 0 });
+      if (!answer) return;
+      if (answer.ok) { edit = null; closeDialog(true, 'saved'); return; }
+      editError(failText(answer));
+      dialog?.mount()?.querySelector('[data-chan-edit]')?.focus({ preventScroll: true });
     }
 
     async function archive(team, row, on) {
@@ -332,60 +413,73 @@
 
     // ----------------------------------------------------------- the delete dialog
 
-    function closeDialog() {
-      if (!dialog) return;
-      const done = dialog;
-      dialog = null;
-      done.dispose();
-      focusButton();
+    function deleteSpec() {
+      if (!del) return null;
+      const channel = '#' + del.name;
+      const body = '<p class="team-delete__note" dir="auto">' + escapeHtml(jt('team.channels.delete.body', 'To keep a copy, export it first: it saves the messages you can read as Markdown or JSON on this PC.')) + '</p>'
+        + '<p class="team-delete__note team-set-note" role="alert" data-chan-delete-error' + (del.error ? '' : ' hidden') + '>' + escapeHtml(del.error) + '</p>';
+      return {
+        id: DELETE_ID, key: 'delete:' + del.teamId + ':' + del.channelId, tone: 'danger',
+        title: jt('team.channels.delete.title', 'Delete {channel}?', { channel }),
+        summary: jt('team.channels.delete.summary', 'Its messages, files and pins are removed from the host for every member. Nobody can get them back.'),
+        bodyHtml: body, canClose: () => !del || !del.busy,
+        actions: [{ id: 'export', label: jt('team.channels.delete.export', 'Export first…'), disabled: del.busy },
+          { id: 'cancel', label: jt('team.channels.delete.cancel', 'Cancel'), disabled: del.busy },
+          { id: 'delete', label: jt('team.channels.delete.confirm', 'Delete channel'), variant: 'primary', disabled: del.busy }],
+        onAction: (which) => {
+          if (which === 'export') {
+            const d = del;
+            if (!d || d.busy) return true;
+            del = null;
+            closeDialog(true, 'export');
+            deps.exportChannel(d.teamId, d.channelId);
+            return true;
+          }
+          if (which === 'delete') { void confirmDelete(); return true; }
+        },
+        onClose: () => { del = null; },
+        restoreFocus: () => buttonEl(),
+      };
+    }
+
+    async function confirmDelete() {
+      const d = del;
+      if (!d || d.busy) return;
+      const target = rowOf(d.teamId, d.channelId);
+      if (!target || !target.archived) { del = null; closeDialog(true, 'stale'); return; }
+      d.error = '';
+      const answer = await runModalCall(d, () => del === d, deleteSpec, 'chatChannelDelete', { team_id: d.teamId, channel_id: d.channelId });
+      if (!answer) return;
+      if (answer.ok) {
+        del = null;
+        deps.channels.select(d.teamId, deps.channels.CHANNEL);
+        closeDialog(false, 'deleted');
+        deps.render();
+        focusButton();
+        return;
+      }
+      d.error = failText(answer);
+      updateDialog(deleteSpec());
     }
 
     function askDelete(team, row) {
-      const modal = stepModal();
-      if (!modal || dialog) return;
-      const channel = '#' + String(row.name || '');
-      const body = '<p class="team-delete__note">' + escapeHtml(jt('team.channels.delete.body', 'To keep a copy, export it first: it saves the messages you can read as Markdown or JSON on this PC.')) + '</p>'
-        + '<p class="team-delete__note team-set-note" role="alert" data-chan-delete-error hidden></p>';
-      doc().body.insertAdjacentHTML('beforeend', modal.renderStepModal({ id: DELETE_ID, tone: 'danger', title: jt('team.channels.delete.title', 'Delete {channel}?', { channel }),
-        summary: jt('team.channels.delete.summary', 'Its messages, files and pins are removed from the host for every member. Nobody can get them back.'), bodyHtml: body,
-        actions: [{ id: 'export', label: jt('team.channels.delete.export', 'Export first…') }, { id: 'cancel', label: jt('team.channels.delete.cancel', 'Cancel') },
-          { id: 'delete', label: jt('team.channels.delete.confirm', 'Delete channel'), variant: 'primary' }] }));
-      const mount = doc().querySelector('[data-step-modal="' + DELETE_ID + '"]');
-      if (!mount) return;
-      const lifecycle = modal.createLifecycle({ documentRef: doc(), mountRoot: mount, getOverlayManager: () => globalThis.rendererOverlayManagerController || null,
-        inertTargets: () => [doc().getElementById('appShell')].filter(Boolean) });
-      let busy = false;
-      const note = mount.querySelector('[data-chan-delete-error]');
-      const onClick = async (event) => {
-        const action = event.target && event.target.closest ? event.target.closest('[data-step-modal-action]') : null;
-        if (!action || action.disabled) return;
-        const which = action.dataset.stepModalAction;
-        if (which === 'cancel') { closeDialog(); return; }
-        if (which === 'export') { closeDialog(); deps.exportChannel(team.team_id, row.channel_id); return; }
-        if (busy) return;
-        busy = true;
-        action.disabled = true;
-        note.hidden = true;
-        let answer = null;
-        // A throw from the call must not leave Delete disabled for the rest of the dialog's life.
-        try { answer = await manage('chatChannelDelete', { team_id: team.team_id, channel_id: row.channel_id }); }
-        finally { if (!(answer && answer.ok)) { busy = false; action.disabled = false; } }
-        if (!dialog) return;
-        if (answer.ok) { deps.channels.select(team.team_id, deps.channels.CHANNEL); closeDialog(); deps.render(); return; }
-        note.textContent = failText(answer);
-        note.hidden = false;
-      };
-      mount.addEventListener('click', onClick);
-      lifecycle.open({ id: DELETE_ID, onRequestClose: closeDialog, initialFocusSelector: '[data-step-modal-action="cancel"]' });
-      dialog = { dispose() { mount.removeEventListener('click', onClick); lifecycle.dispose(); if (mount.parentNode) mount.parentNode.removeChild(mount); } };
+      if (del || !row) return;
+      const host = ensureModal();
+      if (!host) return;
+      edit = null;
+      del = { teamId: team.team_id, channelId: row.channel_id, name: String(row.name || ''), shownId: deps.channels.shownOf(team.team_id), busy: false, error: '' };
+      host.open(deleteSpec());
     }
 
     // ------------------------------------------------------------ the daily brief (row 226, C12)
 
     const briefs = () => globalThis.rendererTeamChannelBrief || (typeof require === 'function' ? require('./renderer-team-channel-brief') : null);
     // Why this member may not set this channel's brief (an archived channel says so), or ''.
-    const briefWhy = (row, team) => (row.archived ? jt('team.channels.why.archivedEdit', 'It is archived. Unarchive it to change it.')
-      : (briefs().manageWhy({ kind: row.kind, teamRole: team.role, project: projectOfRow(team.team_id, row) }) || ''));
+    const briefWhy = (row, team) => {
+      if (row.archived) return jt('team.channels.why.archivedEdit', 'It is archived. Unarchive it to change it.');
+      const mod = briefs();
+      return mod && typeof mod.manageWhy === 'function' ? (mod.manageWhy({ kind: row.kind, teamRole: team.role, project: projectOfRow(team.team_id, row) }) || '') : '';
+    };
     const briefCall = (teamId) => (method, payload) => { const s = globalThis.rendererTeamStore || (typeof require === 'function' ? require('./renderer-team-store') : null); return s.getTeamStore().call(method, { team_id: teamId, ...payload }); };
 
     function closeBrief(refocus = true) {
@@ -462,7 +556,6 @@
         }
         case 'archived-fold': folds.set(team.team_id, !folds.get(team.team_id)); deps.render(); return true;
         case 'channel-menu': if (menuOn) { closeMenu(); deps.render(); } else openMenu(team); return true;
-        case 'channel-edit': return true;
         case 'brief-open': case 'brief-run': {
           const channelId = deps.channels.shownOf(team.team_id);
           const row = rowOf(team.team_id, channelId);
@@ -473,26 +566,16 @@
       }
     }
 
-    function onKey(event) {
-      if (rowMenu && deps.team() && rowMenu.onKey(event)) return;
-      const el = event.target;
-      if (!edit || !el || !el.dataset || !el.dataset.chanEdit) return;
-      if (event.key === 'Escape') { event.preventDefault(); cancelEdit(); } else if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); void commit(); }
-    }
-
-    function onInput(event) {
-      const el = event.target;
-      if (!edit || !el || !el.dataset || !el.dataset.chanEdit) return;
-      edit.value = el.value;
-      if (edit.error) editError('');
-      else deps.syncHead();
-    }
+    const onKey = (event) => { if (rowMenu && deps.team()) rowMenu.onKey(event); };
+    const onInput = () => {};
 
     function dispose() {
       edit = null;
+      del = null;
+      clearToast();
       if (rowMenu) rowMenu.dispose();
       closeMenu();
-      closeDialog();
+      if (dialog) { dialog.dispose(); dialog = null; }
       closeBrief(false);
     }
 

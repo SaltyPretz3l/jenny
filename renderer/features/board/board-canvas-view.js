@@ -470,6 +470,8 @@
         startEdit,
         focusItem,
         reveal,
+        fit,
+        actualSize,
         openConnectorLabel: () => (chrome ? chrome.editConnectorLabel() : false),
         redraw() { if (!disposed && editor && editor.getBoard()) draw(editor.getBoard()); },
       };
@@ -481,7 +483,7 @@
       }
       if (modules.cardEditing) editing = modules.cardEditing.createBoardCardEditing({ document: doc, actionButton, editor, source: extra.source, host, notify: extra.notify, context: extra.context || {} });
       if (modules.interactions) {
-        interactions = modules.interactions.createBoardCanvasInteractions({ document: doc, surface, connectors, editor, notify: extra.notify, host });
+        interactions = modules.interactions.createBoardCanvasInteractions({ document: doc, surface, connectors, editor, notify: extra.notify, host, context: extra.context || {} });
         gestures.marquee = interactions.onMarquee;
         gestures.click = interactions.onBackgroundClick;
         gestures.dblclick = interactions.onBackgroundDoubleClick;

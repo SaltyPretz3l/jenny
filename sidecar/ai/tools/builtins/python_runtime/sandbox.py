@@ -42,9 +42,6 @@ from sidecar.ai.tools.contracts import ToolExecutionFailure
 PYTHON_RESULT_SCHEMA_VERSION = 1
 MAX_RESULT_JSON_BYTES = 4 * 1024 * 1024
 MAX_WRAPPER_PIPE_BYTES = 512 * 1024
-# The python_execute wrapper writes this file in the work folder just before user code runs
-# (JB-035).
-CODE_STARTED_MARKER = "_code_started"
 NOT_STARTED_SUFFIX = " before user code started"
 _WRAPPER_PIPE_READ_CHUNK_BYTES = 64 * 1024
 
@@ -406,6 +403,7 @@ def execute_sandboxed(  # noqa: PLR0913 - keyword-only sandbox inputs.
         posix=(os.name != "nt"),
     )
     return run_managed_child(
+        track_start=True,
         script_args=[str(wrapper_path), str(script_path), str(result_path), str(work_dir)],
         venv_python=venv_python,
         env=env,
@@ -432,6 +430,7 @@ def run_managed_child(  # noqa: PLR0913 - keyword-only launch inputs.
     validate_result: Callable[[object], dict[str, object]] | None = None,
     ledger_label: str = "python_sandbox",
     cpu_seconds: int | None = None,
+    track_start: bool = False,
 ) -> SandboxExecutionResult:
     """Run one managed-runtime script under the sandbox limits and read its result file.
 
@@ -456,7 +455,15 @@ def run_managed_child(  # noqa: PLR0913 - keyword-only launch inputs.
     ledger_ticket = None
     ledger_confirmed = False
     from sidecar.runtime import owned_process_tracking
+    ticket: Path | None = None
     try:
+        if track_start:
+            # Positive evidence of a pre-exec fault, outside the child's output/temp tree.
+            with tempfile.NamedTemporaryFile(prefix="jenny-before-", delete=False) as marker:
+                ticket = Path(marker.name)
+                nonce = os.urandom(32)
+                marker.write(nonce)
+            script_args = [script_args[0], str(ticket), *script_args[1:]]
         with JobObject(memory_limit_mb=memory_limit_mb, max_processes=5) as job:
             proc = subprocess.Popen(
                 [*bootstrap_subprocess.managed_python_argv(venv_python), *script_args],
@@ -488,10 +495,14 @@ def run_managed_child(  # noqa: PLR0913 - keyword-only launch inputs.
         # started is still alive in its group.
         ledger_confirmed = _sandbox_tree_exited(proc)
         if not result_path.exists():
-            started = (work_dir / CODE_STARTED_MARKER).exists()
+            before_start = False
+            if ticket is not None:
+                with suppress(OSError):
+                    with ticket.open("rb") as marker_file:
+                        before_start = marker_file.read(33) == nonce
             raise RuntimeError(
                 "python runtime wrapper did not produce a result file"
-                + ("" if started else NOT_STARTED_SUFFIX)
+                + (NOT_STARTED_SUFFIX if before_start else "")
                 + (f": {wrapper_stderr.strip()}" if wrapper_stderr.strip() else "")
             )
         payload = _read_result_payload(result_path, validate_result)
@@ -506,6 +517,9 @@ def run_managed_child(  # noqa: PLR0913 - keyword-only launch inputs.
         _cleanup_failed_execution(proc, work_dir, error)
         raise
     finally:
+        if ticket is not None:
+            with suppress(OSError):
+                ticket.unlink(missing_ok=True)
         owned_process_tracking.settle(ledger_ticket, confirmed=ledger_confirmed)
 
 

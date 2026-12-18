@@ -8,8 +8,8 @@ NEXT_STEPS.md for status and release gates.
 
 Jenny is a local-first AI workstation for one owner, built on Electron.
 Ollama and the local OpenAI-compatible engine (including managed llama-server)
-run coding workflows, visualizations, and bounded tools. Managed NInfer and
-vLLM are other local engines. ChatGPT sign-in, the Codex CLI engine and
+run coding workflows, visualizations, and bounded tools. Managed NInfer,
+Strata, and vLLM are other local engines. ChatGPT sign-in, the Codex CLI engine and
 providers added with your own API key are explicit optional cloud routes;
 selecting them changes where inference runs.
 
@@ -81,7 +81,7 @@ Dependency direction is `sidecar/server.py` → `sidecar/ai/container.py` →
 | Routing | `sidecar/ai/routing/router.py`, `tool_loop.py`, `loop_runtime.py` | Request context, bounded generation/tool execution, quotas, cancellation/deadlines |
 | Context | `sidecar/ai/context/builder.py`, `messages.py`, `token_budget.py`, `compaction.py`, `turn_context.py` | Trusted prompt assembly, history admission, budgets/compaction, prefix-stable local turn context |
 | Tools and MCP | `sidecar/ai/tools/catalog.py`, `registry.py`, `policy.py`, `sidecar/ai/mcp/` | Manifest-derived schemas, lazy builtins, approval policy, sanitization, bounded MCP transports |
-| Memory | `sidecar/ai/memory/`, `sidecar/runtime/memory.py` | Versioned SQLite memory, bounded recall, approved suggestions and management |
+| Memory | `sidecar/ai/memory/`, `sidecar/runtime/memory.py` | Versioned SQLite memory (schema v10), bounded recall, reflection notes and management |
 | Diagnostics | `sidecar/runtime/diagnostics.py`, `turn_diagnostics.py`, `resource_monitor.py` | Redacted logs, bounded request/provider evidence and resource supervision |
 
 Process-global or durable sidecar state requires an explicit bounded owner.
@@ -120,7 +120,7 @@ and `context.usage` are ephemeral and never canonical history.
 
 Electron correlates stream events, finalizes canonical turn events, and settles
 messages through its existing terminal/persistence owners. Split session store
-schema is **v22**; turn-event log version is **4**. Forward-version guards
+schema is **v30**; turn-event log version is **4**. Forward-version guards
 preserve newer files and refuse writes. Durable Send acknowledges saved work
 before an actual stream starts; explicit resume and cleanup confirmation are
 separate transitions.

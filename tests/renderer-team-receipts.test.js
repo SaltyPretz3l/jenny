@@ -22,27 +22,31 @@ async function open({ messages = [message(1), own(2)], channel = {}, members, ro
 }
 const row = (h, seq) => h.view.q(`.team-scroll .team-msg[data-message-id="msg_${String(seq).padStart(26, '0')}"]`);
 const edited = (h, seq) => row(h, seq).querySelector('.team-msg__edited');
-const hist = (h) => h.view.q('.team-pop--hist');
+const hist = (h) => h.view.q('.team-inline-hist');
 const versions = (h) => [...hist(h).querySelectorAll('.team-ver')].map((el) => [el.querySelector('.team-ver__when').textContent, el.querySelector('.team-ver__text').textContent.trim()]);
 const seen = (h, seq = 2) => row(h, seq).querySelector('.team-seen');
 const created = (seq) => message(seq).created_at;
 
-test('[8] edited is a button with its tooltip; it opens Earlier versions with the approved line, oldest first, the first Original only at created_at', async (t) => {
+test('[8] edited is a button with aria-expanded; it toggles inline Earlier versions (N), oldest first, Original only at created_at', async (t) => {
   const stamp = created(2);
   const gate = heldAnswers({ ok: true, rev: 4, trimmed: false, edits: [{ text: 'first draft', edited_at: stamp }, { text: 'second **draft**', edited_at: at(Date.parse(stamp) + 5 * MIN) }] });
   const { h } = await open({ messages: [own(2, { edited_at: at(Date.parse(stamp) + 9 * MIN), text: 'now' })], answers: { chatEdits: gate.answer } });
   t.after(h.restore);
   assert.equal(edited(h, 2).tagName, 'BUTTON');
   assert.equal(edited(h, 2).textContent, 'edited');
+  assert.equal(edited(h, 2).getAttribute('aria-expanded'), 'false');
+  assert.equal(edited(h, 2).getAttribute('aria-haspopup'), null);
   assert.match(edited(h, 2).title, /^Edited .+\. Show earlier versions\.$/);
   const before = h.view.q('.team-scroll').scrollTop;
   edited(h, 2).click();
-  assert.equal(hist(h).getAttribute('role'), 'dialog');
+  assert.equal(edited(h, 2).getAttribute('aria-expanded'), 'true');
+  assert.equal(hist(h).getAttribute('role'), 'region');
   assert.equal(hist(h).getAttribute('aria-label'), 'Earlier versions');
   assert.match(hist(h).textContent, /Loading earlier versions…/);
   assert.deepEqual(gate.calls, [{ team_id: OTHER, channel_id: CHAN, message_id: row(h, 2).dataset.messageId }]);
   gate.release();
   await flush();
+  assert.equal(hist(h).querySelector('.team-inline-hist__title').textContent, 'Earlier versions (2)');
   assert.match(hist(h).textContent, /Everyone who can read this conversation can see these\./);
   const list = versions(h);
   assert.match(list[0][0], /^Original, /);
@@ -53,6 +57,7 @@ test('[8] edited is a button with its tooltip; it opens Earlier versions with th
   assert.equal(h.view.q('.team-scroll').scrollTop, before, 'the timeline does not move');
   key(h, hist(h), 'Escape');
   assert.equal(hist(h), null);
+  assert.equal(edited(h, 2).getAttribute('aria-expanded'), 'false');
   assert.equal(h.window.document.activeElement, edited(h, 2), 'focus returns to the word');
 });
 
@@ -63,27 +68,28 @@ test('[8] ten versions without the original, a trimmed list, a failure with Try 
   t.after(h.restore);
   edited(h, 2).click();
   await flush();
+  assert.equal(hist(h).querySelector('.team-inline-hist__title').textContent, 'Earlier versions (10)');
   assert.equal(versions(h).length, 10);
   assert.ok(versions(h).every(([when]) => /^Edited /.test(when)), 'none is the original');
   assert.match(hist(h).textContent, /A message keeps its last 10 versions\. Older ones are gone\./);
   const cut = await open({ messages: [own(2, { edited_at: at(stamp + 20 * MIN) })], answers: { chatEdits: { ok: true, rev: 3, trimmed: true, edits: [{ text: '<img src=x onerror=alert(1)> **x**', edited_at: created(2) }] } } });
   cut.h.view.q('.team-msg__edited').click();
   await flush();
-  assert.match(cut.h.view.q('.team-pop--hist').textContent, /Older versions are too long to show here\./);
-  assert.equal(cut.h.view.q('.team-pop--hist img'), null);
-  assert.match(cut.h.view.q('.team-pop--hist .team-ver__when').textContent, /^Edited /, 'a trimmed list never claims the original');
+  assert.match(cut.h.view.q('.team-inline-hist').textContent, /Older versions are too long to show here\./);
+  assert.equal(cut.h.view.q('.team-inline-hist img'), null);
+  assert.match(cut.h.view.q('.team-inline-hist .team-ver__when').textContent, /^Edited /, 'a trimmed list never claims the original');
   cut.h.restore();
   const bad = await open({ messages: [own(2, { edited_at: at(stamp + 20 * MIN) })], answers: { chatEdits: { ok: false, error: { code: 'CMP-TEAM-0001', reason: 'team_unavailable' } } } });
   bad.h.view.q('.team-msg__edited').click();
   await flush();
-  assert.match(bad.h.view.q('.team-pop--hist').textContent, /The earlier versions could not be loaded\. The team server is not answering\. Try again in a moment\./);
-  bad.h.view.q('.team-pop--hist [data-team-hist-action="retry"]').click();
+  assert.match(bad.h.view.q('.team-inline-hist').textContent, /The earlier versions could not be loaded\. The team server is not answering\. Try again in a moment\./);
+  bad.h.view.q('.team-inline-hist [data-team-hist-action="retry"]').click();
   await flush();
   assert.equal(bad.h.sent('chatEdits').length, 2);
   bad.h.restore();
 });
 
-test('[8] an open versions popover survives a redraw of its row, closes on a click away, and is removed with the frame; offline the word is greyed', async (t) => {
+test('[8] an open inline history survives a redraw of its row, closes via close button or re-click, caches per edit_at, and is greyed offline', async (t) => {
   const stamp = Date.parse(created(2));
   const { h } = await open({ messages: [own(2, { edited_at: at(stamp + MIN) })], answers: { chatEdits: { ok: true, rev: 3, trimmed: false, edits: [{ text: 'a', edited_at: created(2) }] } } });
   t.after(h.restore);
@@ -92,12 +98,15 @@ test('[8] an open versions popover survives a redraw of its row, closes on a cli
   h.listeners.chat({ team_id: OTHER, type: 'messages', channel_id: CHAN, reset: false, messages: [own(2, { rev: 50, edited_at: at(stamp + MIN), reactions: { '👍': [ME] } })] });
   await flush();
   assert.ok(hist(h) && hist(h).isConnected, 'survives the redraw');
-  h.window.document.body.dispatchEvent(new h.window.Event('pointerdown', { bubbles: true }));
+  hist(h).querySelector('[data-team-hist-action="close"]').click();
   assert.equal(hist(h), null);
+  assert.equal(h.window.document.activeElement, edited(h, 2));
   edited(h, 2).click();
   await flush();
+  assert.ok(hist(h), 're-opens from cache');
+  assert.equal(h.sent('chatEdits').length, 1, 'cached for the same edit_at');
   h.tab.hideTeamTab();
-  assert.equal(h.window.document.querySelector('.team-pop'), null);
+  assert.equal(h.window.document.querySelector('.team-inline-hist'), null);
   const off = await open({ messages: [own(2, { edited_at: at(stamp + MIN) })] });
   off.h.listeners.state({ teams: [memberTeam({ state: 'offline' })], host: { state: 'stopped' } });
   await flush();
@@ -105,7 +114,7 @@ test('[8] an open versions popover survives a redraw of its row, closes on a cli
   assert.equal(word.disabled, true);
   assert.match(word.title, /^Edited .+\. Earlier versions need the team online\.$/);
   word.click();
-  assert.equal(off.h.view.q('.team-pop--hist'), null);
+  assert.equal(off.h.view.q('.team-inline-hist'), null);
   assert.equal(off.h.sent('chatEdits').length, 0);
   off.h.restore();
 });

@@ -447,3 +447,31 @@ def test_f15_memory_and_harness_pass_through_during_blocked_initialize_while_fen
     assert harness.wait_for_id(6)["result"] == {"method": MEMORY_POLICY_EPOCH_METHOD}
     assert harness.wait_for_id(7)["result"] == {"method": MEMORY_APPLY_METHOD}
     harness.shutdown()
+
+
+def test_jb078_fatal_read_error_does_not_reply_with_previous_message_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sidecar import server
+
+    calls = [0]
+    written: list[dict[str, object]] = []
+
+    def _read_message() -> dict[str, object]:
+        calls[0] += 1
+        if calls[0] == 1:
+            return {"jsonrpc": "2.0", "id": 101, "method": "health.ping", "params": {}}
+        raise RuntimeError("boom reading next frame")
+
+    monkeypatch.setattr(server, "read_message", _read_message)
+    monkeypatch.setattr(server, "write_message", written.append)
+    monkeypatch.setattr(server, "configure_logging", lambda: None)
+    monkeypatch.setattr(server, "shutdown_sidecar_logging", lambda: None)
+    monkeypatch.setattr(server, "start_parent_death_watchdog", lambda **_kw: None)
+    monkeypatch.setattr(server, "capture_exception", lambda _err: None)
+
+    server.main()
+
+    id_101_responses = [msg for msg in written if msg.get("id") == 101]
+    assert len(id_101_responses) == 1
+    assert "error" not in id_101_responses[0] or id_101_responses[0]["error"]["code"] != -32603

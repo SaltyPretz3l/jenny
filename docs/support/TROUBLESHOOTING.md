@@ -1,6 +1,6 @@
 ---
 kind: docs-index
-last_reviewed: 2026-10-03
+last_reviewed: 2026-12-16
 status: active
 ---
 
@@ -32,7 +32,7 @@ version and assets actually installed.
 
 ### Auto stopped while you were away, or an edit approval timed out
 
-Settings > Tools > **Pause Auto when you are away** controls whether keyboard/mouse
+Settings > Permissions > **While Auto runs** > **Pause Auto when you are away** controls whether keyboard/mouse
 inactivity pauses automatic execution. It is **Off by default**; enabling it
 reveals an adjustable 1–120 minute threshold. Existing saved values are preserved
 on upgrade, including an earlier ten-minute setting. The underlying value 0
@@ -110,9 +110,10 @@ build.
 **Open Anyway** next to the blocked-app notice. On older macOS, right-click
 **Jenny.app** → **Open** → **Open**. If neither option appears, clear the
 quarantine flag: `xattr -dr com.apple.quarantine "/Applications/Jenny.app"`.
-The published 1.2.0 release has no Mac installer; use this guidance only for
-an actual experimental build whose provenance you have verified. Mac installation
-remains manual and the managed Python tool is unavailable on macOS.
+macOS (Apple Silicon) builds (`Jenny-arm64.dmg` / `Jenny-arm64.zip`) are
+experimental and untested on real Mac hardware: auto-update stays disabled on
+unsigned macOS builds, the managed Python tool is unavailable on macOS, and
+[running from source](INSTALL.md#run-from-source) remains the recommended path.
 
 ### Linux: Jenny says the Chromium sandbox is off
 
@@ -200,7 +201,7 @@ running server).
 
 **Recovery.** Wait for the titlebar health indicator, press **Re-check** on
 the engine scene, and retry the step. **Finish later** keeps your progress.
-You can reopen the checklist any time from **Settings → Profile, data & updates → Run setup again**.
+You can reopen the checklist any time from **Settings → Readiness → Setup** (**Open setup** / **Resume setup**).
 
 ## Engines and models
 
@@ -253,7 +254,7 @@ picker is empty.
 **Recovery.** Verify `ollama list` shows your model. Start Ollama if it's
 not running. **Settings → Models** covers installed models and engine
 recovery. To change the engine host or port, or to re-run the hardware
-recommendation, open **Settings → Profile, data & updates → Run setup again**
+recommendation, open **Settings → Readiness → Setup** (**Open setup** / **Resume setup**)
 and use the **Validate your endpoint** and **Pull a local model** steps.
 
 ### Model load race / "Model is starting"
@@ -361,7 +362,7 @@ a different target is a new decision. Pathless choices may cover the whole tool.
 always ask, even under **Auto**.
 
 **Recovery.** Approve again, or review the saved rules under **Settings →
-Tools → Approval rules**.
+Permissions → Saved rules**.
 
 ### "Workspace root not set" / tools are blocked
 
@@ -372,9 +373,44 @@ code mentioning the workspace root.
 behind an explicit folder so tool calls can't write to arbitrary
 directories.
 
-**Recovery.** Choose a folder under **Settings → Tools → Workspace root**.
-The tools become available immediately. If a specific capability is still
-off, check **Settings → Tools → Optional capabilities**.
+**Recovery.** Choose a folder under **Settings → Tools → Workspace**.
+The tools become available immediately. If a specific tool group is still
+off, check **Settings → Tools** (**Files and documents**, **Web**, **Computer**,
+and **Code and commands**).
+
+### Jenny cannot read a file outside the project folder (`CMP-TOOL-0054`)
+
+**Symptom.** `read_file` reports "Outside the project folder" (`CMP-TOOL-0054`),
+or a saved rule under **Settings → Permissions → File access** shows **Needs review**
+or stops working.
+
+**Common cause.** Reads outside the active project's folder are blocked unless
+granted explicitly. A saved rule also stops applying if the project's folder was
+rebound, if the target is missing or became a symlink/junction, or if the chosen
+path falls inside a protected profile or credential directory.
+
+**Recovery.** Open **Settings → Permissions → File access**, select the project,
+and add the file or folder with **Add… → File…** or **Folder…**. If an existing
+rule says the project folder changed or the target is no longer a plain file or
+folder, remove that rule and add it again. External file access is read-only;
+move files into the project folder if Jenny needs to edit them.
+
+### Team: second PC cannot connect, pairing fails, or Team is paused
+
+**Symptom.** Joining a team fails with `CMP-TEAM-0001` (could not be reached),
+`CMP-TEAM-0002` (version mismatch), or `CMP-TEAM-0005` (paused by Force local),
+or a LAN pairing code is not found.
+
+**Common cause.** Windows Firewall is blocking Jenny or the Wi-Fi network is
+marked Public instead of Private, the two PCs run different Jenny builds,
+**Force local inference** is on (which pauses the local team server and blocks
+team traffic), or port `41701` is busy during pairing.
+
+**Recovery.** Run `jenny doctor --team` on both PCs and fix any failing row.
+Confirm both PCs run the same Jenny version, both are on the same network marked
+**Private**, and **Settings → Models → Local use → Force local inference** is
+off. If pairing port `41701` is busy, use **Create invite** instead of a pairing
+code. Full checklist: [Team: getting a second PC ready](../operations/TEAM_SECOND_PC.md).
 
 ### Turn stopped on the tool or iteration budget
 
@@ -395,8 +431,8 @@ offline-lockdown badge.
 tool for that session. It does not make the conversation permanently read-only.
 
 **Recovery.** Choose a verified local model, or review **Offline lockdown** in
-the chat menu before changing its protection. Settings → Offline → Force local
-inference is a separate app-level control.
+the chat menu before changing its protection. **Settings → Models → Local use →
+Force local inference** is a separate app-level control.
 
 ### `python_execute` is unavailable
 
@@ -409,8 +445,8 @@ because an interrupted first run left a stale lock. On Linux, the managed
 runtime lives under `~/.config/jenny/python-runtime`.
 
 **Recovery.** On Windows or Linux, retry once; the bootstrap is bounded and
-reports a specific reason on repeat failures. Make sure the capability is on
-under **Settings → Tools → Optional capabilities**. On macOS, use the shell
+reports a specific reason on repeat failures. Make sure **Python execution** is on
+under **Settings → Tools → Code and commands**. On macOS, use the shell
 tools instead.
 
 ### Jenny can't read a PDF ("PDF reading add-on not installed")

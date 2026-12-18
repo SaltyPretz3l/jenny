@@ -1,25 +1,10 @@
-/* Team tab: the files of a sent ask and of a side-thread reply, drawn in a Project Chat (row 223 ledger L73 and L74.2).
+/* Team tab: the files of a sent ask and of a side-thread reply, drawn in a Project Chat (row 223 L73/L74.2; row 259 C4).
  *
  * `createAttachments({ teamId, projectId, sessionId, call, online, changed })` -> `{ html(ownerKey, attachments), hydrate(rootEl), dispose() }`,
- * one per conversation: the log's rows and the thread panel (the Board's column too) share it, so a file is fetched and kept once.
- * - `html`: the markup for one row's files, at most 4 (a record that fails its shape is skipped; an id must match
- *   `[A-Za-z0-9_-]{1,128}`): pictures first in a wrapping row, each a fixed frame (one 220 px tall, several 140 px: styles/team-chat-reactions-files.css
- *   `.team-img`, so nothing moves when one arrives), then a line per text file (glyph, name, "{type} . {size}") with a three-line
- *   peek for a file of at most 64 KiB. A name is one line, cut, escaped, `dir="auto"`. The markup holds no bytes and no state: the
- *   wrapper carries `data-keep`, so the log's patch leaves what `hydrate` painted inside it alone, and a row's cached markup
- *   stays the same while a picture arrives.
- * - `hydrate(rootEl)`, called after each draw (and without an argument to look at every root again, as on reconnect): finds the
- *   frames in `rootEl`, fetches those within the scroll container's viewport plus one screen (`conversationAttachmentImage`;
- *   `conversationAttachmentText` with `peek` for a text file), at most 3 at once, each id once, and paints each frame from what is
- *   known: the picture (its `src` set after the patch), a quiet frame while it is not here, or in words "Could not show this
- *   picture." with Try again, "This file is no longer available.", "Offline. It will show when you are back online.". A picture main
- *   refuses as not an image becomes a file line (and `changed()` says the row's markup differs now). The cache holds 24 MiB of
- *   data: URL characters and 64 peeks; room is made by dropping what has been out of view longest (it is fetched again when it
- *   is near again). One scroll listener per scroll container, rAF-throttled, and one click listener per root; `dispose` removes
- *   them, empties the cache and ignores every answer still on its way (a generation counter).
- * - A picture is a button that opens the app's image viewer (`rendererImageViewerController`) on the row's pictures, with no
- *   save or copy: the member client has no method to save these. Without the viewer it is a plain picture named by its `alt`.
- * Everything from the host is untrusted: names are escaped text, the data: URL must be a PNG, JPEG or WebP, a peek is text. */
+ * shared by the log and the thread panel. Pictures render in fixed frames (at most 4 per row, lazy-fetched within 1 screen,
+ * 24 MiB cache, max 3 in flight) and open `rendererImageViewerController` with Save as and (non-GIF) Copy actions. Text files
+ * render clickable preview buttons (with 3-line peek up to 64 KiB, inline full preview on click or `team:project-attachment-preview`
+ * event), Copy, Download, and right-click context menus. Host text is untrusted: names are escaped, data URLs are validated. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-team-files'));
@@ -37,10 +22,12 @@
 
   const ID = /^[A-Za-z0-9_-]{1,128}$/;
   const DATA_URL = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+  const DATA_URL_PARTS = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/;
   const ROW_MAX = 4;
   const PEEK_MAX_BYTES = 65536;
   const CACHE_MAX = 24 * 1024 * 1024; // characters of data: URL
   const PEEKS_MAX = 64;
+  const TEXT_CACHE_MAX = 16;
   const AT_ONCE = 3; // main caps its reads at 3 as well
   const KNOWN_MAX = 1024;
   const NAME_SHOWN_MAX = 80;
@@ -49,6 +36,8 @@
   const NOT_PEEKABLE = new Set(['team_attachment_not_text', 'team_attachment_too_large_for_peek']);
   const LINE_BREAKS = new RegExp('[' + String.fromCharCode(0x85, 0x2028, 0x2029) + ']', 'g');
   const SCROLLERS = '.team-conv__scroll, .team-col-thread__scroll';
+  const DL_GLYPH = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v8M4.8 7.4 8 10.6l3.2-3.2M3 13.5h10"/></svg>';
+  const IMAGE_TYPES = { 'image/png': ['png', () => jt('team.files.filterPng', 'PNG image')], 'image/jpeg': ['jpg', () => jt('team.files.filterJpeg', 'JPEG image')], 'image/webp': ['webp', () => jt('team.files.filterWebp', 'WebP image')] };
 
   // ------------------------------------------------------------ shapes and words
 
@@ -78,14 +67,85 @@
   const meta = (rec) => jt('team.attach.meta', '{type} · {size}', { type: teamFiles.typeWord(rec.mime, rec.file), size: teamFiles.sizeText(rec.size) });
   const peekable = (rec) => rec.kind === 'text' && rec.size <= PEEK_MAX_BYTES;
   const viewerOf = () => { const v = globalThis.rendererImageViewerController; return v && typeof v.open === 'function' ? v : null; };
+  const menuApi = () => (globalThis.inventory && globalThis.inventory.contextMenu) || globalThis.inventoryContextMenu || null;
+  const shellOf = (win) => (win && win.jennyShell) || (globalThis.window && globalThis.window.jennyShell) || globalThis.jennyShell || null;
+  const toast = (text, tone = 'info') => { try { globalThis.rendererShellToast?.show?.(text, { tone }); } catch (_error) { /* best effort */ } };
 
+  async function writeClipboardText(text, win) {
+    const shell = shellOf(win);
+    const navClip = (win && win.navigator && win.navigator.clipboard) || (globalThis.navigator && globalThis.navigator.clipboard);
+    const write = (shell && shell.clipboard && typeof shell.clipboard.writeText === 'function' && shell.clipboard.writeText)
+      || (navClip && typeof navClip.writeText === 'function' && ((v) => navClip.writeText(v))) || null;
+    if (!write) return false;
+    try { await write(String(text)); return true; } catch (_error) { return false; }
+  }
+  async function saveImage(rec, src, win) {
+    const match = DATA_URL_PARTS.exec(String(src || ''));
+    const shell = shellOf(win);
+    if (!match || !shell || !shell.dialog || typeof shell.dialog.saveFile !== 'function') return { ok: false };
+    const [ext, filterLabel] = IMAGE_TYPES[match[1]] || IMAGE_TYPES['image/png'];
+    const filterName = filterLabel();
+    try {
+      const res = await shell.dialog.saveFile({ defaultName: rec.file || (rec.id + '.' + ext), title: jt('team.files.saveImageTitle', 'Save picture'),
+        format: 'plain', filters: [{ name: filterName, extensions: [ext] }], content: match[2], encoding: 'base64' });
+      return !res || res.canceled ? { ok: true, canceled: true } : { ok: true, path: String(res.path || '') };
+    } catch (_error) { return { ok: false }; }
+  }
+  function decodeBase64Blob(mime, b64, win) {
+    const BlobCtor = (win && win.Blob) || globalThis.Blob;
+    if (!BlobCtor) return null;
+    const bytes = typeof Buffer === 'function' ? Uint8Array.from(Buffer.from(b64, 'base64')) : Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+    return new BlobCtor([bytes], { type: mime });
+  }
+  async function toPngBlob(src, mime, b64, win) {
+    const raw = decodeBase64Blob(mime, b64, win);
+    if (!raw || mime === 'image/png' || !win || !win.document || typeof win.Image !== 'function') return raw;
+    return new Promise((resolve) => {
+      const img = new win.Image();
+      img.onload = () => {
+        try {
+          const canvas = win.document.createElement('canvas');
+          canvas.width = img.naturalWidth || img.width || 1;
+          canvas.height = img.naturalHeight || img.height || 1;
+          const ctx = canvas.getContext && canvas.getContext('2d');
+          if (!ctx || typeof canvas.toBlob !== 'function') { resolve(raw); return; }
+          ctx.drawImage(img, 0, 0);
+          canvas.toBlob((png) => resolve(png || raw), 'image/png');
+        } catch (_error) { resolve(raw); }
+      };
+      img.onerror = () => resolve(raw);
+      img.src = src;
+    });
+  }
+  async function copyImage(rec, src, win) {
+    const match = DATA_URL_PARTS.exec(String(src || ''));
+    const clip = (win && win.navigator && win.navigator.clipboard) || (globalThis.navigator && globalThis.navigator.clipboard) || null;
+    const ItemCtor = (win && win.ClipboardItem) || globalThis.ClipboardItem || null;
+    if (!match || !clip || typeof clip.write !== 'function' || typeof ItemCtor !== 'function') return { ok: false };
+    try {
+      const blob = await toPngBlob(src, match[1], match[2], win);
+      if (!blob) return { ok: false };
+      await clip.write([new ItemCtor({ [blob.type || 'image/png']: blob })]);
+      return { ok: true };
+    } catch (_error) { return { ok: false }; }
+  }
   function lineHtml(rec) {
     const id = escapeHtml(rec.id);
-    const peek = peekable(rec) ? '<div class="team-peek" role="group" data-att-peek="' + id + '" data-att-sig="" aria-label="'
-      + escapeHtml(jt('team.files.previewLabel', 'Preview {name}', { name: rec.label })) + '"></div>' : '';
+    const previewLabel = jt('team.files.previewLabel', 'Preview {name}', { name: rec.label });
+    const copyLabel = jt('team.files.copy', 'Copy');
+    const dlLabel = jt('team.files.download', 'Download');
+    const openBtn = actionButton({ plain: true, className: 'team-file__open', ariaLabel: previewLabel, title: previewLabel, dataset: { 'att-act': 'preview', 'att-id': rec.id },
+      trustedHtml: '<span class="team-file__name" dir="auto" title="' + escapeHtml(rec.label) + '">' + escapeHtml(rec.label) + '</span>' });
+    const copyBtn = actionButton({ variant: 'ghost', size: 'sm', className: 'team-file__copy-btn', label: copyLabel, ariaLabel: copyLabel + ' ' + rec.label,
+      title: jt('team.files.copyTitle', 'Copy text of {name}', { name: rec.label }), dataset: { 'att-act': 'copy-text', 'att-id': rec.id } });
+    const dlBtn = actionButton({ variant: 'ghost', size: 'sm', className: 'team-file__dl-btn', ariaLabel: dlLabel + ' ' + rec.label,
+      title: jt('team.files.downloadTitle', 'Download {name}. Jenny does not check what is inside a file.', { name: rec.label }),
+      dataset: { 'att-act': 'download-text', 'att-id': rec.id }, trustedHtml: DL_GLYPH + escapeHtml(dlLabel) });
+    const peek = peekable(rec) ? actionButton({ plain: true, className: 'team-peek', ariaLabel: previewLabel, title: previewLabel,
+      dataset: { 'att-peek': rec.id, 'att-act': 'preview', 'att-id': rec.id, 'att-sig': '' }, trustedHtml: '' }) : '';
     return '<div class="team-file" data-att-file="' + id + '"><span class="team-file__glyph" aria-hidden="true">' + teamFiles.FILE_GLYPH + '</span>'
-      + '<span class="team-file__text"><span class="team-file__name" dir="auto" title="' + escapeHtml(rec.label) + '">' + escapeHtml(rec.label) + '</span>'
-      + '<span class="team-file__meta">' + escapeHtml(meta(rec)) + '</span></span></div>' + peek;
+      + '<span class="team-file__text">' + openBtn + '<span class="team-file__meta">' + escapeHtml(meta(rec)) + '</span></span>'
+      + '<span class="team-file__dl">' + copyBtn + dlBtn + '</span></div>' + peek + '<div class="team-att-preview" data-att-full="' + id + '" hidden></div>';
   }
   function swap(el, html) {
     const holder = el.ownerDocument.createElement('template');
@@ -102,8 +162,11 @@
     const status = new Map(); // picture id -> { state: 'loading' | 'shown' | 'failed' | 'gone' | 'file' }
     const cache = new Map(); // picture id -> data: URL
     const peeks = new Map(); // text id -> { state: 'loading' | 'shown' | 'failed' | 'gone' | 'notext', lines }
+    const fullTexts = new Map(); // text id -> { state: 'loading' | 'shown' | 'failed' | 'gone' | 'notext', text, truncated, total_bytes }
+    const fullInflight = new Map();
+    const expanded = new Set();
     const seen = new Map(); // id -> tick it was last near a viewport
-    const views = new Map(); // root element -> { near: Set, scroll, frame, onScroll, onClick }
+    const views = new Map(); // root element -> { near: Set, scroll, frame, onScroll, onClick, onContextMenu }
     const queue = [];
     let total = 0;
     let tick = 0;
@@ -265,8 +328,9 @@
       if (img && !img.getAttribute('src')) img.src = cache.get(id);
     }
     function paintPeek(el) {
-      const held = peeks.get(el.dataset.attPeek);
-      const hide = held ? held.state === 'failed' || held.state === 'notext' || held.state === 'gone' : !isOnline(); // offline: only a peek already read stays
+      const id = el.dataset.attPeek;
+      const held = peeks.get(id);
+      const hide = expanded.has(id) || (held ? held.state === 'failed' || held.state === 'notext' || held.state === 'gone' : !isOnline()); // offline: only a peek already read stays
       const text = held && held.state === 'shown' ? held.lines.join('\n') : '';
       const sig = (hide ? 'h' : 's') + text;
       if (el.dataset.attSig === sig) return;
@@ -274,9 +338,44 @@
       el.hidden = hide;
       el.textContent = text;
     }
+    function metaNote(doc, text, isStatus) {
+      const p = doc.createElement('p');
+      p.className = 'team-file__meta';
+      if (isStatus) p.setAttribute('role', 'status');
+      p.textContent = text;
+      return p;
+    }
+    function paintFull(el) {
+      const id = el.dataset.attFull;
+      const openNow = expanded.has(id);
+      const held = fullTexts.get(id);
+      const sig = openNow ? (held ? held.state + ':' + (held.text ? held.text.length : 0) : 'idle') : 'closed';
+      if (el.dataset.attFullSig === sig) return;
+      el.dataset.attFullSig = sig;
+      el.hidden = !openNow;
+      el.textContent = '';
+      if (!openNow) return;
+      const doc = el.ownerDocument;
+      if (!held || held.state === 'loading') { el.appendChild(metaNote(doc, jt('team.files.loadingPreview', 'Loading preview…'), true)); return; }
+      if (held.state === 'shown') {
+        const pre = doc.createElement('pre');
+        pre.className = 'team-att-preview__body';
+        pre.setAttribute('dir', 'auto');
+        pre.textContent = held.text;
+        el.appendChild(pre);
+        if (held.truncated) el.appendChild(metaNote(doc, jt('team.files.previewTruncated', 'Showing the first part of this file. Download to view all of it.'), false));
+        return;
+      }
+      const msg = held.state === 'gone' ? jt('team.convFiles.gone', 'This file is no longer available.')
+        : held.state === 'notext' ? jt('team.files.notText', 'This file cannot be previewed as text.')
+        : !isOnline() ? jt('team.convFiles.offline', 'Offline. It will show when you are back online.')
+        : jt('team.files.previewFailed', 'Could not load this file.');
+      el.appendChild(metaNote(doc, msg, true));
+    }
     function paint(rootEl) {
       for (const el of [...rootEl.querySelectorAll('[data-att-frame]')]) paintFrame(el);
       for (const el of rootEl.querySelectorAll('[data-att-peek]')) paintPeek(el);
+      for (const el of rootEl.querySelectorAll('[data-att-full]')) paintFull(el);
     }
     function paintAll() { for (const el of views.keys()) if (el.isConnected) paint(el); }
 
@@ -304,9 +403,78 @@
       if (isOnline()) for (const id of near) ask(id);
       paint(rootEl);
     }
+    function fetchFullText(id) {
+      const rec = known.get(id);
+      if (!rec || typeof call !== 'function') return Promise.resolve({ ok: false });
+      const held = fullTexts.get(id);
+      if (held && held.state === 'shown') return Promise.resolve({ ok: true, text: held.text, truncated: held.truncated, total_bytes: held.total_bytes });
+      if (fullInflight.has(id)) return fullInflight.get(id);
+      const mine = gen;
+      fullTexts.set(id, { state: 'loading', text: '', truncated: false, total_bytes: rec.size });
+      paintAll();
+      const promise = Promise.resolve().then(() => call('conversationAttachmentText', { team_id: teamId, project_id: projectId, session_id: sessionId, attachment_id: id, name: rec.file }))
+        .catch(() => null)
+        .then((answer) => {
+          fullInflight.delete(id);
+          if (disposed || mine !== gen) return { ok: false };
+          const reason = answer && answer.error && typeof answer.error.reason === 'string' ? answer.error.reason : '';
+          if (answer && answer.ok === true && typeof answer.text === 'string') {
+            fullTexts.delete(id);
+            fullTexts.set(id, { state: 'shown', text: answer.text, truncated: Boolean(answer.truncated), total_bytes: Number(answer.total_bytes) || rec.size });
+            while (fullTexts.size > TEXT_CACHE_MAX) fullTexts.delete(fullTexts.keys().next().value);
+            paintAll();
+            return { ok: true, text: answer.text, truncated: Boolean(answer.truncated), total_bytes: Number(answer.total_bytes) || rec.size };
+          }
+          if (reason === GONE) fullTexts.set(id, { state: 'gone' });
+          else if (reason === 'team_attachment_not_text') fullTexts.set(id, { state: 'notext' });
+          else if (!isOnline()) fullTexts.delete(id);
+          else fullTexts.set(id, { state: 'failed' });
+          paintAll();
+          return { ok: false, reason };
+        });
+      fullInflight.set(id, promise);
+      return promise;
+    }
+
+    async function copyText(id, win) {
+      const res = await fetchFullText(id);
+      if (!res.ok) { toast(jt('team.files.copyFailed', 'Could not copy this file.'), 'warning'); return false; }
+      const ok = await writeClipboardText(res.text, win);
+      toast(ok ? jt('team.preview.copied', 'Copied') : jt('team.preview.copyFailed', 'Could not copy'), ok ? 'info' : 'warning');
+      return ok;
+    }
+    async function downloadText(id, win) {
+      const rec = known.get(id);
+      const shell = shellOf(win);
+      if (!rec || !shell || !shell.dialog || typeof shell.dialog.saveFile !== 'function') {
+        toast(jt('team.files.saveFailed', 'Could not download this file.'), 'warning');
+        return { ok: false };
+      }
+      const res = await fetchFullText(id);
+      if (!res.ok) { toast(jt('team.files.saveFailed', 'Could not download this file.'), 'warning'); return { ok: false }; }
+      try {
+        const saved = await shell.dialog.saveFile({ defaultName: rec.file || (rec.id + '.txt'), title: jt('team.files.download', 'Download'), format: 'plain', content: res.text });
+        return !saved || saved.canceled ? { ok: true, canceled: true } : { ok: true, path: String(saved.path || '') };
+      } catch (_error) { toast(jt('team.files.saveFailed', 'Could not download this file.'), 'warning'); return { ok: false }; }
+    }
+    function togglePreview(control, id) {
+      const rec = known.get(id);
+      if (!rec) return;
+      const win = control && control.ownerDocument ? control.ownerDocument.defaultView : globalThis;
+      const Ev = (win && win.CustomEvent) || globalThis.CustomEvent;
+      if (control && typeof Ev === 'function') {
+        const ev = new Ev('team:project-attachment-preview', { bubbles: true, cancelable: true, detail: { teamId, projectId, sessionId, attachment: rec, fetchText: () => fetchFullText(id) } });
+        if (control.dispatchEvent(ev) === false) return;
+      }
+      if (expanded.has(id)) { expanded.delete(id); paintAll(); return; }
+      expanded.add(id);
+      paintAll();
+      void fetchFullText(id);
+    }
     function open(button) {
       const viewer = viewerOf();
       if (!viewer) return;
+      const win = button && button.ownerDocument ? button.ownerDocument.defaultView : globalThis;
       const owner = button.closest('[data-att-owner]');
       const items = [];
       let index = 0;
@@ -315,21 +483,67 @@
         const src = cache.get(one.dataset.attFrame);
         if (!rec || !src) continue;
         if (one === button) index = items.length;
-        items.push({ kind: 'source', src, title: rec.label, caption: teamFiles.sizeText(rec.size), actions: {} }); // no save, no copy: nothing here can do them
+        const isGif = String(rec.mime || '').toLowerCase() === 'image/gif';
+        items.push({ kind: 'source', src, title: rec.label, caption: teamFiles.sizeText(rec.size),
+          actions: { 'save-as': () => saveImage(rec, src, win), ...(isGif ? {} : { copy: () => copyImage(rec, src, win) }) } });
       }
       if (items.length) Promise.resolve(viewer.open({ items, index, contextNode: button })).catch(() => false);
     }
     function click(rootEl, event) {
       const control = event.target && event.target.closest ? event.target.closest('[data-att-act]') : null;
       if (!control || !rootEl.contains(control) || control.disabled) return;
-      if (control.dataset.attAct === 'open') open(control);
-      else if (control.dataset.attAct === 'retry' && ID.test(control.dataset.attId || '')) {
-        if ((status.get(control.dataset.attId) || {}).state === 'failed') status.delete(control.dataset.attId);
+      const win = rootEl.ownerDocument ? rootEl.ownerDocument.defaultView : globalThis;
+      const act = control.dataset.attAct;
+      const id = control.dataset.attId || '';
+      if (act === 'open') open(control);
+      else if (act === 'preview' && ID.test(id)) togglePreview(control, id);
+      else if (act === 'copy-text' && ID.test(id)) void copyText(id, win);
+      else if (act === 'download-text' && ID.test(id)) void downloadText(id, win);
+      else if (act === 'retry' && ID.test(id)) {
+        if ((status.get(id) || {}).state === 'failed') status.delete(id);
         for (const el of [...views.keys()]) scan(el);
       }
     }
+    function onContextMenu(rootEl, event) {
+      const menu = menuApi();
+      const target = event.target && event.target.closest ? event.target : null;
+      if (disposed || !menu || typeof menu.show !== 'function' || !target || !rootEl.contains(target)) return;
+      const win = rootEl.ownerDocument ? rootEl.ownerDocument.defaultView : globalThis;
+      const frameEl = target.closest('[data-att-frame]');
+      if (frameEl && rootEl.contains(frameEl)) {
+        const id = frameEl.dataset.attFrame;
+        const rec = known.get(id);
+        const src = cache.get(id);
+        if (!rec || !src) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const isGif = String(rec.mime || '').toLowerCase() === 'image/gif';
+        const items = [
+          { value: 'view', label: jt('team.files.viewImage', 'View image'), disabled: !viewerOf(), action: () => open(frameEl) },
+          ...(isGif ? [] : [{ value: 'copy', label: jt('team.files.copyImage', 'Copy'), action: () => void copyImage(rec, src, win).then((r) => toast(r.ok ? jt('imageViewer.copied', 'Image copied') : jt('shell.runtime.artifactCopyFailed', 'Could not copy the image.'), r.ok ? 'info' : 'warning')) }]),
+          { value: 'download', label: jt('team.files.download', 'Download'), action: () => void saveImage(rec, src, win) },
+        ];
+        menu.show({ anchorX: event.clientX, anchorY: event.clientY, rootEl, ariaLabel: rec.label, restoreFocusTo: frameEl, items });
+        return;
+      }
+      const fileEl = target.closest('[data-att-file], [data-att-peek], [data-att-full]');
+      if (!fileEl || !rootEl.contains(fileEl)) return;
+      const id = fileEl.dataset.attFile || fileEl.dataset.attPeek || fileEl.dataset.attFull || '';
+      const rec = known.get(id);
+      if (!rec) return;
+      if (fileEl.hasAttribute('data-att-full') && win && typeof win.getSelection === 'function' && String(win.getSelection() || '').trim()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const openNow = expanded.has(id);
+      menu.show({ anchorX: event.clientX, anchorY: event.clientY, rootEl, ariaLabel: rec.label, restoreFocusTo: fileEl, items: [
+        { value: 'preview', label: openNow ? jt('team.files.hidePreview', 'Hide preview') : jt('team.files.openPreview', 'Open preview'), action: () => togglePreview(fileEl, id) },
+        { value: 'copy', label: jt('team.files.copy', 'Copy'), action: () => void copyText(id, win) },
+        { value: 'download', label: jt('team.files.download', 'Download'), action: () => void downloadText(id, win) },
+      ] });
+    }
     function release(rootEl, view) {
       rootEl.removeEventListener('click', view.onClick);
+      rootEl.removeEventListener('contextmenu', view.onContextMenu);
       if (view.scroll) view.scroll.removeEventListener('scroll', view.onScroll);
       if (view.frame) unframe(rootEl, view.frame);
       views.delete(rootEl);
@@ -340,7 +554,9 @@
         view = { near: new Set(), scroll: null, frame: 0 };
         view.onScroll = () => { if (!view.frame && !disposed) view.frame = frames(rootEl, () => { view.frame = 0; scan(rootEl); }); };
         view.onClick = (event) => click(rootEl, event);
+        view.onContextMenu = (event) => onContextMenu(rootEl, event);
         rootEl.addEventListener('click', view.onClick);
+        rootEl.addEventListener('contextmenu', view.onContextMenu);
         views.set(rootEl, view);
       }
       const scroll = scrollOf(rootEl);
@@ -364,7 +580,8 @@
       gen += 1;
       queue.length = 0;
       for (const [el, view] of [...views]) release(el, view);
-      for (const map of [known, status, cache, peeks, seen]) map.clear();
+      for (const map of [known, status, cache, peeks, fullTexts, fullInflight, seen]) map.clear();
+      expanded.clear();
       total = 0;
     }
 

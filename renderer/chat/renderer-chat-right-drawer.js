@@ -42,13 +42,14 @@
     changes: Object.freeze({ group: 'chat', widthClass: 'wide', ownHeader: true }),
     project: Object.freeze({ group: 'chat', widthClass: 'compact', ownHeader: true }),
     runs: Object.freeze({ group: 'tools', widthClass: 'compact', hideable: true, ownHeader: true }),
+    helpers: Object.freeze({ group: 'tools', widthClass: 'compact', hideable: true, ownHeader: true }),
     terminal: Object.freeze({ group: 'tools', widthClass: 'wide', hideable: true, ownHeader: true }),
     'live-view': Object.freeze({ group: 'tools', widthClass: 'wide', hideable: true, ownHeader: true }),
     browser: Object.freeze({ group: 'contextual', widthClass: 'wide', ownHeader: true }),
     preview: Object.freeze({ group: 'contextual', widthClass: 'wide', ownHeader: true }),
     activity: Object.freeze({ group: 'contextual', widthClass: 'compact', ownHeader: true }),
   });
-  const ORDER = Object.freeze(['session', 'artifacts', 'changes', 'project', 'runs', 'terminal', 'live-view', 'browser', 'preview', 'activity']);
+  const ORDER = Object.freeze(['session', 'artifacts', 'changes', 'project', 'runs', 'helpers', 'terminal', 'live-view', 'browser', 'preview', 'activity']);
   const FALLBACK_VIEW = 'artifacts'; // the detail pane's view when none is remembered
 
   /* The fit rule for both columns (pure). o = { room, rail, centreMin, chatsStrip, sessionOpen, sessionWidth,

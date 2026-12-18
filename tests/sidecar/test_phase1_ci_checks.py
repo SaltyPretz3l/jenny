@@ -257,6 +257,10 @@ def test_run_ci_uses_sidecar_coverage_gate() -> None:
     module = _load_script_module("run_ci.py")
     flat_commands = [" ".join(stage.command) for stage in module.STAGES]
 
+    for operation in ("fmt", "test", "clippy"):
+        assert any(command.startswith(f"cargo {operation} ") and "-p jenny-computer" in command
+                   and "-p jenny-team-bridge" in command for command in flat_commands)
+
     # run_ci.py runs pytest with sidecar coverage measurement enabled, fanned
     # out via pytest-xdist (fixed -n so the heavy wave budgets the host).
     assert any("--cov=sidecar" in command for command in flat_commands)

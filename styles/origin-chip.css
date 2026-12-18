@@ -6,7 +6,7 @@
   gap: var(--space-3);
   padding: var(--space-3) var(--space-6);
   margin: var(--space-6) 0;
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
   background: color-mix(in srgb, var(--accent-cyan) 10%, transparent);
   color: var(--accent-cyan);
   font-size: var(--font-size-caption);

@@ -42,7 +42,8 @@
   const WORD = '[\\p{L}\\p{N}_]';
   const FIND_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>';
   const ROWS = '[data-conv-region="log"] .team-msg, [data-conv-region="live"] .team-msg';
-  const BODIES = '[data-conv-region="log"] .team-msg .team-msg__text, [data-conv-region="live"] .team-msg .team-msg__text';
+  const THREAD_ROWS = '[data-col-pane="thread"]:not([hidden]) .team-msg';
+  const BODIES = '[data-conv-region="log"] .team-msg .team-msg__text, [data-conv-region="live"] .team-msg .team-msg__text, [data-col-pane="thread"]:not([hidden]) .team-msg .team-msg__text';
 
   // The query as one global pattern, or null when there is nothing to look for.
   function patternOf(query, { caseSensitive, wholeWord }) {
@@ -151,6 +152,14 @@
             for (let k = 0, n = workCount(w, workKey, re); k < n; k += 1) if (!add({ key: workKey, k, work: { kind: w.kind, id: w.id, len: w.text.length }, turn: turn.id })) return found;
           }
         }
+        const body = row.querySelector('.team-msg__text');
+        const seen = body ? textOf(body) : null;
+        if (seen) for (let k = 0, n = matchesIn(seen.text, seen.segments, re).length; k < n; k += 1) if (!add({ key, k, row })) return found;
+      }
+      // Row 259 RC-06: include open Project Side-Thread replies in Project Find.
+      let tIdx = 0;
+      for (const row of root.querySelectorAll(THREAD_ROWS)) {
+        const key = 'th:' + (row.dataset.messageId || 'r' + (tIdx += 1));
         const body = row.querySelector('.team-msg__text');
         const seen = body ? textOf(body) : null;
         if (seen) for (let k = 0, n = matchesIn(seen.text, seen.segments, re).length; k < n; k += 1) if (!add({ key, k, row })) return found;
@@ -366,8 +375,9 @@
         event.preventDefault();
         event.stopPropagation();
         open();
-      } else if (event.key === 'F3' && st.open) {
+      } else if (event.key === 'F3' && st.open && !event.defaultPrevented) {
         event.preventDefault();
+        event.stopPropagation();
         step(event.shiftKey ? -1 : 1);
       }
     }
@@ -387,8 +397,12 @@
       focused: () => Boolean(barRoot() && barRoot().contains(doc.activeElement)),
       open,
       close,
-      // A draw runs every 100 ms while Jenny streams: the page is searched again at most every REFRESH_MS.
-      refresh() { if (st.open && !disposed && refreshTimer === null) refreshTimer = setTimeout(() => { refreshTimer = null; update(); }, REFRESH_MS); },
+      // A draw runs every 100 ms while Jenny streams: the page is searched again at most every REFRESH_MS (or immediately when `immediate` is true).
+      refresh(immediate = false) {
+        if (!st.open || disposed) return;
+        if (immediate) { if (refreshTimer !== null) { clearTimeout(refreshTimer); refreshTimer = null; } update(); return; }
+        if (refreshTimer === null) refreshTimer = setTimeout(() => { refreshTimer = null; update(); }, REFRESH_MS);
+      },
       isOpen: () => st.open,
       dispose() {
         if (disposed) return;

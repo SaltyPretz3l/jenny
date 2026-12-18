@@ -227,8 +227,8 @@
           + '</div></article>';
       }).join('');
       const note = deletedProject
-        ? jt('memory.page.forgottenDeletedNote', 'This project was deleted. Restore a memory into another project, or erase it for good.')
-        : jt('memory.page.forgottenNote', 'Jenny won’t save these again on her own. Restore one to use it again, or erase it for good.');
+        ? jt('memory.page.forgottenDeletedNote', 'This project was deleted. Restore a memory into another project, or erase it for good. Forgotten memories are permanently erased after 30 days.')
+        : jt('memory.page.forgottenNote', 'Jenny won’t save these again on her own. Restore one to use it again, or erase it for good. Forgotten memories are permanently erased after 30 days.');
       const body = `<p class="memory-fold-note">${escapeHtml(note)}</p>`
         + (loading ? `<p class="memory-fold-note" role="status">${escapeHtml(jt('memory.page.loading', 'Loading…'))}</p>` : '')
         + (rows.length ? `<div class="memory-record-list" role="list">${list}</div>` : (loading ? '' : `<p class="memory-fold-note">${escapeHtml(jt('memory.page.forgottenEmpty', 'Nothing forgotten here.'))}</p>`))

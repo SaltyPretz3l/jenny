@@ -207,10 +207,16 @@
             });
           });
         }
-        if (ctx.healthPillController && typeof ctx.healthPillController.refresh === 'function') {
-          ctx.scheduleBackendStatusTask(() => {
-            ctx.healthPillController.refresh({ silent: true }).catch(() => null);
-          });
+        if (ctx.healthPillController) {
+          if (typeof ctx.healthPillController.syncFromBackendStatus === 'function') {
+            ctx.scheduleBackendStatusTask(() => {
+              ctx.healthPillController.syncFromBackendStatus(backendStatus);
+            });
+          } else if (typeof ctx.healthPillController.refresh === 'function') {
+            ctx.scheduleBackendStatusTask(() => {
+              ctx.healthPillController.refresh({ silent: true }).catch(() => null);
+            });
+          }
         }
         return result;
       },

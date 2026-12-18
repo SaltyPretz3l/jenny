@@ -6,7 +6,7 @@ const { normalizeString } = require('./backend/path-utils');
 const { buildPersistenceError, commitWithRetry, flushPendingWorkspaceWriteAsync } = require('./shell-config-persist-retry');
 const { logNewerSchemaDetected, logWriteFailed, safeEmitLog } = require('./backend/session-store-logging');
 const { normalizeLocalEngines } = require('./shell-config-engines');
-const { mergeWorkspacePatch, workspaceStateView } = require('./shell-config-normalizers');
+const { mergeWorkspacePatch, parseComputerUseMaxStepsPerTurn, workspaceStateView } = require('./shell-config-normalizers');
 const {
   CONFIG_VERSION,
   DEFAULT_CHAT_UI,
@@ -147,6 +147,13 @@ class ShellConfigService extends EventEmitter {
     this._damagedConfigStillInPlace = false;
     const initialRawState = this._readInitialState();
     const initialVersion = normalizeConfigVersion(initialRawState?.version);
+    const parsedComputerSteps = parseComputerUseMaxStepsPerTurn(initialRawState?.computerUseMaxStepsPerTurn);
+    this._computerUseMaxStepsRepaired = parsedComputerSteps.repaired === true;
+    if (this._computerUseMaxStepsRepaired) {
+      safeEmitLog(this._logger, 'WARN', 'shell_config.computer_use_max_steps_repaired', {
+        repairedValue: parsedComputerSteps.value,
+      });
+    }
     const workspaceIdeDropCounts = collectWorkspaceIdeDropCounts(
       initialRawState?.workspaceIde || initialRawState?.workspace_ide,
       initialRawState?.toolsWorkspaceRoot || initialRawState?.tools_workspace_root
@@ -344,6 +351,10 @@ class ShellConfigService extends EventEmitter {
 
   isFreshInstall() {
     return this._freshInstall;
+  }
+
+  isComputerUseMaxStepsRepaired() {
+    return this._computerUseMaxStepsRepaired === true;
   }
 
   getWorkspaceState() {

@@ -1,6 +1,6 @@
 ---
 kind: tutorial
-last_reviewed: 2026-10-14
+last_reviewed: 2026-12-16
 ---
 
 # 02 — Adding an MCP server
@@ -101,9 +101,9 @@ You do not need to edit it by hand, but it is plain JSON if you want to:
 
 Notes:
 
-- Allowed server keys are `name`, `transport`, `command`, `args`, `url`, `init_timeout_seconds`, `auth`, `env`, `memory_limit_mb`, `max_processes`, `inspect_timeout_seconds`, `request_timeout_seconds`, `read_only_auto_allow`, `enabled`, and `trust`. Any other key makes the entry invalid.
+- Allowed server keys are `name`, `transport`, `command`, `args`, `url`, `init_timeout_seconds`, `auth`, `env`, `memory_limit_mb`, `max_processes`, `inspect_timeout_seconds`, `request_timeout_seconds`, `read_only_auto_allow`, `enabled`, `trust`, and `prompts` (the last two are written by Jenny on approval; `prompts` holds up to 32 advertised prompts bound by `trust.advertised_prompts_digest`). Any other key makes the entry invalid.
 - Optional per-server settings (schema version 2; leave a key out to keep Jenny's default):
-  - `env` (stdio only): up to 16 environment variables added to the server's otherwise scrubbed environment, for example `{"REA_LOG_LEVEL": "debug"}`. Names are upper case (`A-Z`, `0-9`, `_`, 2 to 64 characters) and values are strings of at most 1,024 characters. They never replace a variable Jenny sets. `env` is for non-secret configuration only: secrets stay in Jenny's encrypted store (add a credential from Settings), and a name containing `TOKEN`, `SECRET`, `PASSWORD`, `API_KEY` or `PRIVATE` is refused as a plaintext secret. Reserved names are refused too: any name containing `PATH`; the variables Jenny sets or passes through (`PYTHONIOENCODING`, `PYTHONUNBUFFERED`, `OPENBLAS_NUM_THREADS`, `PATHEXT`, `SYSTEMROOT`, `COMSPEC`, `TEMP`, `TMP`, `TMPDIR`, `APPDATA`, `LOCALAPPDATA`, `USERPROFILE`, `HOMEDRIVE`, `HOMEPATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `TESSDATA_PREFIX`, `JENNY_*`, `XDG_*`); and runtime option or loader controls: any name starting with `NODE_`, `NPM_`, `YARN_`, `PNPM_`, `COREPACK_`, `JAVA_`, `_JAVA_`, `JDK_`, `ELECTRON_`, `PERL`, `RUBY`, `DOTNET_`, `PYTHON`, `LD_` or `DYLD_`, any name containing `OPTIONS` or `OPTS`, plus `WINDIR` and `AUTHORIZATION` (npm, for example, turns `NPM_CONFIG_NODE_OPTIONS` into `NODE_OPTIONS` for the processes it starts). Jenny's sidecar re-checks the same rule when it builds the server's environment.
+  - `env` (stdio only): up to 16 environment variables added to the server's otherwise scrubbed environment, for example `{"REA_LOG_LEVEL": "debug"}`. Names are upper case (`A-Z`, `0-9`, `_`, 2 to 64 characters) and values are strings of at most 1,024 characters. They never replace a variable Jenny sets. `env` is for non-secret configuration only: secrets stay in Jenny's encrypted store (add a credential from Settings), and a name containing `TOKEN`, `SECRET`, `PASSWORD`, `API_KEY` or `PRIVATE` is refused as a plaintext secret. Reserved names are refused too: any name containing `PATH`, `OPTIONS` or `OPTS`; the variables Jenny sets or passes through (`PYTHONIOENCODING`, `PYTHONUNBUFFERED`, `OPENBLAS_NUM_THREADS`, `PATHEXT`, `SYSTEMROOT`, `COMSPEC`, `TEMP`, `TMP`, `TMPDIR`, `APPDATA`, `LOCALAPPDATA`, `USERPROFILE`, `HOMEDRIVE`, `HOMEPATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `TESSDATA_PREFIX`, `WINDIR`, `AUTHORIZATION`, `PROGRAMDATA`, `ALLUSERSPROFILE`, `SYSTEMDRIVE`, `PROGRAMFILES`, `PROGRAMW6432`, `COMMONPROGRAMFILES`, `COMMONPROGRAMW6432`, `PUBLIC`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`, `PROCESSOR_IDENTIFIER`, `PROCESSOR_LEVEL`, `PROCESSOR_REVISION`, `OS`, `COMPUTERNAME`, `USERNAME`, `USERDOMAIN`); and runtime option or loader prefixes (`JENNY_*`, `XDG_*`, `PYTHON*`, `LD_*`, `DYLD_*`, `NODE_*`, `NPM_*`, `YARN_*`, `PNPM_*`, `COREPACK_*`, `JAVA_*`, `_JAVA_*`, `JDK_*`, `ELECTRON_*`, `PERL*`, `RUBY*`, `DOTNET_*` — npm, for example, turns `NPM_CONFIG_NODE_OPTIONS` into `NODE_OPTIONS` for the processes it starts). Jenny's sidecar re-checks the same rule when it builds the server's environment.
   - `memory_limit_mb` (stdio only, 256 to 8192, default 512) and `max_processes` (stdio only, 1 to 32, default 5) set the server's containment limits.
   - `request_timeout_seconds` (stdio only, 1 to 1800) lets that server's tool calls run longer than the global tool timeout; it never shortens it.
   - `inspect_timeout_seconds` (stdio and SSE, 1 to 180, default 15) is how long **Test connection** waits, for servers with a slow first start.
@@ -125,9 +125,10 @@ On Windows, Settings → **Extensions** → **Add connection** shows **Start fro
 
 ### Installing rea into Jenny (Windows)
 
-The Installation section in the connection's Details is planned for the next renderer
-slice; the managed-install backend is available now. Create the `rea` connection first
-and turn it off before installing or uninstalling.
+Open the `rea` connection's Details drawer under **Settings → Extensions → MCP
+connections** to use the **Installation** section (**Install into Jenny…**,
+**Update to …**, or **Uninstall**). Create the `rea` connection first and turn
+it off before installing or uninstalling.
 
 The managed install requires Node.js in `C:\Program Files\nodejs`: version 22.19.0 or
 later in the 22 series, 24.11.0 or later in the 24 series, or 26.0.0 and later.
@@ -159,7 +160,7 @@ a later Jenny release can change that pin. The manual alternative is the
 
 ## Installing a server's skill by hand (rea)
 
-Some MCP servers ship a [skill](../SKILLS.md) that teaches the model how to use their tools. rea (`rea-agents`) ships `reverse-engineer-anything`: a `SKILL.md` plus a `references/` folder of six Markdown files. The Installation section in the connection's Details (next renderer slice) will copy it as part of the managed install. Until then, or as a fallback, copy it by hand:
+Some MCP servers ship a [skill](../SKILLS.md) that teaches the model how to use their tools. rea (`rea-agents`) ships `reverse-engineer-anything`: a `SKILL.md` plus a `references/` folder of six Markdown files. Installing rea from the **Installation** section in the connection's Details drawer copies it automatically. If you prefer a manual install (or are on Linux/macOS), copy it by hand:
 
 1. Get the packaged copy. Run `npm install --prefix <folder> rea-agents@6.4.0` yourself (the same install the Troubleshooting entry below uses for a faster start) and find `<folder>\node_modules\rea-agents\skills\reverse-engineer-anything\`. If you run rea through `npx`, the same folder is inside the npx cache, if you can find it. Use the packaged copy, not the one in rea's repository: `rea doctor` checks for the skill version that ships with the package.
 2. Copy the whole folder, `SKILL.md` and `references\` together, to `%USERPROFILE%\.companion\skills\reverse-engineer-anything\`. On Linux and macOS it is the same folder under the home directory.

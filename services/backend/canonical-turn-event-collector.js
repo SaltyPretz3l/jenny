@@ -46,6 +46,7 @@ class CanonicalTurnEventCollector {
     journal = null,
     canonicalPrimary = false,
     featureFlags = null,
+    workspaceRoot = null,
   } = {}) {
     this.store = store;
     this.logger = typeof logger === 'function' ? logger : null;
@@ -54,6 +55,7 @@ class CanonicalTurnEventCollector {
     this.sessionId = normalizeId(sessionId);
     this.journal = journal;
     this.canonicalPrimary = canonicalPrimary === true;
+    this.workspaceRoot = typeof workspaceRoot === 'string' && workspaceRoot.trim() ? workspaceRoot.trim() : null;
     // Snapshot of the service feature flags at construction (per-turn
     // collector lifetime). Only `source_citations` is consulted today.
     this.featureFlags = featureFlags && typeof featureFlags === 'object' ? featureFlags : null;
@@ -204,7 +206,7 @@ class CanonicalTurnEventCollector {
   _fillEmptyDiffIds(payload, toolCallId) {
     const metadata = payload && payload.metadata;
     if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return;
-    const options = { streamId: this.attemptId, callId: toolCallId, input: payload.tool_input };
+    const options = { streamId: this.attemptId, callId: toolCallId, input: payload.tool_input, rootPath: this.workspaceRoot };
     const fill = (diff) => {
       if (!diff || typeof diff !== 'object' || Array.isArray(diff) || String(diff.diff_id || '').trim()) return;
       const generated = normalizeToolResultDiffMetadata(diff, options)?.diff_id;

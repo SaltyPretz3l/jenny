@@ -235,22 +235,11 @@
 
   .composer-holo,
   .composer-jump-button:hover:not(:disabled),
-  .tool-approve-btn:hover,
-  .tool-approve-btn:active,
-  .tool-deny-btn:hover,
-  .tool-deny-btn:active,
   .interactive-option-button:hover:not(:disabled),
   .interactive-action-button:hover:not(:disabled),
   .interactive-other-confirm:hover:not(:disabled),
   .composer-send:hover {
     transform: none;
-  }
-
-  .inv-toast,
-  .inv-toast__dismiss,
-  .inv-toast__action {
-    animation: none;
-    transition: none;
   }
 }
 

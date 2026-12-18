@@ -46,10 +46,12 @@
     return facts.readModelResidency(status).isProvider ? String(server.alias || '').trim() : '';
   }
 
-  async function unloadCloudLlama(bridge, alias) {
+  async function unloadCloudLlama(shell, alias) {
+    var bridge = shell?.llamaServer;
     if (!bridge?.getStatus || !bridge.stop) throw new Error(jt('models.library.runtime.controlsUnavailable', 'Model lifecycle controls are unavailable right now.'));
     var current = await bridge.getStatus();
-    if (!alias || current?.ok !== true || current.state !== 'ready' || current.reused !== false || current.alias !== alias) {
+    var snapshot = await shell.diagnostics?.getJennyStatus?.();
+    if (!alias || current?.ok !== true || cloudLlamaAlias(snapshot?.runtime, current) !== alias) {
       throw new Error(jt('models.library.runtime.loadedModelChangedRefreshing', 'The loaded model changed. Refreshing the model library.'));
     }
     var result = await bridge.stop();
@@ -316,7 +318,7 @@
           .catch(function () {});
         return;
       }
-      var unload = localOnly ? () => unloadCloudLlama(windowRef.jennyShell?.llamaServer, modelId) : windowRef.jennyShell?.models?.unload;
+      var unload = localOnly ? () => unloadCloudLlama(windowRef.jennyShell, modelId) : windowRef.jennyShell?.models?.unload;
       if (typeof unload !== 'function') {
         setStatusMessage(jt('models.library.runtime.controlsUnavailable', 'Model lifecycle controls are unavailable right now.'));
         return;

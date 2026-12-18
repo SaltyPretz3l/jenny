@@ -1,5 +1,41 @@
 # Release Notes
 
+## 1.14.2 - 2026-12-17
+
+Query Excel workbooks and SQLite databases directly, stop or message individual
+desktop helpers mid-run, review recent setting changes with one-click undo, and
+use richer right-click menus, smoother live streaming, and overlay dialogs in Team.
+
+### Changelog
+
+**Features**
+
+- `dataset_inspect` and `dataset_query` now support Excel workbooks (`.xlsx`, by sheet) and read-only SQLite databases (`.sqlite`/`.db`, by table) alongside CSV, Parquet, and JSON-lines files.
+- Desktop helpers now support per-helper Stop and live guidance messages with delivery receipts from the Helpers right-rail button, without cancelling sibling helpers or the parent turn.
+- Changed settings includes a chronological Recent changes log with per-entry Put back undo and Clear.
+- Team adds right-click context menus across channels, threads, files, pins, and sidebars, Send to Jenny on human messages, chronological work lines with smooth incremental Markdown streaming, and centered overlay dialogs for confirmations, forms, and previews.
+- Performance monitoring adds an aggregate view across concurrent runs, explicit multi-slot and KV cache configuration (`kvCacheType`, `--kv-unified`, `--cache-ram`) for managed `llama-server`, and calibrated GPU memory warnings for ready managed `llama-server` models alongside NInfer.
+- Stop an in-flight foreground command without cancelling the enclosing turn, and configure an optional per-turn Computer Use step limit.
+
+**Reworks**
+
+- Faster startup through batched session-runtime verification, coalesced status reads, skipped idle Team probes, off-critical-path compile-cache cleanup, and post-window startup span attribution.
+- Reworked Board sidebar panel, bottom-right toast notifications lifted cleanly above open chat composers and approval docks, and unified squared corner radii, hover states, and tooltip surfaces across Chat, Workspace, and Team.
+- Shared diff presentation unified across Chat, Workspace, Team, and Remote Control. Browser Use automatically opens the Browser drawer when Jenny opens a page and allows HTML fullscreen.
+
+**Fixes**
+
+- Expanded sensitive-file protection with additional credential names, `.env.{example,sample,template}` pass-through, symlink/junction resolution across parked approvals and Remote Control, closed Git/search/knowledge guard gaps, and `Allow once` hidden-contents approval for sensitive writes.
+- Landed December bug-hunt fixes (`JB-047` through `JB-108`) across IPC, file access, concurrency, Team, Remote Control, and macOS release contracts, plus clearing conflicting `reasoning_effort` when disabling thinking on local models and disabling thinking for commit messages.
+- Fixed an npm `EOVERRIDE` conflict on `@electron/asar`, restored primary button and accent-badge contrast, aligned chat timeline rows flush with composer edges, and centered the Jenny sprite on the rail.
+
+### Migration and qualification
+
+- No schema moves: shell configuration stays at 63, canonical sessions at 30, the memory store at 10, Desktop File access rules at 1, and the sidecar `API_VERSION` stays `2026-10-15`.
+- Updated translations for all 18 shipped languages. The strict catalog checks passed.
+- Windows installers are unsigned. Linux x64 and Apple Silicon packages remain experimental. Back up your profile before downgrading and use the verified installer for the intended version.
+- Local preparation gates: headless policy, lint, mypy, Rust checks, backend contract tests, sidecar pytest with coverage ratchet, and the full Node test suite passed on the cut tree. Packaged smoke and public release CI builds run separately.
+
 ## 1.13.0 - 2026-12-15
 
 Create projects from Chats, grant Jenny access to specific files and folders
@@ -10,7 +46,7 @@ outside a project, and see more of what Git and Team are doing from the workspac
 **Features**
 
 - Create a project from a folder in the Chats sidebar or from a conversation's Move to project menu. Creating the project from Chats keeps your current Workspace open.
-- In Settings > Tools > File access, choose specific files and folders outside a project and set which projects can read them. The desktop file picker and saved rules make the access visible and revocable.
+- In Settings > Permissions > File access, choose specific files and folders outside a project and set which projects can read them. The desktop file picker and saved rules make the access visible and revocable.
 - The Git panel shows progress and errors during commits, explains the repository's current operation, and brings in more commit history on request.
 - The Team linked-folder card shows whether your local folder and the Team copy agree, with details about file changes in the update preview.
 

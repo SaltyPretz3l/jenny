@@ -99,7 +99,7 @@ def subagent_failure_result(
     completion_reason: str | None = None,
 ) -> SubAgentInvocationResult:
     return SubAgentInvocationResult(
-        status="cancelled" if completion_reason == "cancelled" else "failed",
+        status="cancelled" if completion_reason in {"cancelled", "owner_stopped"} else "failed",
         agent_id=identity.agent_id,
         parent_agent_id=identity.parent_agent_id,
         error_code=code,
@@ -386,6 +386,7 @@ def _child_loop_runtime(  # noqa: PLR0913 - explicit isolated child runtime depe
     absolute_deadline: float | None = None,
     event_sink: Any | None = None,
     inference_provider: str | None = None,
+    control_record: Any | None = None,
 ) -> _loop_runtime.LoopRuntime:
     try:
         max_iterations = int(child_context.sub_agent_iteration_budget or 10)
@@ -440,17 +441,24 @@ def _child_loop_runtime(  # noqa: PLR0913 - explicit isolated child runtime depe
         electron_tool_writer=getattr(parent_runtime, "electron_tool_writer", None),
         electron_tool_reader=getattr(parent_runtime, "electron_tool_reader", None),
         electron_tool_reader_factory=getattr(parent_runtime, "electron_tool_reader_factory", None),
-        operation_admission=_child_operation_admission(parent_runtime, child_context),
+        operation_admission=_child_operation_admission(
+            parent_runtime, child_context, control_record=control_record,
+        ),
         inference_admission=child_inference_admission,
         request_context=child_context,
     )
 
 
-def _child_operation_admission(parent_runtime: Any, child_context: ChatRequestContext) -> Any:
+def _child_operation_admission(
+    parent_runtime: Any, child_context: ChatRequestContext, *, control_record: Any | None = None,
+) -> Any:
     admission = getattr(parent_runtime, "operation_admission", None)
-    if not child_context.sub_agent_write_mode or admission is None:
-        return admission
-    return helper_write_admission(admission, child_context.execution_context)
+    if admission is not None and child_context.sub_agent_write_mode:
+        admission = helper_write_admission(admission, child_context.execution_context)
+    if admission is not None and control_record is not None:
+        from sidecar.runtime.subagent_control_dispatch import wrap_fenced_operation_admission
+        admission = wrap_fenced_operation_admission(admission, control_record)
+    return admission
 
 
 def helper_write_admission(parent_admission: Any, write_context: Any) -> Any:
@@ -723,6 +731,7 @@ def invoke_sub_agent(  # noqa: PLR0913
     event_sink: Any | None = None,
     inference_provider: str | None = None,
     write_context: Any = None,
+    control_record: Any | None = None,
 ) -> SubAgentInvocationResult:
     if int(parent_context.agent_depth or 0) >= 1:
         return SubAgentInvocationResult(
@@ -767,6 +776,16 @@ def invoke_sub_agent(  # noqa: PLR0913
             session_id=child_context.session_id,
         )
     )
+    if control_record is not None:
+        attached, stop_reason = control_record.attach_handle(child_cancel)
+        if not attached:
+            if cancel_handle is not None:
+                cancel_handle.detach_child(child_cancel)
+            return subagent_failure_result(
+                resolved_identity,
+                message="Stopped by user.",
+                completion_reason=stop_reason or "owner_stopped",
+            )
     delegation_contract = _delegation_contract_for_research(
         parent_context=parent_context,
         report_mode=child_context.sub_agent_report_mode,
@@ -785,19 +804,25 @@ def invoke_sub_agent(  # noqa: PLR0913
         absolute_deadline=absolute_deadline,
         event_sink=event_sink,
         inference_provider=inference_provider,
+        control_record=control_record,
     )
     child_messages = list(messages)
+    control_ctx: Any = nullcontext()
+    if control_record is not None:
+        from sidecar.runtime.subagent_control_dispatch import bind_active_child_control
+        control_ctx = bind_active_child_control(control_record)
     try:
-        decision, failure_result = _run_child_decision(
-            router=router,
-            child_context=child_context,
-            child_runtime=child_runtime,
-            child_cancel=child_cancel,
-            child_messages=child_messages,
-            latest_user_content=latest_user_content,
-            slot_allocator=slot_allocator,
-            slot_lease=slot_lease,
-        )
+        with control_ctx:
+            decision, failure_result = _run_child_decision(
+                router=router,
+                child_context=child_context,
+                child_runtime=child_runtime,
+                child_cancel=child_cancel,
+                child_messages=child_messages,
+                latest_user_content=latest_user_content,
+                slot_allocator=slot_allocator,
+                slot_lease=slot_lease,
+            )
     finally:
         _release_child_state(router, child_context.request_id)
         if cancel_handle is not None:

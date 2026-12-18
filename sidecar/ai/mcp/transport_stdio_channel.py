@@ -23,7 +23,7 @@ from sidecar.ai.mcp.exceptions import CMP_MCP_PROTOCOL_FAILED, CMP_MCP_SERVER_FA
 from sidecar.ai.mcp.transport_base import raise_cancelled_keeping_reply
 from sidecar.ai.mcp.transport_base import raise_if_cancelled as _raise_if_cancelled
 from sidecar.ai.mcp.transport_lifecycle import RequestScopedStderr, ToolLifecycleTracker
-from sidecar.ai.mcp.transport_stdio_wake import arm_steer_wake
+from sidecar.ai.mcp.transport_stdio_wake import arm_steer_wake, arm_tool_call_cancel
 from sidecar.runtime.chat_models import TerminalChatStateError
 
 # Records keep the transport's logger name (this code moved out of transport_stdio).
@@ -78,6 +78,10 @@ class _PendingRequest:
     stderr_cursor: int = 0
     # Removers for the steer-wake listener armed at dispatch (row 180); empty for most calls.
     wake_cleanup: list[Callable[[], None]] = field(default_factory=list)
+
+
+class _PendingResponseReady(Exception):
+    """Internal signal that a peer thread routed this request's reply out-of-band."""
 
 
 class StdioChannelMixin:
@@ -141,8 +145,11 @@ class StdioChannelMixin:
         deadline: float,
         cancel_handle: Any,
         wait_label: str,
+        ready_queue: queue.Queue[dict[str, Any]] | None = None,
     ) -> None:
         while True:
+            if ready_queue is not None and not ready_queue.empty():
+                raise _PendingResponseReady()
             _raise_if_cancelled(cancel_handle, message="MCP stdio request cancelled")
             remaining_seconds = deadline - time.monotonic()
             if remaining_seconds <= 0:
@@ -233,7 +240,10 @@ class StdioChannelMixin:
                         started=False,
                     ) from error
                 raise
-            wake_cleanup = arm_steer_wake(self, method, cancel_handle, request_id)  # row 180
+            wake_cleanup = [
+                *arm_steer_wake(self, method, cancel_handle, request_id),  # row 180
+                *arm_tool_call_cancel(self, method, cancel_handle, request_id),  # row 259
+            ]
             return _PendingRequest(
                 request_id=request_id,
                 method=method,
@@ -333,38 +343,44 @@ class StdioChannelMixin:
         deadline: float | None = None,
         observe_cancel: bool,
     ) -> dict[str, Any]:
-        try:
-            return pending.response_queue.get_nowait()
-        except queue.Empty:
-            pass
         read_deadline = pending.deadline if deadline is None else deadline
         cancel_handle = pending.cancel_handle if observe_cancel else None
-        self._acquire_lock(
-            self._response_read_lock,
-            deadline=read_deadline,
-            cancel_handle=cancel_handle,
-            wait_label="read a response" if observe_cancel else "settle cancellation",
-        )
-        try:
+        wait_label = "read a response" if observe_cancel else "settle cancellation"
+        while True:
             try:
                 return pending.response_queue.get_nowait()
             except queue.Empty:
+                pass
+            try:
+                self._acquire_lock(
+                    self._response_read_lock,
+                    deadline=read_deadline,
+                    cancel_handle=cancel_handle,
+                    wait_label=wait_label,
+                    ready_queue=pending.response_queue,
+                )
+            except _PendingResponseReady:
+                continue
+            try:
                 try:
-                    if observe_cancel and pending.cancel_handle is not None:
-                        def should_stop() -> bool:
-                            return _cancel_observed(pending.cancel_handle)
+                    return pending.response_queue.get_nowait()
+                except queue.Empty:
+                    try:
+                        if observe_cancel and pending.cancel_handle is not None:
+                            def should_stop() -> bool:
+                                return _cancel_observed(pending.cancel_handle)
 
+                            self._active_stderr_cursor = pending.stderr_cursor
+                            return self._read_response_line(
+                                deadline=read_deadline,
+                                should_stop=should_stop,
+                            )
                         self._active_stderr_cursor = pending.stderr_cursor
-                        return self._read_response_line(
-                            deadline=read_deadline,
-                            should_stop=should_stop,
-                        )
-                    self._active_stderr_cursor = pending.stderr_cursor
-                    return self._read_response_line(deadline=read_deadline)
-                except _ResponseTimeout:
-                    self._raise_response_timeout(pending.request_id)
-        finally:
-            self._response_read_lock.release()
+                        return self._read_response_line(deadline=read_deadline)
+                    except _ResponseTimeout:
+                        self._raise_response_timeout(pending.request_id)
+            finally:
+                self._response_read_lock.release()
 
     def _raise_response_timeout(self, request_id: int) -> NoReturn:
         # A timeout stays local while another request is pending: killing the shared

@@ -260,12 +260,14 @@ describe('the subagents rail mode: the pull, the record and the restore', () => 
     }
   });
 
-  test('safety net: mode subagents without a live record resets to artifact', (t) => {
+  test('mode subagents without a live record renders the Helpers list empty state', (t) => {
     const r = rig(t);
     r.surface.setArtifactRailMode('subagents');
     r.review().enabled = true;
     r.surface.renderArtifactReviewPanel();
-    assert.equal(r.review().mode, 'artifact');
+    assert.equal(r.review().mode, 'subagents');
+    assert.equal(r.shell().getAttribute('data-subagent-page'), 'list');
+    assert.match(r.shell().textContent, /No helpers yet/);
   });
 
   test('close restores the displaced prefs; a file_preview prior falls back to artifact when the session changed', (t) => {
@@ -576,9 +578,9 @@ describe('row 206 C32: a helper page opens by id and goes Back to where the pane
     r.byId('cardA').remove();
     assert.equal(open({ key: 'call-zzz', childKey: 'task-1' }), false); assert.equal(r.state.ui.subagentMonitor ?? null, null);
     assert.equal(open({ key: 'call-a', childKey: 'task-2' }), true);
-    assert.equal(r.state.ui.subagentMonitor.origin, 'runs'); assert.equal(r.shell().getAttribute('data-subagent-page'), 'detail');
+    assert.equal(r.state.ui.subagentMonitor.origin, 'helpers'); assert.equal(r.shell().getAttribute('data-subagent-page'), 'detail');
     assert.match(r.shell().querySelector('.subagent-detail-title').textContent, /Survey sidecar/);
-    assert.ok(r.shell().querySelector('[data-subagent-runs-back]'), 'a Runs open keeps the Runs header');
+    assert.ok(r.shell().querySelector('[data-subagent-helpers-back]'), 'a Helpers open keeps the Helpers header');
     delete r.dom.window.rendererSubagentMonitors;
     assert.equal(open({ key: 'call-a' }), false, 'no monitor, no open');
   });

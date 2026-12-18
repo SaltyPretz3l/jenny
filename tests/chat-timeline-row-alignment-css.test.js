@@ -103,3 +103,25 @@ test('a test command record starts on its row words in the Thinking view', () =>
   assertDeclares(css, `${row}[data-test-progress-state="live"]`,
     { 'padding-inline-start': 'calc(var(--tl-dot-size) + var(--space-3))' }, sheet);
 });
+
+test('chat timeline rows align flush with composer edges across personal, IDE dock, and Team timelines', () => {
+  const css = loadCascade();
+  assertDeclares(css, '.chat-thread-node-row', { 'grid-template-columns': 'minmax(0, 1fr)' }, { sheet: 'styles/chat-thread-rail.css' });
+  assertDeclares(css, '.chat-thread-node-article', { 'grid-column': '1' }, { sheet: 'styles/chat-thread-rail.css' });
+  assertDeclares(css, '.ide-chat-dock-body', { '--content-column-width': 'calc(100cqi - 32px)', '--composer-width': 'calc(100% - 32px)' }, { sheet: 'styles/ide-chat-dock.css' });
+  assertDeclares(css, '.ide-chat-dock-body #composerWrap', { padding: '0 0 var(--space-4)' }, { sheet: 'styles/ide-chat-dock.css' });
+  assertDeclares(css, '.ide-chat-dock-body .chat-thread-scroll', { 'scrollbar-gutter': 'stable both-edges' }, { sheet: 'styles/ide-chat-dock.css' });
+  assertDeclares(css, '.team-scroll', { 'scrollbar-gutter': 'stable both-edges' }, { sheet: 'styles/team-chat-timeline.css' });
+  assertDeclares(css, '.team-conv--channel .team-conv__scroll', { 'scrollbar-gutter': 'stable both-edges' }, { sheet: 'styles/team-projects-conversation.css' });
+  assertDeclares(css, '.chat-thread-column', { '--_dot-offset': 'calc(var(--chat-sprite-rail-offset) / 2)' }, { sheet: 'styles/chat-thread.css' });
+});
+
+test('primary Build it button and accent-filled badges keep --widget-button-primary-color across palettes', () => {
+  const css = loadCascade();
+  assert.deepEqual(css.rulesFor('.plan-document-receipt__build', { sheet: 'styles/chat-plan-document.css' }), [],
+    'unscoped .plan-document-receipt__build must not override .btn--primary text color');
+  assertDeclares(css, '.plan-document-receipt__build.btn--ghost', { color: 'var(--text-link)' }, { sheet: 'styles/chat-plan-document.css' });
+  assertDeclares(css, '.ide-presentation-chip-show:hover', { color: 'var(--widget-button-primary-color)' }, { sheet: 'styles/ide-presentation.css' });
+  assertDeclares(css, '.team-count[data-mention="true"]', { color: 'var(--widget-button-primary-color)' }, { sheet: 'styles/team-chat-shell.css' });
+  assertDeclares(css, '.ide-tree-drag-ghost-count', { color: 'var(--widget-button-primary-color)' }, { sheet: 'styles/ide-explorer.css' });
+});

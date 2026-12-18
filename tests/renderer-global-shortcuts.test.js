@@ -550,3 +550,45 @@ test('Ctrl+Backslash closes through closeFocusedPanel, claims the key only when 
   pressCtrl(window, '\\', { ...chord, metaKey: true });
   assert.deepEqual(calls, ['close', 'close', 'close', 'split'], 'Alt or Meta make it a different chord');
 });
+
+test('shell binding routes Ctrl+B and Ctrl+N in Team view to Team rail toggle and Team new chat/DM', (t) => {
+  const dom = new JSDOM('<!doctype html><body><button id="newChatButton"></button><section id="teamView"><div class="team-shell"><button data-team-tab-action="list-hide"></button><button data-team-tab-action="dm-new"></button><div class="team-proj" data-current="true"><button data-team-tab-action="conv-new"></button></div></div></section></body>');
+  t.after(() => dom.window.close());
+  const doc = dom.window.document;
+  const clicks = [];
+  doc.addEventListener('click', (event) => clicks.push(event.target.id || event.target.dataset.teamTabAction));
+  let captured = null;
+  const state = { ui: { activeView: 'team' } };
+  const root = loadShellBindingsRoot({
+    rendererGlobalShortcuts: { createGlobalShortcutsController(opts) { captured = opts; return { bind() {}, dispose() {} }; } },
+  });
+  root.rendererAppShellBindingsControllers.bindShellEventControllers({
+    state, constants: { TOAST_SOURCE: 'test' }, dom: { newChatButton: doc.getElementById('newChatButton') },
+    controllers: {}, callbacks: { appendClientLog() {}, registerCleanup() {}, showSessionActionError() {} },
+    windowRef: dom.window, documentRef: doc,
+  });
+
+  // Ctrl+B toggles list-hide when visible, then list-show when hidden.
+  assert.equal(captured.callbacks.togglePanel(), true);
+  assert.deepEqual(clicks, ['list-hide']);
+  const shell = doc.querySelector('#teamView .team-shell');
+  shell.dataset.list = 'hidden';
+  const showBtn = doc.createElement('button');
+  showBtn.dataset.teamTabAction = 'list-show';
+  shell.appendChild(showBtn);
+  assert.equal(captured.callbacks.togglePanel(), true);
+  assert.deepEqual(clicks, ['list-hide', 'list-show']);
+
+  // Ctrl+N clicks active project conv-new, falls back to dm-new, never personal newChatButton.
+  captured.callbacks.newChat();
+  assert.deepEqual(clicks.slice(-1), ['conv-new']);
+  doc.querySelector('.team-proj').remove();
+  captured.callbacks.newChat();
+  assert.deepEqual(clicks.slice(-1), ['dm-new']);
+  doc.querySelector('[data-team-tab-action="dm-new"]').remove();
+  captured.callbacks.newChat();
+  assert.equal(clicks.includes('newChatButton'), false, 'Personal #newChatButton must never be clicked in Team');
+  state.ui.activeView = 'chat';
+  captured.callbacks.newChat();
+  assert.deepEqual(clicks.slice(-1), ['newChatButton']);
+});

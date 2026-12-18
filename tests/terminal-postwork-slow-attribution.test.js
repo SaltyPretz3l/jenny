@@ -55,7 +55,7 @@ test('main logs an invoke handler slower than the threshold with its sync share'
   release('done');
   assert.equal(await pending, 'done');
   await Promise.resolve();
-  assert.deepEqual(logs, [['WARN', 'ipc.handler_slow', { channel: 'status:get', durationMs: 1500, syncMs: 300 }]]);
+  assert.deepEqual(logs, [['WARN', 'ipc.handler_slow', { channel: 'status:get', durationMs: 1500, syncMs: 300, asyncMs: 1200, concurrentCallers: 1 }]]);
 
   assert.deepEqual(ipcMain.handlers.get('engines:get-settings')({}), { ok: true }, 'sync results pass through');
   assert.equal(logs.length, 1);
@@ -94,7 +94,7 @@ test('a slow synchronous failure is still reported', () => {
   installIpcHandlerTiming(ipcMain, { log: (...entry) => logs.push(entry), now: () => clock });
   ipcMain.handle('sessions:list', () => { clock += 2000; throw new Error('blocked then failed'); });
   assert.throws(() => ipcMain.handlers.get('sessions:list')({}), /blocked then failed/);
-  assert.deepEqual(logs, [['WARN', 'ipc.handler_slow', { channel: 'sessions:list', durationMs: 2000, syncMs: 2000 }]]);
+  assert.deepEqual(logs, [['WARN', 'ipc.handler_slow', { channel: 'sessions:list', durationMs: 2000, syncMs: 2000, asyncMs: 0, concurrentCallers: 1 }]]);
 });
 
 test('a rejected or throwing handler keeps its outcome under timing', async () => {

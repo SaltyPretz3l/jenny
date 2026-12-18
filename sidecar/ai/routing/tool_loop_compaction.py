@@ -555,18 +555,17 @@ def generate_with_overflow_recovery(
     loop: Any,
     generate: Callable[..., Any],
     build_messages: Callable[[list[dict[str, Any]]], Any],
+    *,
+    prepare_messages: Callable[[Any, bool], Any] | None = None,
     **step_kwargs: Any,
 ) -> Any:
-    """Run one generation; on a provider overflow, compact and retry it once (row 183 W1).
+    """Run one generation; on provider overflow, compact and retry once (row 183 W1)."""
+    def _prep(retry: bool) -> Any:
+        built = build_messages(loop.working_messages)
+        return prepare_messages(built, retry) if prepare_messages is not None else built
 
-    Claude Code does the same. Before this the turn failed. The retry replays no tool effect:
-    the refused request ran nothing, and the compaction only rewrites what is sent. An overflow
-    on the retry, past ``MAX_OVERFLOW_RECOVERIES`` in the loop, or after a compaction that frees
-    nothing raises the original failure. ``generate`` gets ``step_kwargs`` and
-    ``working_messages``, rebuilt with ``build_messages`` for each attempt.
-    """
     try:
-        return generate(working_messages=build_messages(loop.working_messages), **step_kwargs)
+        return generate(working_messages=_prep(False), **step_kwargs)
     except Exception as error:
         classification = _overflow_classification(error)
         used = int(getattr(loop, "overflow_recoveries", 0) or 0)
@@ -592,4 +591,4 @@ def generate_with_overflow_recovery(
             request_id=getattr(loop, "request_id", None),
             session_id=getattr(loop, "session_id", None),
         )
-        return generate(working_messages=build_messages(loop.working_messages), **step_kwargs)
+        return generate(working_messages=_prep(True), **step_kwargs)

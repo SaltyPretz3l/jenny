@@ -62,8 +62,7 @@
     // Row 138: the Background tasks panel loads on first open; its global API exists from startup.
     const BACKGROUND_TASKS_SCRIPTS = [['renderer/features/renderer-background-tasks-panel-render.js', 'rendererBackgroundTasksPanelRender'], ['renderer/features/renderer-background-tasks-output.js', 'rendererBackgroundTasksOutput'], ['renderer/features/renderer-linked-chat-page.js', 'rendererLinkedChatPage'], ['renderer/features/renderer-background-tasks-panel.js', 'rendererBackgroundTasksPanelOwner']];
     let backgroundTasksPanel = null;
-    // Row 195: the tab strip's count (Runs), dot (Project) and the Session tab's "Running now" re-read on this event.
-    // Sent after the caller returns and once per burst: a signal raised while the strip is rendering must not re-enter it.
+    // Row 195: strip count and Session "Running now" re-read on this coalesced event.
     let signalQueued = false;
     const signalsChanged = () => {
       if (signalQueued) return;
@@ -76,20 +75,29 @@
     const TERMINAL_PANEL_SCRIPTS = [['renderer/chat/renderer-chat-terminal-panel-render.js', 'rendererChatTerminalPanelRender'], ['renderer/chat/renderer-chat-terminal-panel.js', 'rendererChatTerminalPanelOwner']];
     let terminalPanel = null;
 
+    function renderSharedDiff(change, extra, wrap) {
+      const view = globalRef.rendererFileDiffView;
+      if (!change || !Array.isArray(change.hunks) || !change.hunks.length || typeof view?.buildFileDiffBodyMarkup !== 'function') return '';
+      const inner = view.buildFileDiffBodyMarkup({
+        hunks: change.hunks, path: change.path, status: change.status, escapeHtml, lineNumbers: 'both',
+        highlight: globalRef.rendererCodeHighlight?.highlightLine, gapReason: extra && extra.gapReason,
+      });
+      if (!wrap) return inner;
+      const cls = view.isNewFileBody?.(change) ? ' file-diff-body--new-file' : '';
+      return `<div class="file-diff-body${cls}" role="list">${inner}</div>`;
+    }
+
     // One Changes undo controller for both hosts (row 34 S5): the IDE chat
     // dock and the side panel. Created once its lazily loaded script is ready.
     let changesUndoController = null;
     function getChangesUndoController() {
       const factory = globalRef.rendererChangesUndo?.createChangesUndo;
       if (changesUndoController || typeof factory !== 'function') return changesUndoController;
-      const renderDiffHunks = codeReviewRailDeps.renderDiffHunks;
       changesUndoController = factory({
         getSessionId: () => String(state.currentSessionId || ''),
         showToast: (...args) => showToastMessage(...args),
         requestRender: () => renderAll(),
-        renderDiffBody: typeof renderDiffHunks === 'function'
-          ? (change) => renderDiffHunks(change.hunks, escapeHtml, { path: change.path })
-          : null,
+        renderDiffBody: typeof globalRef.rendererFileDiffView?.buildFileDiffBodyMarkup === 'function' ? (c) => renderSharedDiff(c, null, true) : null,
         escapeHtml,
         appendClientLog: (...args) => appendClientLog(...args),
       });
@@ -98,15 +106,10 @@
     }
 
     function ensureCodeReviewRail() {
-      if (codeReviewRailController || !getSurface()) {
-        return codeReviewRailController;
-      }
+      if (codeReviewRailController || !getSurface()) return codeReviewRailController;
       const railFactory = codeReviewRailDeps.codeReviewRailFactory;
       const buildLedger = codeReviewRailDeps.buildJennyChangeLedgerFromTurnViewModels;
-      const renderDiffHunks = codeReviewRailDeps.renderDiffHunks;
-      if (typeof railFactory !== 'function') {
-        return null;
-      }
+      if (typeof railFactory !== 'function') return null;
       // In split view the review belongs to the chat that owns the side panel.
       const getSessionId = () => String(sidePanel.getSessionId() || '');
       try {
@@ -118,11 +121,7 @@
           dom: { artifactReviewPanel: resolveArtifactReviewPanelEl() },
           loadChangesView: codeReviewRailDeps.loadChangesView,
           buildJennyChangeLedgerFromTurnViewModels: typeof buildLedger === 'function' ? buildLedger : null,
-          renderDiffBody: typeof renderDiffHunks === 'function'
-            ? (change, extra) => (change && Array.isArray(change.hunks) && change.hunks.length
-              ? renderDiffHunks(change.hunks, escapeHtml, { path: change.path, gapLabels: true, gapReason: extra && extra.gapReason })
-              : '')
-            : null,
+          renderDiffBody: (change, extra) => renderSharedDiff(change, extra, false),
           getTurnViewModelsForActiveSession: () => codeReviewRailDeps.getTurnViewModelsForActiveSession?.(getSessionId()) || [],
           getActiveSessionId: getSessionId,
           getWorkspaceId: codeReviewRailDeps.getWorkspaceId || (() => 'default'),
@@ -269,6 +268,8 @@
           // Building the surface loads the persisted prefs the snapshot reads.
           getPrefs: () => { ensureArtifactSurface(); return state.ui?.artifactReview || {}; },
           getPanelSessionId: () => sidePanel.getSessionId(),
+          getMessages: (sessionId) => state.messagesBySession?.get?.(sessionId) || [],
+          openHelper, claimOwner: (sessionId) => sidePanel.claim(sessionId), onSignalsChanged: signalsChanged,
         });
         subagentRailController?.bind?.();
         registerCleanup(() => subagentRailController?.dispose?.());
@@ -375,7 +376,6 @@
       return projectNotesRailController;
     }
 
-    // Row 195: a helper's row in Runs opens that helper's page (renderer-subagent-rail.js presses its card).
     const openHelper = (target) => subagentRailModule?.openHelperRun?.({
       ...target, doc: windowRef?.document, panes: state.panes?.panes, panel: resolveArtifactReviewPanelEl,
     }) === true;
@@ -417,7 +417,6 @@
     const loadBackgroundTasksPanel = async () => ((await loadScripts(BACKGROUND_TASKS_SCRIPTS)) ? ensureBackgroundTasksPanel() : null);
 
     const listFor = (sessionId) => (backgroundTasksPanel && String(sessionId || '') === String(sidePanel.getSessionId() || '') ? backgroundTasksPanel : null);
-    // The More menu and the session rail's rows call this; it loads the panel on first use.
     const backgroundTasksApi = {
       async open(options) {
         if (!ensureBackgroundTasksPanel()) await loadBackgroundTasksPanel().catch(() => null);
@@ -441,7 +440,6 @@
       finishedCount: (sessionId) => listFor(sessionId)?.finishedCount?.() ?? null,
       stopRun: (id, options) => listFor(options?.sessionId)?.stopRun?.(id) ?? false,
     };
-    // The Project tab's dot and switch, for the strip (renderer-app-chat-workbench-composition.js).
     const projectSignals = {
       noteChanged: () => projectNotesEntry?.noteChanged?.() === true,
       preferredSide: () => {
@@ -458,26 +456,16 @@
     if (windowRef && typeof windowRef === 'object') {
       windowRef.rendererBackgroundTasksPanel = backgroundTasksApi;
       windowRef.rendererProjectTabSignals = projectSignals;
+      subagentRailModule?.mountHelpersSignals?.({
+        state, windowRef, sidePanel, getController: () => subagentRailController, ensureController: ensureSubagentRail,
+        loadScripts, signalsChanged, registerCleanup,
+      });
       let stopJobWatch = null;
       const onFirstJob = () => { stopJobWatch?.(); stopJobWatch = null; if (!backgroundTasksPanel) void loadBackgroundTasksPanel().then(signalsChanged, () => {}); };
       try { stopJobWatch = windowRef.jennyShell?.backgroundJobs?.onChanged?.(onFirstJob) || null; } catch (_error) { stopJobWatch = null; }
       Promise.resolve().then(() => windowRef.jennyShell?.backgroundJobs?.getState?.()).then((s) => { if (s?.jobs?.length) onFirstJob(); }, () => {}); // a run already going at load sends no event
-      // Helpers live in the chat's messages: after a transcript repaints (at most twice a second) the list re-reads
-      // them, and a chat whose first run is a helper loads the list then.
-      let helperTimer = 0;
-      const readHelpersSoon = () => {
-        if (helperTimer) return;
-        helperTimer = windowRef.setTimeout(() => { helperTimer = 0;
-          if (backgroundTasksPanel) { backgroundTasksPanel.refreshHelpers?.(); return; }
-          const messages = state.messagesBySession?.get?.(sidePanel.getSessionId()) || [];
-          if (messages.length && (windowRef.rendererSubagentMonitorView?.helperRuns?.(messages) || []).length) onFirstJob();
-        }, 500);
-      };
-      windowRef.document?.addEventListener?.('transcript-view-rendered', readHelpersSoon, true);
       registerCleanup(() => {
         stopJobWatch?.();
-        windowRef.document?.removeEventListener?.('transcript-view-rendered', readHelpersSoon, true);
-        if (helperTimer) windowRef.clearTimeout(helperTimer);
         if (windowRef.rendererBackgroundTasksPanel === backgroundTasksApi) delete windowRef.rendererBackgroundTasksPanel;
         if (windowRef.rendererProjectTabSignals === projectSignals) delete windowRef.rendererProjectTabSignals;
       });

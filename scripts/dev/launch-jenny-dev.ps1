@@ -26,6 +26,8 @@ $repoRoot = (Resolve-Path (Join-Path $scriptDir '..\..')).Path
 $env:JENNY_LAUNCHER_STARTED_AT_MS = [string][DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 $env:JENNY_LAUNCH_PATH = 'dev'
 $launchStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+$depRefreshStopwatch = [System.Diagnostics.Stopwatch]::new()
+$depRepaired = $false
 
 Write-Host '==================================================' -ForegroundColor Cyan
 Write-Host '  Jenny (Dev) Launcher' -ForegroundColor Cyan
@@ -62,6 +64,8 @@ if (-not $RefreshDeps -and (Test-JennyDepsStampCurrent -StampPath $pyStampPath -
     Write-Host 'Python deps unchanged since the last successful install -- skipping pip install (-RefreshDeps forces one).' -ForegroundColor DarkGray
 } else {
     Write-Host 'Refreshing Python deps (pip install -e .)...' -ForegroundColor Cyan
+    $depRepaired = $true
+    $depRefreshStopwatch.Start()
     # A stamp that exists but no longer matches proves the manifest or the
     # interpreter changed since the last good install. No stamp at all (the
     # first launch with this check, or a fresh .venv from setup) proves nothing.
@@ -76,6 +80,7 @@ if (-not $RefreshDeps -and (Test-JennyDepsStampCurrent -StampPath $pyStampPath -
         $pipExit = 1
     }
     Pop-Location
+    $depRefreshStopwatch.Stop()
     if ($pipExit -ne 0) {
         if ($pyStampExists) {
             Write-Host ('pip install failed (exit {0}). Python dependencies are out of date. Run npm run setup, then launch again.' -f $pipExit) -ForegroundColor Red
@@ -109,33 +114,27 @@ Push-Location $repoRoot
 $stampPath = Join-Path $repoRoot 'node_modules\.jenny-dev-install-stamp.json'
 $depFingerprint = $null
 try {
-    $lockHash = (Get-FileHash -Algorithm SHA256 (Join-Path $repoRoot 'package-lock.json') -ErrorAction Stop).Hash
-    $pkgHash = (Get-FileHash -Algorithm SHA256 (Join-Path $repoRoot 'package.json') -ErrorAction Stop).Hash
     $nodeVersion = ('{0}' -f (& node --version)).Trim()
-    $depFingerprint = ('{0}|{1}|{2}|{3}' -f $lockHash, $pkgHash, $nodeVersion, $env:PROCESSOR_ARCHITECTURE)
+    $depFingerprint = Get-JennyNodeDepsFingerprint -RepoRoot $repoRoot -NodeVersion $nodeVersion -Arch $env:PROCESSOR_ARCHITECTURE
 } catch {
     $depFingerprint = $null
 }
-$skipInstall = $false
-if (-not $RefreshDeps -and $depFingerprint -and (Test-Path $stampPath)) {
-    try {
-        $stamp = Get-Content $stampPath -Raw -ErrorAction Stop | ConvertFrom-Json
-        if ($stamp.fingerprint -eq $depFingerprint) { $skipInstall = $true }
-    } catch {
-        $skipInstall = $false
-    }
-}
+$skipInstall = (-not $RefreshDeps) -and (Test-JennyDepsStampCurrent -StampPath $stampPath -Fingerprint $depFingerprint)
 if ($skipInstall) {
     Write-Host 'Deps unchanged since the last successful install -- skipping npm install (-RefreshDeps forces one).' -ForegroundColor DarkGray
 } else {
+    $depRepaired = $true
+    $depRefreshStopwatch.Start()
     try {
         & npm install --no-audit --no-fund
         $installExit = $LASTEXITCODE
     } catch {
+        $depRefreshStopwatch.Stop()
         Write-Host ('npm install threw: {0}' -f $_.Exception.Message) -ForegroundColor Red
         Pop-Location
         exit 1
     }
+    $depRefreshStopwatch.Stop()
     if ($installExit -ne 0) {
         Write-Host ('npm install failed (exit {0}). Aborting launch.' -f $installExit) -ForegroundColor Red
         Pop-Location
@@ -150,6 +149,9 @@ if ($skipInstall) {
         }
     }
 }
+$env:JENNY_LAUNCHER_PREFLIGHT_MS = [string]$launchStopwatch.ElapsedMilliseconds
+$env:JENNY_LAUNCHER_DEP_REFRESH_MS = [string]$depRefreshStopwatch.ElapsedMilliseconds
+$env:JENNY_LAUNCHER_DEP_REPAIRED = if ($depRepaired) { '1' } else { '0' }
 Write-Host ('  preflight total {0} ms (runtime + dep check/install)' -f $launchStopwatch.ElapsedMilliseconds) -ForegroundColor DarkGray
 Write-Host ''
 
@@ -166,10 +168,24 @@ $env:OLLAMA_KV_CACHE_TYPE = 'q8_0'
 Write-Host ('Ollama long-context tuning: FLASH_ATTENTION={0} KV_CACHE_TYPE={1}' -f $env:OLLAMA_FLASH_ATTENTION, $env:OLLAMA_KV_CACHE_TYPE) -ForegroundColor DarkGray
 Write-Host ''
 
-# --- Step 3/3: launch Electron via npm run dev (foreground / blocking) -------
-Write-Host '[3/3] Launching Jenny (npm run dev) -- Ctrl+C in this window to stop.' -ForegroundColor Cyan
-Write-Host ''
-& npm run dev
+# --- Step 3/3: launch Electron via direct node start.js (parity with npm run dev) ---
+# package.json's "dev" script is literally "node start.js"; invoking node directly
+# avoids npm's ~300-600 ms CLI dispatch overhead while preserving cwd, preload/sketch
+# freshness checks inside start.js, env vars, Ctrl+C handling, and exit codes.
+# Set JENNY_DEV_USE_NPM=1 to force npm dispatch.
+$startScript = Join-Path $repoRoot 'start.js'
+$useNpm = ($env:JENNY_DEV_USE_NPM -eq '1') -or (-not (Test-Path -LiteralPath $startScript -PathType Leaf))
+if ($useNpm) {
+    $env:JENNY_LAUNCHER_DISPATCH_MODE = 'npm'
+    Write-Host '[3/3] Launching Jenny (npm run dev) -- Ctrl+C in this window to stop.' -ForegroundColor Cyan
+    Write-Host ''
+    & npm run dev
+} else {
+    $env:JENNY_LAUNCHER_DISPATCH_MODE = 'direct'
+    Write-Host '[3/3] Launching Jenny (node start.js) -- Ctrl+C in this window to stop.' -ForegroundColor Cyan
+    Write-Host ''
+    & node $startScript
+}
 $devExit = $LASTEXITCODE
 Pop-Location
 

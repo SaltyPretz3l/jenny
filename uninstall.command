@@ -101,6 +101,7 @@ case "$RESULT" in
       remove_profile_child "Session Storage"
       remove_profile_child "sessions"
       remove_profile_child "sessions.json"
+      remove_profile_child "settings-change-log.json"
       remove_profile_child "Shared Dictionary"
       remove_profile_child "SharedStorage"
       remove_profile_child "SharedStorage-wal"

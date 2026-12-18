@@ -78,6 +78,13 @@
       const team = DECISIONS.has(act) ? teamSource() : null;
       return team ? team.whyNot('decideProposal') : '';
     }
+    function acceptAdditionsTitle() {
+      const team = teamSource();
+      if (team && typeof team.whyNot === 'function' && team.whyNot('undo')) {
+        return jt('board.proposal.acceptAdditionsNoUndoTitle', 'Add every new card, group and connection together.');
+      }
+      return jt('board.proposal.acceptAdditionsTitle', 'Add every new card, group and connection together. One Undo takes them all back.');
+    }
     // Who asked Jenny for this proposal: { name, self }, or null when the member is not known (a name is another member's input).
     function askerOf(proposal) {
       const id = proposal && typeof proposal.prompterMemberId === 'string' ? proposal.prompterMemberId : '';
@@ -153,7 +160,7 @@
       if (asker) bar.appendChild(made('span', 'board-proposal-bar__by', words.askedByText(asker)));
       const review = button(jt('board.proposal.review', 'Review'), jt('board.proposal.reviewTitle', 'Show every proposed change in the Changes view'), 'review', { primary: state.kind === 'review' });
       if (state.kind === 'additions') {
-        bar.insertAdjacentHTML('beforeend', button(jt('board.proposal.acceptAdditions', 'Accept additions'), jt('board.proposal.acceptAdditionsTitle', 'Add every new card, group and connection together. One Undo takes them all back.'), 'accept-additions', { primary: true }));
+        bar.insertAdjacentHTML('beforeend', button(jt('board.proposal.acceptAdditions', 'Accept additions'), acceptAdditionsTitle(), 'accept-additions', { primary: true }));
       }
       bar.insertAdjacentHTML('beforeend', review);
       if (state.kind === 'unusable') bar.insertAdjacentHTML('beforeend', button(jt('board.proposal.dismiss', 'Dismiss'), jt('board.proposal.dismissTitle', 'Close this proposal without changing the board'), 'dismiss'));
@@ -239,7 +246,7 @@
         if (kind === 'addition') {
           const acts = made('div', 'board-changes__acts');
           const waiting = rows.some((change) => change.state === 'pending');
-          acts.insertAdjacentHTML('beforeend', button(jt('board.proposal.acceptAdditions', 'Accept additions'), jt('board.proposal.acceptAdditionsTitle', 'Add every new card, group and connection together. One Undo takes them all back.'), 'accept-additions',
+          acts.insertAdjacentHTML('beforeend', button(jt('board.proposal.acceptAdditions', 'Accept additions'), acceptAdditionsTitle(), 'accept-additions',
             { primary: true, disabled: !waiting, disabledTitle: jt('board.changes.nothingWaiting', 'No addition is waiting for you.') }));
           section.appendChild(acts);
         }

@@ -526,7 +526,13 @@ class TestMakeChatSendWorkerSuccess:
         worker()
 
         assert len(transport.unregister_turn_calls) == 1
-        assert transport.send_terminal_result_calls == []
+        # JB-104: never send the paused outcome, and never leave chat.send unanswered;
+        # deliver a terminal error response instead.
+        assert len(transport.send_terminal_result_calls) == 1
+        _notes, resp = transport.send_terminal_result_calls[0]
+        assert "result" not in resp
+        assert resp["id"] == 1
+        assert resp["error"]["data"]["reason"] == "chat_worker_failed"
 
 
 # ---------------------------------------------------------------------------
@@ -1051,3 +1057,38 @@ def test_worker_start_failure_releases_the_registered_turn(monkeypatch) -> None:
     error = transport.send_control_calls[-1]
     assert error["id"] == 7
     assert error["error"]["data"]["reason"] == "worker_start_failed"
+
+
+def test_jb104_unconfirmed_paused_worker_cleanup_still_sends_error_response() -> None:
+    """When _release_paused_worker_ownership returns False, chat.send must still get a terminal error."""
+    cancel_handle = FakeCancelHandle()
+    transport = FakeTransport(cancel_handle=cancel_handle)
+    transport.unregister_turn = lambda *_a, **_k: False  # type: ignore[assignment]
+    logger = RecordingLogger()
+    paused = ProcessOutcome(
+        initialized=True,
+        shutdown_requested=False,
+        response={"jsonrpc": "2.0", "id": 99, "result": {"status": "paused"}},
+        notifications=[],
+        deliver_after_worker_cleanup=True,
+    )
+
+    worker = make_chat_send_worker(
+        message={
+            "jsonrpc": "2.0",
+            "id": 99,
+            "method": "chat.send",
+            "params": {"request_id": "req-99", "session_id": "sess-99"},
+        },
+        transport=transport,  # type: ignore[arg-type]
+        cancel_handle=cancel_handle,
+        request_id="req-99",
+        chat_send_runner=lambda *_a, **_k: paused,
+        logger=logger,
+    )
+    worker()
+
+    assert len(transport.send_terminal_result_calls) == 1
+    _notes, resp = transport.send_terminal_result_calls[0]
+    assert resp["id"] == 99
+    assert resp["error"]["data"]["reason"] == "chat_worker_failed"

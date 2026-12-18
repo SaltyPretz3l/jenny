@@ -67,7 +67,14 @@ function parseInput(input) {
   if ((action === 'click' || action === 'drag') && (!Array.isArray(modifiers) || modifiers.length > 6
     || modifiers.some((item) => !MODIFIERS.includes(item)))) return bad('modifiers may hold shift, ctrl and alt.');
   const mods = MODIFIERS.filter((item) => Array.isArray(modifiers) && modifiers.includes(item));
-  if (action === 'click') args.params = { point, button, count, modifiers: mods };
+  if (action === 'click') {
+    const hold = input.hold_ms === undefined ? 0 : whole(input.hold_ms, 0, 2000);
+    if (hold === null) return bad('hold_ms must be a whole number from 0 to 2000.');
+    if (hold > 0 && (button !== 'left' || count !== 1)) {
+      return bad('hold_ms is only supported for a single left click (button left, count 1).');
+    }
+    args.params = { point, button, count, modifiers: mods, ...(hold > 0 ? { hold_ms: hold } : {}) };
+  }
   else if (action === 'move') args.params = { point };
   else if (action === 'drag') {
     const to = { x: coordinate(input.to_x), y: coordinate(input.to_y) };
@@ -123,6 +130,9 @@ function helperTimeoutMs(args) {
     return HELPER_TIMEOUT_MS + text.length * 80 + breaks * 60;
   }
   if (args.op === 'input.key') return HELPER_TIMEOUT_MS + args.params.hold_ms;
+  if (args.op === 'input.click' && Number.isInteger(args.params?.hold_ms) && args.params.hold_ms > 0) {
+    return HELPER_TIMEOUT_MS + args.params.hold_ms;
+  }
   return HELPER_TIMEOUT_MS;
 }
 

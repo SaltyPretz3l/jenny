@@ -4,19 +4,17 @@ This page covers first run, the engines Jenny can use to run a model, where to m
 
 ## First run
 
-On first launch Jenny shows a short "How Jenny works" notice and asks you to acknowledge it. It explains that you choose what Jenny can access, that Auto mode lets tools run without asking each time, and that not every change can be undone.
+On first launch Jenny opens a single first-run sheet with "How Jenny works" and "Where replies come from". You acknowledge that models and chats run locally by default, that Auto mode lets tools run without asking each time, and that not every change can be undone, then choose one of three model routes:
 
-Then the setup tiles on Home walk through:
+- Ollama on this computer: the usual choice. Jenny finds Ollama and its models for you (or installs it on Windows and Linux).
+- Jenny's built-in engine: Jenny runs one GGUF model file herself with nothing else to install.
+- A server on your network: point Jenny at an Ollama, vLLM or OpenAI-compatible server on this computer or your home network.
 
-- Choose workspace root: the folder Jenny treats as your working project. File, shell and Git tools stay blocked until a folder is chosen. That is deliberate, not a bug.
-- A model route: either Use Ollama on this computer, or Connect an existing server.
-- Personality and name: a profile, a name for your assistant, and optional flavor.
-- Tools and permissions: review what Jenny may do. Network access and file changes stay off unless you enable them.
-- Review skills and MCP.
+File, shell and Git tools stay blocked until you choose a project folder (in Workspace, the Chats panel or Settings > Work > Projects). That is deliberate, not a bug.
 
-Optional steps can wait: Finish later keeps your progress. To reopen the checklist at any time, use Settings > Profile, data and updates > Run setup again. It does not delete chats.
+You can skip optional steps and reopen setup at any time from Settings > Readiness > Setup > Resume setup (or Open setup once complete). It does not delete chats.
 
-The titlebar health indicator reports engine readiness. If a setup step shows Needs attention, wait for the indicator, press Re-check on the engine step, and retry.
+The titlebar health indicator reports engine readiness. If a setup step shows Needs attention, wait for the indicator, press Re-check, and retry.
 
 ## The default model
 
@@ -31,26 +29,27 @@ An engine is the program that actually runs the model.
 - NInfer: a fast engine built only for the RTX 5090 on Windows. It uses its own .ninfer model files, not GGUF. Settings > Models shows an NInfer engine card with a Set up NInfer button. Set-up downloads the engine from github.com and a model from huggingface.co, each checked against a fingerprint built into Jenny. It also has a power watchdog that stops NInfer above a power or temperature limit you can adjust.
 - vLLM and other OpenAI-compatible servers: choose Connect an existing server, pick the provider, enter its local or private-network URL, validate and save. Jenny then needs no Ollama install and no model download. The composer's model picker groups these models under OpenAI-compatible.
 
-## Optional cloud routes
+## Optional cloud routes and Force local
 
-Both are off the local path and optional. Settings > Models > Cloud models holds them.
+All cloud routes are optional and live under Settings > Jenny > Models > Engines and providers.
 
-- Sign in with ChatGPT: Jenny's own browser sign-in flow. Once signed in, the toggle Show ChatGPT models in Composer controls whether those models appear; turning it off keeps you signed in.
+- Cloud providers (API keys): connect your own API-key providers using OpenAI Chat Completions, OpenAI Responses or Anthropic Messages formats (Bearer token, x-api-key header, or no key for local endpoints). Use Add a provider or Manage on a row to set the endpoint, test the key, pick models and pin context or output limits. API keys are stored only in the operating system's secure store.
+- Sign in with ChatGPT: Jenny's own browser sign-in flow. Once signed in, the toggle Show ChatGPT models in Composer controls whether those models appear; turning it off keeps you signed in. Tokens stay only in the secure store.
 - Codex CLI: uses the installed codex command and its own login. Jenny never reads that login. If it is not set up, run codex login in a terminal and use Check again.
 
-These send request content to the provider. Settings > Offline > Force local inference blocks them all. Jenny's tokens for the ChatGPT sign-in are kept only in the secure store.
+These send request content to the provider. Settings > Jenny > Models > Local use has Force local inference. Turning it on blocks all cloud models, stops model and runtime downloads, and pauses Team and Remote Control until you turn it off.
 
 ## The model library
 
-Settings > Models lists what is installed and what can be downloaded.
+Settings > Jenny > Models lists what is installed and what can be downloaded.
 
-- Rows are grouped (for example In use, Installed, Available to download, Cloud). A fit estimate on each row says whether it fits your hardware.
+- Rows are grouped (for example Running now, Library with In use, Installed, Available to download, Cloud). A fit estimate on each row says whether it fits your hardware.
 - Use switches the active model. Pull or Download fetches a new one. Filter models narrows the list.
 - Tune opens the per-model drawer: inference engine, llama-server build, GGUF file, and multi-token prediction where supported.
 - Extra arguments, last in the Tune drawer's Engine section, holds launch options a model's own guide asks for, typed on one line like a command line (for example --load-mode mmap --lazy-mode on). They are saved for that model and passed to llama-server each time it starts. On Apply, Jenny shows the exact arguments and asks before using changed ones. Jenny refuses the options it sets itself (the model file, address, port, context window, alias, key and slots) and options that download a file, write a file or open the server to the network; the note under the box names the option. Options that place layers on the graphics card turn Jenny's memory plan off for that model, and the note says so. Most models need none.
-- A model newer than Jenny's own llama-server build may not load on it. The model's row then says the build cannot read the file and offers Use build N for a newer build already on this PC, or Get build N, which downloads a checked llama.cpp build into Jenny's runtimes folder. Jenny looks for a newer list of builds when you open these options, so a new build can arrive without an app update. Nothing is fetched while Local only is on.
-- To use a build you downloaded yourself, choose Add runtime folder under Settings > Models and pick the folder. A build folder must hold llama-server.exe together with the libraries from the same llama.cpp release. For an NVIDIA card that means unzipping two files from the release into one folder: the program zip and the matching CUDA runtime zip.
-- The On startup group has Load model at startup. When on, a local model warms up when Jenny starts; when off it loads with your first message.
+- A model newer than Jenny's own llama-server build may not load on it. The model's row then says the build cannot read the file and offers Use build N for a newer build already on this PC, or Get build N, which downloads a checked llama.cpp build into Jenny's runtimes folder. Jenny looks for a newer list of builds when you open these options, so a new build can arrive without an app update. Nothing is fetched while Force local inference is on.
+- To use a build you downloaded yourself, choose Add runtime folder under Settings > Jenny > Models and pick the folder. A build folder must hold llama-server.exe together with the libraries from the same llama.cpp release. For an NVIDIA card that means unzipping two files from the release into one folder: the program zip and the matching CUDA runtime zip.
+- Under Local use, Load model at startup warms up a local model when Jenny starts; when off it loads with your first message.
 - Image engine: lets Jenny draw images from diffusion models you already have, using stable-diffusion.cpp. The models and their licences are yours.
 
 ## Switching models in a chat
@@ -62,7 +61,7 @@ The first message after switching can wait 10 to 60 seconds while the model load
 ## Context window, summaries and thinking
 
 - The context meter in the composer shows how full the model's window is.
-- Settings > Context has Automatic summarization (summarize older turns when a chat no longer fits) and History scope (how much of the chat goes with each message). Jenny narrows history itself if a request would not fit, and says so in the conversation.
+- Settings > App > Chat > Long chats has Automatic summarization (summarize older turns when a chat no longer fits) and Summary guidance. Per-chat toggles for personality and memory live under Settings > App > Chat > This chat. Jenny narrows history itself if a request would not fit, and says so in the conversation.
 - If long chats keep failing, start a new chat for a new topic, raise the context window in the Tune drawer if your memory allows, or pick a model with a larger window.
 - The thinking or reasoning effort selector in the model picker sets how much the model reasons, for models that support it. Where the selected model does not support it, the control says so.
 

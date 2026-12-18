@@ -801,7 +801,41 @@ async function sidecarSystemPressure(service, harnessFacet, options) {
   });
 }
 
+// Share equivalent in-flight getJennyStatus() reads so concurrent callers
+// (e.g. Diagnostics view + health popover) do not duplicate probes. Cleared on
+// settle so explicit refreshes always return current results.
+const inflightJennyStatus = new WeakMap();
+function jennyStatusRequestKey(options = {}) {
+  const includeHarness = options.includeHarness !== false && options.include_harness !== false ? '1' : '0';
+  const includePressure = (options.include_system_pressure === true || options.includeSystemPressure === true) ? '1' : '0';
+  const numOpt = (a, b) => (Number.isFinite(Number(a ?? b)) ? Number(a ?? b) : '');
+  const logLimit = numOpt(options.recentLogLimit, options.recent_log_limit);
+  const traceLimit = numOpt(options.recentTraceLimit, options.recent_trace_limit);
+  const usageLimit = numOpt(options.recentUsageLimit, options.recent_usage_limit);
+  const sessionId = normalizeString(options.sessionId || options.session_id);
+  return `${includeHarness}|${includePressure}|${logLimit}|${traceLimit}|${usageLimit}|${sessionId}`;
+}
+
 async function getJennyStatus(service, options = {}) {
+  if (!service || typeof service !== 'object' || options?.executionAuthority) {
+    return computeJennyStatus(service, options);
+  }
+  const key = jennyStatusRequestKey(options);
+  let byKey = inflightJennyStatus.get(service);
+  if (!byKey) {
+    byKey = new Map();
+    inflightJennyStatus.set(service, byKey);
+  }
+  const existing = byKey.get(key);
+  if (existing) return existing;
+  const promise = computeJennyStatus(service, options).finally(() => {
+    if (byKey.get(key) === promise) byKey.delete(key);
+  });
+  byKey.set(key, promise);
+  return promise;
+}
+
+async function computeJennyStatus(service, options = {}) {
   const redactor = createStatusRedactor(service);
   const generatedAt = new Date().toISOString();
   let backendStatus = {};

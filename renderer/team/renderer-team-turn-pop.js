@@ -514,14 +514,40 @@
       if (reason && scrollEl.contains(reason)) { toggleReason(reason); return; }
       const tool = target.closest('[data-tool-row-toggle]');
       if (tool && scrollEl.contains(tool)) { toggleTool(tool); return; }
-      // A long output's "Show more": the local chat's click handler does not reach this popover.
+      const diff = target.closest('[data-file-diff-toggle]');
+      if (diff && scrollEl.contains(diff)) { load('rendererFileDiffBindings', '../chat/renderer-file-diff-bindings')?.toggleFileDiff?.(diff); return; }
+      const cp = target.closest('[data-tool-detail-copy]');
+      if (cp && scrollEl.contains(cp)) { load('rendererToolDetailBody', '../chat/renderer-tool-detail-body')?.copyDetailSection?.(cp); return; }
       const more = target.closest('[data-tool-detail-toggle]');
       if (more && scrollEl.contains(more)) load('rendererToolDetailBody', '../chat/renderer-tool-detail-body')?.toggleDetailClamp?.(more);
     }
+    function copyPlain(text) {
+      const win = d.defaultView || globalThis;
+      const clip = win.jennyShell?.clipboard || win.navigator?.clipboard;
+      if (text && clip && typeof clip.writeText === 'function') Promise.resolve(clip.writeText(String(text))).catch(() => {});
+    }
+    function onContextMenu(event) {
+      if (event.defaultPrevented) return;
+      const row = event.target?.closest?.('.tool-call-row');
+      if (!row || !scrollEl.contains(row)) return;
+      if (typeof globalThis.rendererTeamPanelMenus?.openToolRowMenu === 'function') { globalThis.rendererTeamPanelMenus.openToolRowMenu(event, row); return; }
+      const menu = (globalThis.inventory && globalThis.inventory.contextMenu) || globalThis.inventoryContextMenu || load('inventoryContextMenu', '../inventory/context-menu');
+      if (!menu || typeof menu.show !== 'function') return;
+      const sel = d.getSelection?.();
+      const picked = sel && !sel.isCollapsed && sel.rangeCount && row.contains(sel.getRangeAt(0).commonAncestorContainer) ? String(sel).trim() : '';
+      const head = String(row.querySelector('.tool-call-row-header')?.textContent || '').trim();
+      const body = String(row.querySelector('.tool-call-row-body')?.textContent || '').trim();
+      const items = [];
+      if (picked) items.push({ value: 'copy-selection', label: jt('team.context.copy', 'Copy'), action: () => copyPlain(picked) });
+      if (head) items.push({ value: 'copy-summary', label: jt('team.turn.copySummary', 'Copy summary'), action: () => copyPlain(head) });
+      if (body) items.push({ value: 'copy-output', label: jt('team.conv.copyOutput', 'Copy output'), action: () => copyPlain(body) });
+      if (!items.length) return;
+      event.preventDefault();
+      menu.show({ anchorX: event.clientX, anchorY: event.clientY, rootEl: scrollEl, restoreFocusTo: row.querySelector('[data-tool-row-toggle]') || scrollEl, ariaLabel: jt('team.turn.toolMenu', 'Tool actions'), items });
+    }
     function onEscape(event, target) {
       if (target && target.closest('textarea, input, .user-questions-block')) return;
-      event.preventDefault();
-      event.stopPropagation();
+      event.preventDefault(); event.stopPropagation();
       act('close', { turnId: clean(last.turnId, 200) });
     }
     function onKeydown(event) {
@@ -540,33 +566,18 @@
         + '"><div class="team-turn-pop__head"></div><div class="team-turn-pop__scroll" tabindex="-1"></div><p class="team-turn-pop__foot" hidden></p></aside>';
       host.firstElementChild.id = idPrefix + 'teamTurnPop'; // two conversations in one document keep their own id
       aside = host.querySelector('aside.team-turn-pop');
-      headEl = aside.querySelector('.team-turn-pop__head');
-      scrollEl = aside.querySelector('.team-turn-pop__scroll');
-      footEl = aside.querySelector('.team-turn-pop__foot');
-      shown = { head: '', main: null, body: '', foot: '' };
-      drawnFrom = null;
-      rows.clear();
-      followTurn = null;
+      headEl = aside.querySelector('.team-turn-pop__head'); scrollEl = aside.querySelector('.team-turn-pop__scroll'); footEl = aside.querySelector('.team-turn-pop__foot');
+      shown = { head: '', main: null, body: '', foot: '' }; drawnFrom = null; rows.clear(); followTurn = null;
       follow = F && typeof F.createPopFollow === 'function' ? F.createPopFollow({ el: scrollEl }) : NO_FOLLOW;
-      aside.addEventListener('click', onClick);
-      aside.addEventListener('keydown', onKeydown);
+      aside.addEventListener('click', onClick); aside.addEventListener('keydown', onKeydown); aside.addEventListener('contextmenu', onContextMenu);
     }
     function close() {
-      if (aside) {
-        aside.removeEventListener('click', onClick);
-        aside.removeEventListener('keydown', onKeydown);
-      }
-      follow.dispose();
-      follow = NO_FOLLOW;
-      if (liveBox) liveBox.dispose();
-      liveBox = null;
-      aside = headEl = scrollEl = footEl = null;
-      shown = { head: '', main: null, body: '', foot: '' };
-      rows.clear();
+      if (aside) { aside.removeEventListener('click', onClick); aside.removeEventListener('keydown', onKeydown); aside.removeEventListener('contextmenu', onContextMenu); }
+      follow.dispose(); follow = NO_FOLLOW;
+      if (liveBox) liveBox.dispose(); liveBox = null;
+      aside = headEl = scrollEl = footEl = null; shown = { head: '', main: null, body: '', foot: '' }; rows.clear();
       if (host) host.textContent = '';
     }
-    // The popover's tool-row overrides, and the lazy detail contexts of the rows it drew (no per-session clear exists
-    // for those; materializing a context removes it). The local chat's entries stay.
     function clearSessionState() {
       if (typeof chain.clearToolRowExpansionOverridesForSession === 'function') chain.clearToolRowExpansionOverridesForSession(key);
       if (typeof chain.materializeToolRowDetails !== 'function') return;
@@ -578,21 +589,10 @@
     }
     function dispose() {
       if (chain) clearSessionState();
-      close();
-      disposed = true;
-      toggles.clear();
-      toolKeys.clear();
-      chain = chainMemo = renderer = controller = null;
+      close(); disposed = true; toggles.clear(); toolKeys.clear(); chain = chainMemo = renderer = controller = null;
     }
 
-    return {
-      render,
-      close,
-      isOpen: () => Boolean(aside),
-      revealRow,
-      focus: () => { if (scrollEl && typeof scrollEl.focus === 'function') scrollEl.focus(); },
-      dispose,
-    };
+    return { render, close, isOpen: () => Boolean(aside), revealRow, focus: () => { if (scrollEl && typeof scrollEl.focus === 'function') scrollEl.focus(); }, dispose };
   }
 
   return { toLocalMessages, liveMessage, turnBodyHtml, turnRowsOf, createTurnPop };

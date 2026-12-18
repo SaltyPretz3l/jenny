@@ -8,7 +8,7 @@
   padding-block: 0;
   padding-inline-start: var(--space-6);
   padding-inline-end: var(--space-4);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-base);
   background: var(--widget-attachment-bg);
   border: 1px solid var(--widget-attachment-border);
   color: var(--widget-attachment-color);

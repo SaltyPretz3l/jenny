@@ -879,3 +879,38 @@ def test_recall_honors_caller_supplied_deadline(
         assert store._last_recall_partial is True
     finally:
         store.close()
+
+
+def test_jb085_transient_locked_error_does_not_disable_fts_recall(
+    tmp_path: Path,
+) -> None:
+    import sqlite3
+
+    store = MemoryStore(tmp_path / "memory.db")
+    try:
+        _seed_tea_rows(store, 2)
+        assert store._recall_index_available is True
+
+        real_conn = store._connection
+
+        class _LockedOnceConn:
+            def __init__(self) -> None:
+                self.failed = False
+
+            def execute(self, sql: str, params=()):
+                if not self.failed and "memory_fts MATCH" in sql:
+                    self.failed = True
+                    raise sqlite3.OperationalError("database is locked")
+                return real_conn.execute(sql, params)
+
+            def __getattr__(self, name: str):
+                return getattr(real_conn, name)
+
+        store._connection = _LockedOnceConn()  # type: ignore[assignment]
+        recalled = store.recall_memories("green tea", limit=5)
+        assert len(recalled) >= 1
+        # Transient lock must NOT permanently disable FTS ranked recall.
+        assert store._recall_index_available is True
+    finally:
+        store._connection = real_conn
+        store.close()

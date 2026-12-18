@@ -162,7 +162,7 @@ def grep_search_tool(arguments: dict[str, object], workspace: WorkspaceGuard) ->
         return search_state.aborted_by_runtime_budget
 
     scan = _CandidateScan(compiled, workspace, context_lines, search_state, worker, started_at)
-    sensitive = SensitiveWalkFilter(workspace.root)
+    sensitive = SensitiveWalkFilter(workspace.root, external=is_external_folder(workspace))
     candidates = sensitive.only_allowed(
         _iter_candidate_files(
             search_root,

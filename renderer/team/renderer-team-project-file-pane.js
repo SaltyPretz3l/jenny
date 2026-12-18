@@ -1,24 +1,7 @@
-/* A team project's files beside the conversation (row 175 round 2, items 1-2, owner decision D13; mockup team-files-view).
- *
- * `createPane` draws a project's files in an element, in one of two modes:
- * - 'column' (the Team preview column, renderer-team-preview.js): the tree (renderer-team-project-files.js) under the head
- *   "Files · {project} · {n} entries", or one file under Back to files. Under 720 px the column is a full screen, as the
- *   preview is.
- * - 'panel' (the workspace panel): the tree and the file side by side in the inventory drawer, wider than the column.
- *   "Open in workspace panel" in the column opens it with the pages and the file already read; Esc, the drawer's x and
- *   Close shut it, and the focus goes back to the button that opened it.
- * The file: `projectFileRead` (team.project.files.read). Head: the name, then "{folder} · {type} · {size}" (the folder
- * first, so two files named index.html differ); Rendered / Source for Markdown; Copy text; Close. Body: text as the rail
- * preview's numbered code list (first 2,000 lines, coloured a frame later), Markdown rendered through
- * `markdownUtils.renderMarkdown` with pictures left out (as member messages are), a picture (PNG, JPEG, GIF or WebP that
- * main checked) fitted to the width with its name as alt text. States: loading, not text, too large, gone (the host no
- * longer lists it), failed (Try again); past 256 KiB a note says the text is cut. Every name and text is host text:
- * escaped, `dir="auto"`, never markup; SVG and HTML are source text. A token drops an answer for a file no longer shown.
- * Row 223 Phase 6: a pane given `writes` ({ mayWrite(), online() }) also edits a text file in place, creates one and uploads
- * one (renderer-team-project-file-edit.js owns that; this pane gives it the head, the body and the list). Without `writes`
- * nothing here changes. Leaving a file while its text is being edited asks first ("Discard your changes to {file}?", in the
- * edit module's tray): another file, Back to files and Close go through `leaveThen`, and `api.leave({ then })` is the same ask
- * for the conversation's tab change. `api.update()` tells the editor the team's online state may have changed. */
+/* A team project's files beside the conversation (row 175 round 2 D13; row 223 Phase 6; row 259 C11).
+ * `createPane` draws a project's files in 'column' (Team preview column) or 'panel' (workspace drawer), with numbered
+ * code preview, `rendererPanelCodeActions`/`rendererPanelCodeFind`, Rendered/Source Markdown, clickable image viewer
+ * + image context menu, single-file Download, and optional inline editing (`renderer-team-project-file-edit.js`). */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('../shell/renderer-settings-team-strings'), require('./renderer-team-files'), require('./renderer-team-project-files'),
@@ -42,12 +25,44 @@
   const GLYPH = {
     back: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>',
     copy: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3 10.5V3.8C3 3.4 3.4 3 3.8 3h6.7"/></svg>',
+    download: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v8M4.8 7.4 8 10.6l3.2-3.2M3 13.5h10"/></svg>',
     panel: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M6.5 3v10"/></svg>',
     close: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg>',
   };
 
   function inv() { return globalThis.inventory || {}; }
+  function menuApi() { return (globalThis.inventory && globalThis.inventory.contextMenu) || globalThis.inventoryContextMenu || null; }
+  function viewerOf(win) { const v = (win && win.rendererImageViewerController) || globalThis.rendererImageViewerController; return v && typeof v.open === 'function' ? v : null; }
   function lazy(global, file) { if (globalThis[global]) return globalThis[global]; try { return require(file); } catch (_error) { return null; } }
+  async function toPngBlob(blob, src, win) {
+    if (blob.type === 'image/png') return blob;
+    const doc = win?.document || globalThis.document;
+    const Img = win?.Image || globalThis.Image;
+    if (!doc || typeof doc.createElement !== 'function' || typeof Img !== 'function') return blob;
+    try {
+      const img = await new Promise((resolve, reject) => { const el = new Img(); el.onload = () => resolve(el); el.onerror = reject; el.src = src; });
+      const canvas = doc.createElement('canvas');
+      canvas.width = img.naturalWidth || img.width || 1;
+      canvas.height = img.naturalHeight || img.height || 1;
+      const ctx = canvas.getContext && canvas.getContext('2d');
+      if (!ctx) return blob;
+      ctx.drawImage(img, 0, 0);
+      return await new Promise((resolve) => canvas.toBlob((out) => resolve(out || blob), 'image/png'));
+    } catch (_error) { return blob; }
+  }
+  async function copyImageBlob(mime, b64, win) {
+    const clip = (win?.navigator || globalThis.navigator)?.clipboard;
+    const ItemCtor = win?.ClipboardItem || globalThis.ClipboardItem;
+    const BlobCtor = win?.Blob || globalThis.Blob;
+    if (!clip || typeof clip.write !== 'function' || typeof ItemCtor !== 'function' || !BlobCtor) return { ok: false };
+    try {
+      const bytes = typeof Buffer === 'function' ? Uint8Array.from(Buffer.from(b64, 'base64')) : Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+      const raw = new BlobCtor([bytes], { type: mime });
+      const blob = await toPngBlob(raw, 'data:' + mime + ';base64,' + b64, win);
+      await clip.write([new ItemCtor({ [blob.type || 'image/png']: blob })]);
+      return { ok: true };
+    } catch (_error) { return { ok: false }; }
+  }
   function markdown() { return (globalThis.window && globalThis.window.markdownUtils) || globalThis.markdownUtils || null; }
   function highlighter() { return (globalThis.window && globalThis.window.rendererCodeHighlight) || globalThis.rendererCodeHighlight || null; }
   function drawers() { return globalThis.inventoryDrawer || (typeof require === 'function' ? require('../inventory/drawer') : null); }
@@ -75,26 +90,21 @@
 
   function refusalOf(answer) {
     const error = (answer && answer.error) || { reason: '' };
-    if (error.reason === 'team_not_found' || error.reason === 'team_project_path_invalid') return { state: 'gone' };
-    return { state: 'failed', error };
+    return error.reason === 'team_not_found' || error.reason === 'team_project_path_invalid' ? { state: 'gone' } : { state: 'failed', error };
   }
-
-  /** What a read answer shows: text, a picture, too large, not text, gone or failed. */
   const sizeOf = (answer) => (typeof answer.text === 'string' ? answer.text.length : 0)
     + (answer.image && typeof answer.image.data_base64 === 'string' ? answer.image.data_base64.length : 0);
-
   function stateOf(answer) {
     if (!answer || answer.ok !== true) return refusalOf(answer);
     if (answer.image && PICTURE_TYPES.has(answer.image.mime)) return { state: 'image', answer };
     if (answer.too_large) return { state: 'tooLarge', answer };
-    if (answer.binary || typeof answer.text !== 'string') return { state: 'notText', answer };
-    return { state: 'text', answer };
+    return answer.binary || typeof answer.text !== 'string' ? { state: 'notText', answer } : { state: 'text', answer };
   }
 
   // `el`: the element the pane owns. `call(method, payload)`: the team store's call. `onClose()`: the column or panel asked
   // to close. `mode`: 'column' or 'panel'. `seed`: { explorer: snapshot, kept: [[path, answer]] } from another pane.
   // `line` (row 223 Phase 7): the file at `path` opens as source with that line marked (`is-cited`) and scrolled to.
-  function createPane({ el, teamId, projectId, projectName = '', call, mode = 'column', path = '', line = null, seed = null, writes = null, onClose = () => {} }) {
+  function createPane({ el, teamId, projectId, projectName = '', call, mode = 'column', path = '', line = null, seed = null, writes = null, onClose = () => {}, onAskJenny = null, onViewChanges = null }) {
     const doc = el.ownerDocument;
     const win = doc.defaultView;
     const segmentId = 'team-files-view-' + mode;
@@ -102,8 +112,37 @@
     const kept = new Map(seed && Array.isArray(seed.kept) ? seed.kept.filter((pair) => Array.isArray(pair) && pair[1] && pair[1].answer) : []);
     const live = { view: 'tree', file: null, token: 0, disposed: false };
     let panelOpen = false;
-    const explorer = explorers.createExplorer({ teamId, projectId, projectName, call, seed: seed && seed.explorer,
-      onOpen: (p) => { showFile(p); }, onChange: () => { if (live.view === 'tree' || mode === 'panel') drawTreeHead(); }, toastHost: () => el });
+    let saving = false;
+    let codeDetach = [];
+    let findHandle = null;
+    const explorer = explorers.createExplorer({ teamId, projectId, projectName, call, seed: seed && seed.explorer, onOpen: (p) => { showFile(p); },
+      onChange: () => { if (live.view === 'tree' || mode === 'panel') drawTreeHead(); }, toastHost: () => el, writer: () => Boolean(writes && writes.mayWrite()),
+      onEdit: writes ? (p) => { showFile(p, null, { edit: true }); } : null, canDownload: () => Boolean(explorers.saveDialogOf(el)), onDownload: (p) => { void downloadPath(p); }, onRefresh: () => { refresh(); },
+      onNewFile: writes ? (dir) => { if (edit) edit.openNewTray(dir); } : null, onUpload: writes ? (dir) => { if (edit) void edit.choose(dir); } : null,
+      writeReason: writes ? () => (edit ? edit.writeReason() : '') : null, uploading: writes ? () => Boolean(edit && edit.uploading()) : null, onViewChanges });
+
+    const copyRaw = (text) => {
+      const cb = win?.jennyShell?.clipboard;
+      if (!cb || typeof cb.writeText !== 'function') return Promise.reject(new Error('no clipboard'));
+      return Promise.resolve(cb.writeText(String(text))).then(() => { if (!live.disposed) explorers.say(el, jt('team.preview.copied', 'Copied')); });
+    };
+    const codeActions = lazy('rendererPanelCodeActions', '../features/renderer-panel-code-actions')?.createPanelCodeActions?.({
+      documentRef: doc, jt, contextMenu: menuApi() || undefined, actionButton: inv().actionButton || globalThis.inventoryActionButton || undefined,
+      writeClipboard: copyRaw, showToast: (text) => { if (!live.disposed) explorers.say(el, text); },
+      insertIntoComposer: ({ text }) => explorers.insertIntoComposer(doc, el, { text, path: live.file ? live.file.path : '', teamId, projectId, onAskJenny }),
+    }) || null;
+    const codeFind = lazy('rendererPanelCodeFind', '../features/renderer-panel-code-find')?.createPanelCodeFind?.({
+      documentRef: doc, windowRef: win || globalThis, jt,
+      textField: globalThis.inventoryTextField || inv().textField, actionButton: inv().actionButton || globalThis.inventoryActionButton,
+    }) || null;
+    function detachCode() { for (const fn of codeDetach) fn(); codeDetach = []; findHandle = null; }
+    function attachCode(body) {
+      detachCode();
+      const f = live.file;
+      if (!f || editing() || f.state !== 'text' || !body || !body.parentElement) return;
+      if (codeActions) codeDetach.push(codeActions.attach(body, { kind: 'file', getPath: () => f.path, getLanguageId: (r) => (r || body).querySelector('[data-language-id]')?.getAttribute('data-language-id') || '' }));
+      if (codeFind && body.querySelector('[data-preview-line]')) { findHandle = codeFind.attach(body, { rowSelector: '[data-preview-line]', textSelector: 'code' }); codeDetach.push(findHandle.detach); }
+    }
 
     const project = () => projectName || jt('team.projects.unnamed', 'A project');
     const editKit = writes ? lazy('rendererTeamProjectFileEdit', './renderer-team-project-file-edit') : null;
@@ -145,12 +184,13 @@
         ariaLabel: jt('team.preview.viewLabel', 'View'),
         options: [{ value: 'rendered', label: jt('team.preview.rendered', 'Rendered') }, { value: 'source', label: jt('team.preview.source', 'Source') }] }) : '';
       const copy = f.state === 'text' ? iconBtn('copy', jt('team.preview.copy', 'Copy text'), GLYPH.copy) : '';
+      const dl = f.state === 'text' || f.state === 'image' ? iconBtn('download', jt('team.preview.download', 'Download'), GLYPH.download) : '';
       const change = edit && f.answer ? edit.editButtonHtml(f.answer) : '';
       const workspace = mode === 'column' ? iconBtn('workspace', jt('team.projectFiles.workspace', 'Open in workspace panel'), GLYPH.panel) : '';
       const close = iconBtn('close', mode === 'column' ? jt('team.preview.closeLabel', 'Close preview') : jt('team.projectFiles.closePanel', 'Close (Esc)'), GLYPH.close);
       return '<div class="team-preview__title">' + back + '<span class="team-preview__name" dir="auto">' + escapeHtml(nameOf(f.path)) + '</span>'
         + '<span class="team-preview__meta" dir="auto">' + escapeHtml(fileMeta(f)) + '</span></div><div class="team-preview__acts">'
-        + (editing() ? edit.headActsHtml() : tools + view + change + copy + workspace + close) + '</div>';
+        + (editing() ? edit.headActsHtml() : tools + view + change + copy + dl + workspace + close) + '</div>';
     }
 
     // ------------------------------------------------------------ bodies
@@ -183,7 +223,13 @@
         case 'tooLarge': return stateHtml(jt('team.projectFiles.tooLarge', 'This picture is too large to show here.'),
           jt('team.projectFiles.tooLargeMore', 'Pictures up to 4 MB and 8,192 pixels a side show here. Download a copy of the project from its page to open it in another app.'));
         case 'failed': return stateHtml(words.errorText(f.error), '', '<br>' + textBtn('retry', jt('team.chat.tryAgain', 'Try again'), { variant: 'secondary' }));
-        case 'image': return '<figure class="team-fimg"><img class="team-fimg__img" alt="' + escapeHtml(nameOf(f.path)) + '"></figure>';
+        case 'image': {
+          const name = nameOf(f.path);
+          const label = jt('team.files.pictureLabel', '{name}, picture, {size}. Open larger', { name, size: attachments.sizeText(f.answer.size) });
+          return '<figure class="team-fimg">' + inv().actionButton({ plain: true, className: 'team-fimg__btn', ariaLabel: label, title: label,
+            style: 'display:block;padding:0;border:0;background:none;inline-size:100%;cursor:zoom-in',
+            dataset: { 'team-files-action': 'view-image' }, trustedHtml: '<img class="team-fimg__img" alt="' + escapeHtml(name) + '">' }) + '</figure>';
+        }
         default: return textHtml(f);
       }
     }
@@ -194,6 +240,7 @@
 
     // Column: the tree or the file. Panel: both, side by side.
     function build() {
+      detachCode();
       const HEAD = '<div class="team-preview__head" data-team-files-part="head"></div><div data-team-files-part="tray"></div>';
       const mountTree = () => { explorer.mount(part('tree')); if (edit) edit.bindTree(part('tree')); };
       if (mode === 'panel') {
@@ -232,13 +279,14 @@
       if (next) next.focus({ preventScroll: true });
     }
 
-    function drawFile() {
+    function drawFile(bodyOnly = false) {
       const head = part('head');
       const body = part('body');
       if (!head || !body) return;
+      detachCode();
       const key = focusKey(head);
       const hadBody = body.contains(doc.activeElement);
-      head.innerHTML = fileHeadHtml();
+      if (!bodyOnly) head.innerHTML = fileHeadHtml();
       body.innerHTML = fileBodyHtml();
       body.scrollTop = 0;
       const cited = live.file && live.file.line ? body.querySelector('[data-preview-line="' + live.file.line + '"]') : null;
@@ -247,6 +295,7 @@
       if (hadBody && !body.contains(doc.activeElement)) body.focus({ preventScroll: true });
       if (edit) edit.afterDraw(body, hadBody);
       paintExtras(body);
+      attachCode(body);
     }
 
     // A picture's bytes go in by property after the markup (never through innerHTML); code is coloured a frame later.
@@ -292,10 +341,17 @@
       return entry.answer;
     }
 
+    function startPendingEdit(f) {
+      if (!f || !f.wantEdit) return;
+      f.wantEdit = false;
+      const btn = part('head') && part('head').querySelector('[data-team-files-action="edit"]');
+      if (btn && !btn.disabled) btn.click();
+    }
+
     async function load(f) {
       const mine = ++live.token;
       const held = keptAnswer(f.path);
-      if (held) { Object.assign(f, stateOf(held)); drawFile(); return; }
+      if (held) { Object.assign(f, stateOf(held)); drawFile(); startPendingEdit(f); return; }
       f.state = 'loading';
       drawFile();
       let answer;
@@ -304,18 +360,19 @@
       Object.assign(f, stateOf(answer));
       if (f.state !== 'failed') keep(f.path, answer);
       drawFile();
+      startPendingEdit(f);
     }
 
-    function showFile(p, at = null) {
+    function showFile(p, at = null, { edit: wantEdit = false } = {}) {
       if (live.disposed || !explorers.isPath(p)) return;
       if (editing() && live.file && live.file.path === p) return; // the file already being edited
-      leaveThen(() => openFile(p, at));
+      leaveThen(() => openFile(p, at, wantEdit));
     }
 
-    function openFile(p, at = null) {
+    function openFile(p, at = null, wantEdit = false) {
       if (live.disposed) return;
       const cited = Number.isSafeInteger(at) && at >= 1 ? at : null; // a line to show: as source, where line rows exist
-      live.file = { path: p, state: 'loading', view: cited ? 'source' : 'rendered', answer: null, error: null, line: cited };
+      live.file = { path: p, state: 'loading', view: cited ? 'source' : 'rendered', answer: null, error: null, line: cited, wantEdit };
       explorer.select(p);
       if (mode === 'column' && live.view !== 'file') { live.view = 'file'; build(); }
       void load(live.file);
@@ -374,6 +431,59 @@
       if (live.file && live.file.state === 'text') void explorers.copyText(el, live.file.answer.text, jt('team.preview.copied', 'Copied'));
     }
 
+    async function downloadFile(f = live.file) {
+      if (saving || !f || (f.state !== 'text' && f.state !== 'image') || !f.answer) return { ok: false };
+      saving = true;
+      try { return await explorers.saveFileAnswer(el, f.path, f.answer); } finally { saving = false; }
+    }
+
+    async function downloadPath(p) {
+      if (saving || live.disposed || !explorers.isPath(p)) return { ok: false };
+      saving = true;
+      try {
+        const answer = keptAnswer(p) || await call('projectFileRead', { team_id: teamId, project_id: projectId, path: p }).catch(() => null);
+        return live.disposed ? { ok: false } : await explorers.saveFileAnswer(el, p, answer);
+      } finally { saving = false; }
+    }
+
+    function openImageViewer(opener) {
+      const f = live.file;
+      const viewer = viewerOf(win);
+      if (!f || f.state !== 'image' || !f.answer || !viewer) return false;
+      const { mime, data_base64: b64 } = f.answer.image;
+      const isGif = String(mime || '').toLowerCase() === 'image/gif';
+      const actions = { 'save-as': () => downloadFile(f), ...(isGif ? {} : { copy: () => copyImageBlob(mime, b64, win) }) };
+      Promise.resolve(viewer.open({ items: [{ kind: 'source', src: 'data:' + mime + ';base64,' + b64, title: nameOf(f.path), caption: attachments.sizeText(f.answer.size), actions }], index: 0, contextNode: opener })).catch(() => false);
+      return true;
+    }
+
+    function onContextMenu(event) {
+      const f = live.file;
+      const fig = !live.disposed && !editing() && f && f.state === 'image' && f.answer ? event.target?.closest?.('.team-fimg') : null;
+      const menu = fig && el.contains(fig) ? menuApi() : null;
+      if (!menu || typeof menu.show !== 'function') return;
+      event.preventDefault();
+      event.stopPropagation();
+      const { mime, data_base64: b64 } = f.answer.image;
+      const target = fig.querySelector('button') || fig;
+      const copyItem = String(mime || '').toLowerCase() === 'image/gif' ? [] : [{ label: jt('team.files.copyImage', 'Copy'),
+        action: () => { void copyImageBlob(mime, b64, win).then((r) => explorers.say(el, r.ok ? jt('imageViewer.copied', 'Image copied') : jt('shell.runtime.artifactCopyFailed', 'Could not copy the image.'))); } }];
+      menu.show({ anchorX: event.clientX, anchorY: event.clientY, rootEl: el, restoreFocusTo: target, ariaLabel: nameOf(f.path), items: [
+        { label: jt('team.files.viewImage', 'View image'), disabled: !viewerOf(win), action: () => { openImageViewer(target); } },
+        ...copyItem,
+        { label: jt('team.preview.download', 'Download'), action: () => { void downloadFile(f); } },
+      ] });
+    }
+
+    function onKeydown(event) {
+      if (!findHandle || editing() || event.target?.closest?.('.panel-code-find, input, textarea')) return;
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && String(event.key || '').toLowerCase() === 'f') {
+        event.preventDefault();
+        event.stopPropagation();
+        findHandle.open();
+      }
+    }
+
     function onClick(event) {
       const target = event.target && event.target.closest ? event.target.closest('[data-team-files-action]') : null;
       if (!target || target.disabled || !el.contains(target)) return;
@@ -383,6 +493,8 @@
         case 'workspace': openPanel(target); return;
         case 'refresh': refresh(); return;
         case 'copy': copyFile(); return;
+        case 'download': void downloadFile(); return;
+        case 'view-image': openImageViewer(target); return;
         case 'retry': if (live.file) void load(live.file); return;
         default:
       }
@@ -401,9 +513,11 @@
     function onView(event) {
       if (!live.file || !event.detail || event.detail.id !== segmentId) return;
       live.file.view = event.detail.value === 'source' ? 'source' : 'rendered';
-      drawFile();
+      drawFile(true);
     }
     el.addEventListener('click', onClick);
+    el.addEventListener('contextmenu', onContextMenu);
+    el.addEventListener('keydown', onKeydown);
     el.addEventListener('inv-segmented-change', onView);
     doc.addEventListener('team:files-changed', onFiles);
 
@@ -424,9 +538,14 @@
         if (live.disposed) return;
         live.disposed = true;
         live.token += 1;
+        detachCode();
+        if (codeActions) codeActions.dispose();
+        if (codeFind) codeFind.dispose();
         explorer.dispose();
         if (edit) edit.dispose();
         el.removeEventListener('click', onClick);
+        el.removeEventListener('contextmenu', onContextMenu);
+        el.removeEventListener('keydown', onKeydown);
         el.removeEventListener('inv-segmented-change', onView);
         doc.removeEventListener('team:files-changed', onFiles);
         if (current && current.owner === api) closeWorkspace();
@@ -443,21 +562,12 @@
   const drawerOf = new WeakMap(); // document -> the inventory drawer the panel opens in (one per document)
   let current = null; // { owner, pane, drawer }
 
-  function closeWorkspace() {
-    if (current) current.drawer.close();
-  }
-
-  /** Opens the workspace panel on a project's files (closing one already open); false when the drawer is not there. */
-  // The document's one drawer for the panel (made on first use), or null when the inventory drawer is not loaded.
+  function closeWorkspace() { if (current) current.drawer.close(); }
   function drawerFor(doc) {
     const module = drawers();
     if (!doc || !module || typeof module.createDrawer !== 'function') return null;
     if (!drawerOf.has(doc)) {
-      drawerOf.set(doc, module.createDrawer({ documentRef: doc, id: PANEL_ID, onClose: () => {
-        const was = current;
-        current = null;
-        if (was && was.pane) was.pane.dispose();
-      } }));
+      drawerOf.set(doc, module.createDrawer({ documentRef: doc, id: PANEL_ID, onClose: () => { const was = current; current = null; if (was && was.pane) was.pane.dispose(); } }));
     }
     return drawerOf.get(doc);
   }

@@ -61,6 +61,7 @@ function open(t, { admin = true, settingsOver = {}, execution = EXEC(), answers 
   const pushHost = (next) => { entry = next; for (const fn of [...feeds]) fn(); };
   const commands = commandsModule.createCommands({ teamId: TEAM, projectId: PROJECT, call, isAdmin: () => admin, projectName: () => name, nameOf: (id) => ({ member_maya: 'Maya' })[id] || '',
     errorText: (error) => words.errorText(error), hostFeed, onChange: () => { root.innerHTML = commands.html(); } });
+  t.after(() => commands.dispose());
   root.innerHTML = commands.html();
   root.addEventListener('click', (event) => commands.onClick(event));
   root.addEventListener('keydown', (event) => commands.onKeydown(event));
@@ -77,7 +78,7 @@ const prepare = (h) => h.q('[data-project-action="commands-prepare"]');
 const line = (h) => { const el = h.q('.team-relay-state .inv-status-row'); return el ? [el.dataset.statusTone, el.textContent] : null; };
 const rows = (h) => [...h.root.querySelectorAll('.settings-field--row')];
 const notes = (h) => [...h.root.querySelectorAll('.team-set-note')].map((el) => el.textContent);
-const confirmBlock = (h) => h.q('.team-set-confirm');
+const confirmBlock = (h, s) => { const m = h.doc.querySelector('[data-step-modal]'); return s ? (m ? m.querySelector(s) : null) : m; };
 const key = (h, el, name) => el.dispatchEvent(new h.win.KeyboardEvent('keydown', { key: name, bubbles: true }));
 
 test('the three-way control shows the saved mode and its own help for each of the three modes', async (t) => {
@@ -107,23 +108,25 @@ test('choosing Isolated copy sends projectExecutionSet with expected_rev and sho
   assert.equal(h.doc.activeElement, option(h, 'copy'), 'the focus is on the control that was used');
 });
 
-test('choosing Synced opens the confirm with the focus on Cancel; Cancel leaves the mode and sends nothing; Use Synced sends mode synced', async (t) => {
+test('choosing Synced opens the modal with the focus on Cancel; Cancel leaves the mode and sends nothing; Use Synced sends mode synced', async (t) => {
   const h = open(t, { settingsOver: { execution_mode: 'copy' }, answers: { projectExecutionSet: settings(5, { execution_mode: 'synced' }) } });
   await flush();
   option(h, 'synced').click();
-  assert.equal(confirmBlock(h).querySelector('p').textContent, CONFIRM);
-  assert.deepEqual([...confirmBlock(h).querySelectorAll('button')].map((b) => b.textContent), ['Use Synced', 'Cancel']);
-  assert.equal(h.doc.activeElement.dataset.projectAction, 'commands-synced-cancel', 'the focus is on Cancel');
+  assert.equal(h.q('.team-set-confirm'), null);
+  assert.ok(confirmBlock(h, '[role="dialog"][aria-modal="true"]'));
+  assert.equal(confirmBlock(h, '.inv-step-modal-summary').textContent, CONFIRM);
+  assert.deepEqual([...confirmBlock(h).querySelectorAll('button')].map((b) => b.textContent), ['Cancel', 'Use Synced']);
+  assert.equal(h.doc.activeElement.dataset.stepModalAction, 'cancel', 'the focus is on Cancel');
   assert.deepEqual(checked(h), ['copy'], 'the control still shows the saved mode');
   assert.deepEqual(h.sentOf('projectExecutionSet'), []);
-  h.q('[data-project-action="commands-synced-cancel"]').click();
+  confirmBlock(h, '[data-step-modal-action="cancel"]').click();
   assert.equal(confirmBlock(h), null);
   assert.deepEqual([checked(h), h.sentOf('projectExecutionSet').length, h.doc.activeElement], [['copy'], 0, option(h, 'copy')], 'Cancel: same mode, no call, the focus on the control');
   option(h, 'synced').click();
   key(h, h.doc.activeElement, 'Escape');
   assert.deepEqual([confirmBlock(h), checked(h), h.sentOf('projectExecutionSet').length, h.doc.activeElement], [null, ['copy'], 0, option(h, 'copy')], 'Escape closes it the same way');
   option(h, 'synced').click();
-  h.q('[data-project-action="commands-synced-go"]').click();
+  confirmBlock(h, '[data-step-modal-action="synced"]').click();
   await flush();
   assert.deepEqual(h.sentOf('projectExecutionSet'), [{ team_id: TEAM, project_id: PROJECT, expected_rev: 4, mode: 'synced' }]);
   assert.deepEqual([confirmBlock(h), checked(h), modeHelp(h)], [null, ['synced'], HELP.synced]);
@@ -175,16 +178,22 @@ test('each reason outside the project greys both rows with its own sentence, and
   }
 });
 
-test('the host’s status comes from the push as well: a new word redraws the rows', async (t) => {
+test('the host’s status comes from the push as well: a new word redraws the rows and auto-closes Synced when unavailable', async (t) => {
   const h = open(t, { settingsOver: { execution_mode: 'copy' } });
   await flush();
   assert.equal(modeHelp(h), HELP.copy);
   assert.equal(h.feeds.size, 1, 'one listener');
+  option(h, 'synced').click();
+  assert.ok(confirmBlock(h));
   h.pushHost({ enabled: true, allow_dep_prepare: true, state: 'unavailable', reason: 'docker_missing' });
   assert.equal(modeHelp(h), HOST_DOWN);
+  assert.equal(confirmBlock(h), null, 'auto-closes when widen() becomes false');
   h.pushHost({ enabled: true, allow_dep_prepare: true, state: 'ready', reason: '' });
   assert.equal(modeHelp(h), HELP.copy);
+  option(h, 'synced').click();
+  assert.ok(confirmBlock(h));
   h.commands.dispose();
+  assert.equal(confirmBlock(h), null, 'dispose closes open modal');
   assert.equal(h.feeds.size, 0, 'disposed');
 });
 
@@ -330,22 +339,25 @@ test('on the page: Commands is real, the retired placeholder is gone, and the pr
   assert.equal(require('../renderer/team/renderer-team-project-home').commandsHtml, undefined);
 });
 
-test('on the page: the Synced confirm survives a redraw and keeps the focus on Cancel; Escape closes it with the focus on the control', async (t) => {
+test('on the page: the Synced modal keeps the saved segment selected, survives a redraw, and Escape restores focus', async (t) => {
   const { h, push } = await openPage(t);
   const section = () => pageSection(h, 'commands');
   section().querySelector('[data-value="synced"]').click();
   await pageFlush();
-  assert.equal(text(section().querySelector('.team-set-confirm p')).startsWith('Let commands change palette-tools’s files?'), true);
-  assert.equal(h.window.document.activeElement.dataset.projectAction, 'commands-synced-cancel');
+  assert.equal(section().querySelector('.team-set-confirm'), null);
+  assert.equal(section().querySelector('[data-value="copy"]').getAttribute('aria-checked'), 'true', 'saved mode stays selected while modal is open');
+  assert.equal(section().querySelector('[data-value="synced"]').getAttribute('aria-checked'), 'false');
+  assert.equal(text(h.modal('.inv-step-modal-summary')).startsWith('Let commands change palette-tools’s files?'), true);
+  assert.equal(h.window.document.activeElement.dataset.stepModalAction, 'cancel');
   push({ kind: 'settings_changed', project_id: P2, rev: 5 });
   await pageFlush();
   push({ kind: 'projects_changed' });
   await pageFlush();
-  assert.ok(section().querySelector('.team-set-confirm'), 'still open after the redraws');
-  assert.equal(h.window.document.activeElement.dataset.projectAction, 'commands-synced-cancel', 'the focus is still on Cancel');
+  assert.ok(h.modal('[role="dialog"]'), 'still open after the redraws');
+  assert.equal(h.window.document.activeElement.dataset.stepModalAction, 'cancel', 'the focus is still on Cancel');
   h.window.document.activeElement.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   await pageFlush();
-  assert.equal(section().querySelector('.team-set-confirm'), null);
+  assert.equal(h.modal(), null);
   assert.equal(h.window.document.activeElement, section().querySelector('[data-value="copy"]'));
   assert.equal(h.sent('projectExecutionSet').length, 0);
 });

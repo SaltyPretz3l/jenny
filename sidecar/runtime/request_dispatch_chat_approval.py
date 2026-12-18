@@ -28,6 +28,7 @@ from sidecar.ai.routing.loop_events import (
 from sidecar.ai.routing.tool_resource_deferral import ToolLoopSuspended
 from sidecar.runtime.approval import APP_REFUSED_DECISION, ApprovalResolution
 from sidecar.runtime.approval_plan import ApprovalPlanCacheCapacityError
+from sidecar.runtime.approval_plan_cache import APPROVAL_PLAN_TTL_GRACE_SECONDS
 from sidecar.runtime.chat import ChatRequestError, chat_error_notification
 from sidecar.runtime.multiplexer import TurnCancellationHandle
 from sidecar.runtime.outcomes import ProcessOutcome, chat_error_outcome
@@ -93,6 +94,9 @@ def _approval_ask(
     )
 
 
+_CACHE_TTL_GRACE_SECONDS = APPROVAL_PLAN_TTL_GRACE_SECONDS
+
+
 def _cache_approval_plan(  # noqa: PLR0913 - the turn's fixed inputs, passed by name
     ask: ApprovalAsk,
     *,
@@ -115,7 +119,7 @@ def _cache_approval_plan(  # noqa: PLR0913 - the turn's fixed inputs, passed by 
     try:
         _rd_hub._APPROVAL_PLAN_CACHE.put(
             approval_plan,
-            ttl_seconds=ask.wait_timeout,
+            ttl_seconds=ask.wait_timeout + _CACHE_TTL_GRACE_SECONDS,
             on_discard=lambda plan=approval_plan: discard_approval_mutations(
                 plan, config=brain_container.stack.config),
         )
@@ -255,12 +259,22 @@ def _wait_for_approval_decision(  # noqa: PLR0913 - the turn's fixed inputs, pas
         ):
             return 0.0
         if cached_plan is not None and cached_call_id:
-            _rd_hub._APPROVAL_PLAN_CACHE.put(
-                cached_plan,
-                ttl_seconds=_rdc.UNATTENDED_PAUSE_APPROVAL_TIMEOUT_SECONDS,
-                on_discard=lambda plan=cached_plan: discard_approval_mutations(
-                    plan, config=brain_container.stack.config),
-            )
+            cache = _rd_hub._APPROVAL_PLAN_CACHE
+            renew = getattr(cache, "renew", None)
+            if callable(renew):
+                if not renew(
+                    request_id,
+                    cached_call_id,
+                    ttl_seconds=_rdc.UNATTENDED_PAUSE_APPROVAL_TIMEOUT_SECONDS,
+                ):
+                    return 0.0
+            else:
+                cache.put(
+                    cached_plan,
+                    ttl_seconds=_rdc.UNATTENDED_PAUSE_APPROVAL_TIMEOUT_SECONDS,
+                    on_discard=lambda plan=cached_plan: discard_approval_mutations(
+                        plan, config=brain_container.stack.config),
+                )
         return _rdc.UNATTENDED_PAUSE_APPROVAL_TIMEOUT_SECONDS - initial_timeout
 
     approval_wait_started_at = _rdc.monotonic()

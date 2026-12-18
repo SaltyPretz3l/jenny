@@ -37,6 +37,7 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
     || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
+  const teamModal = () => globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('./renderer-team-modal') : null);
 
   const MODES = Object.freeze(['any_writer', 'second_eyes']);
   const WAITS = Object.freeze([600000, 3600000, 86400000, 259200000, 604800000]);
@@ -91,11 +92,14 @@
     let data = null; // { rev, mode, paths, wait, model } from the last good answer
     let error = '';
     let note = '';
-    let adding = null; // the inline field: { value, error }
+    let adding = null; // the Add a path dialog: { value, error }
     let busy = false;
     let reading = null;
     let again = false;
     let disposed = false;
+    let modalSig = '';
+    let modalVer = 0;
+    let inNotify = false;
 
     const said = (answer) => errorText(answer && answer.error ? answer.error : { reason: 'team_unavailable' });
     // Main checked the answer as a closed record (services/team/approval-answers.js SETTINGS_SPEC); an older host has no policy fields.
@@ -115,7 +119,7 @@
         if (disposed) return;
         if (take(answer)) error = ''; else error = said(answer);
         if (again) { again = false; void read(); }
-        onChange();
+        notify();
       });
       return reading;
     }
@@ -126,7 +130,7 @@
       if (busy || disposed || !data || !isAdmin()) return;
       busy = true;
       note = '';
-      onChange();
+      notify();
       const answer = await call('projectSettingsSet', { ...ids, expected_rev: data.rev, ...change });
       if (disposed) return;
       busy = false;
@@ -138,8 +142,8 @@
         if (answer && answer.error && answer.error.reason === 'team_settings_conflict') void read();
       }
       if (done) done(ok);
-      onChange();
-      const control = globalThis.document && focus ? globalThis.document.querySelector(focus) : null;
+      notify();
+      const control = !modal.isOpen() && globalThis.document && focus ? globalThis.document.querySelector(focus) : null;
       if (control && !control.disabled && typeof control.focus === 'function') control.focus({ preventScroll: true });
     }
 
@@ -150,8 +154,9 @@
 
     // ---------------------------------------------------------------- markup
 
-    // The read's refusal and the last save's, visible.
-    const notesOf = () => [error, note].filter(Boolean).map((text) => '<p class="team-set-note" role="status">' + escapeHtml(text) + '</p>').join('');
+    // The read's refusal and the last save's, visible (a path save's refusal shows inside the modal while it is open).
+    const noteHtml = (text) => (text ? '<p class="team-set-note" role="status">' + escapeHtml(text) + '</p>' : '');
+    const notesOf = () => [error, adding ? '' : note].map(noteHtml).join('');
     // The role's sentence, named by the controls' aria-describedby and out of sight: the page says it once for the group.
     const whyOf = (why, id) => (why ? '<p class="sr-only" id="' + id + '">' + escapeHtml(why) + '</p>' : '');
     // A row whose control the viewer's role or the host greys (not the moment a save is out) takes the unavailable look.
@@ -165,19 +170,14 @@
     }
 
     function addArea(why, off) {
-      if (adding && isAdmin()) {
-        const field = textField({ id: ID.path, value: adding.value, ariaLabel: jt('team.review.pathLabel', 'Path to protect'),
-          placeholder: jt('team.review.pathPlaceholder', 'A folder or a file, such as config or docs/plan.md'), maxLength: PATH_MAX, disabled: off, dataset: { 'review-input': 'path' } });
-        return '<div class="team-set-inline">' + field + column.button('review-add-go', jt('team.review.addGo', 'Add'), { variant: 'primary', disabled: off })
-          + column.button('review-add-cancel', jt('team.projects.cancel', 'Cancel'), { disabled: off }) + '</div>'
-          + (adding.error ? '<p class="team-set-note" role="status">' + escapeHtml(adding.error) + '</p>' : '');
-      }
       const full = data.paths.length >= PATHS_MAX;
       const title = why || (full ? jt('team.review.addFull', 'A project protects at most 32 paths. Remove one to add another.') : jt('team.review.addTitle', 'Protect a folder or file in this project'));
       return '<div class="team-page__acts">' + column.button('review-add', jt('team.review.add', 'Add a path'), { title, disabled: off || full, ariaDescription: why || (full ? title : '') }) + '</div>';
     }
 
     function html() {
+      prune();
+      if (!inNotify && modal.isOpen() && !adding) Promise.resolve().then(() => { if (!disposed) syncModal(); });
       const heading = escapeHtml(jt('team.review.heading', 'Review'));
       if (!data) return error ? '<section data-team-project-section="review"><h4>' + heading + '</h4>' + notesOf() + '</section>' : '';
       const project = column.clean(projectName());
@@ -240,30 +240,70 @@
 
     // ---------------------------------------------------------------- events
 
-    function openField() {
-      adding = { value: '', error: '' };
-      onChange();
-      const field = globalThis.document && globalThis.document.getElementById(ID.path);
-      if (field) field.focus({ preventScroll: true });
+    function prune() {
+      if (adding && (disposed || !data || !isAdmin() || (!busy && data.paths.length >= PATHS_MAX))) adding = null;
     }
-    function closeField() {
-      adding = null;
-      onChange();
-      const control = globalThis.document && globalThis.document.querySelector(ADD);
-      if (control && !control.disabled) control.focus({ preventScroll: true });
+    function restoreFocus() {
+      const doc = globalThis.document;
+      if (!doc || disposed) return null;
+      const add = doc.querySelector(ADD);
+      if (add && !add.disabled) return add;
+      const heading = doc.querySelector('[data-team-project-section="review"] > h4');
+      if (heading) { heading.setAttribute('tabindex', '-1'); return heading; }
+      return null;
+    }
+    const modal = teamModal().createModalHost({
+      id: 'team-project-review-modal',
+      doc: () => globalThis.document,
+      canClose: () => !busy,
+      onAction: (id) => { if (id === 'add') addPath(); },
+      onClose: () => { adding = null; note = ''; modalSig = ''; notify(); },
+      onInput: (event) => onInput(event),
+      restoreFocus,
+    });
+    function syncModal() {
+      if (disposed) return;
+      prune();
+      if (!adding) { modalSig = ''; if (modal.isOpen()) modal.sync(null); return; }
+      const sig = ['add', busy, modalVer, adding.error, note].join('\0');
+      if (modal.isOpen() && sig === modalSig) return;
+      modalSig = sig;
+      const field = textField({ id: ID.path, label: jt('team.review.pathLabel', 'Path to protect'), value: adding.value,
+        placeholder: jt('team.review.pathPlaceholder', 'A folder or a file, such as config or docs/plan.md'), maxLength: PATH_MAX, disabled: busy, dataset: { 'review-input': 'path' } });
+      modal.open({ key: 'add-path', title: jt('team.review.add', 'Add a path'), summary: jt('team.review.addTitle', 'Protect a folder or file in this project'),
+        bodyHtml: '<div class="team-modal-form">' + field + [adding.error, note].map(noteHtml).join('') + '</div>',
+        initialFocus: '#' + ID.path, submitAction: 'add',
+        actions: [{ id: 'cancel', label: jt('team.projects.cancel', 'Cancel'), disabled: busy }, { id: 'add', label: jt('team.review.addGo', 'Add'), variant: 'primary', disabled: busy }] });
+    }
+    function notify() {
+      if (disposed) return;
+      prune();
+      inNotify = true;
+      try { onChange(); } finally { inNotify = false; }
+      syncModal();
+    }
+
+    function openField() {
+      if (!mayChange() || data.paths.length >= PATHS_MAX) return;
+      adding = { value: '', error: '' };
+      note = '';
+      modalVer += 1;
+      notify();
     }
     function addPath() {
       if (!adding || !mayChange()) return;
+      if (data.paths.length >= PATHS_MAX) { adding = null; notify(); return; }
       const path = adding.value.trim();
       adding.value = path;
-      if (!path || points(path) > PATH_MAX || /[\r\n\p{Zl}\p{Zp}]/u.test(path)) adding.error = errorText({ reason: 'team_protected_path_invalid' });
-      else if (data.paths.some((p) => p.toLowerCase() === path.toLowerCase())) adding.error = jt('team.review.duplicate', '{path} is already protected.', { path: column.clean(path, PATH_MAX) });
+      if (!path || points(path) > PATH_MAX || /[\r\n\p{Zl}\p{Zp}]/u.test(path)) { adding.error = errorText({ reason: 'team_protected_path_invalid' }); note = ''; }
+      else if (data.paths.some((p) => p.toLowerCase() === path.toLowerCase())) { adding.error = jt('team.review.duplicate', '{path} is already protected.', { path: column.clean(path, PATH_MAX) }); note = ''; }
       else {
         adding.error = '';
-        void save({ protected_paths: data.paths.concat(path) }, ADD, (ok) => { if (ok) adding = null; });
+        void save({ protected_paths: data.paths.concat(path) }, '', (ok) => { if (ok) { adding = null; note = ''; } modalVer += 1; });
         return;
       }
-      onChange();
+      modalVer += 1;
+      syncModal();
     }
 
     function onClick(event) {
@@ -287,8 +327,6 @@
       if (!mayChange()) return true;
       switch (target.dataset.projectAction) {
         case 'review-add': if (data.paths.length < PATHS_MAX) openField(); break;
-        case 'review-add-go': addPath(); break;
-        case 'review-add-cancel': closeField(); break;
         case 'review-remove': {
           const at = Number(target.dataset.reviewIndex);
           if (Number.isInteger(at) && at >= 0 && at < data.paths.length) void save({ protected_paths: data.paths.filter((_p, i) => i !== at) }, ADD);
@@ -309,11 +347,6 @@
     function onKeydown(event) {
       const target = event.target;
       if (!target || !target.closest) return false;
-      if (target.id === ID.path && adding) {
-        if (event.key === 'Enter') { event.preventDefault(); addPath(); return true; }
-        if (event.key === 'Escape' || event.key === 'Esc') { event.preventDefault(); closeField(); return true; }
-        return false;
-      }
       // The arrow keys move through the two modes and choose, as the control does; it is answered here so that the choice is saved.
       const option = target.closest('[data-review-mode] .inv-segmented-option');
       const next = { ArrowRight: 1, ArrowDown: 1, End: 1, ArrowLeft: 0, ArrowUp: 0, Home: 0 }[event.key];
@@ -337,8 +370,8 @@
 
     void read();
     const refresh = () => { if (own) rd.invalidate(ids, ['settings']); return read(); };
-    return { html, modelHtml, filesHtml, onClick, onInput, onKeydown, onChange: onSelect, refresh, count: () => (data ? data.paths.length : null),
-      mode: () => (data ? data.mode : error ? '' : null), dispose() { disposed = true; data = null; adding = null; error = ''; note = ''; } };
+    return { html, modelHtml, filesHtml, onClick, onInput, onKeydown, onChange: onSelect, refresh, sync: syncModal, count: () => (data ? data.paths.length : null),
+      mode: () => (data ? data.mode : error ? '' : null), dispose() { disposed = true; data = null; adding = null; error = ''; note = ''; modalSig = ''; modal.dispose(); } };
   }
 
   return { createReview, PATHS_MAX, PATH_MAX };

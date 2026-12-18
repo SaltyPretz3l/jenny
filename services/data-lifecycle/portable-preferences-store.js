@@ -59,6 +59,7 @@ const SHELL_CONFIG_PORTABILITY = deepFreeze({
     engineTuning: 'Advanced loop, tool and timeout caps (schema-bounded numbers).',
     compactionTuning: 'Per-model compaction ratios and the custom compaction prompt.',
     tools: 'Tool on/off switches.',
+    computerUseMaxStepsPerTurn: 'Optional per-turn Computer Use step limit (null when unlimited).',
     toolsWorktreeEnabled: 'Read mirror of tools.worktree.',
     webSearch: 'Search provider and the SearXNG URL; provider keys stay in the secure store.',
     chatUi: 'Chat zoom and the default transcript view.',

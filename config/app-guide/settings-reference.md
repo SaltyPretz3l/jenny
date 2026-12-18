@@ -1,69 +1,67 @@
 # Settings reference
 
-Open Settings with the gear icon in the title bar or Ctrl+5. A search box at the top of the left rail finds a setting by name or keyword and flashes the row. In a narrow window the rail becomes a section picker above the page. The page remembers the section you last used.
+Open Settings with the gear icon in the title bar or Ctrl+5 (Ctrl+Alt+5 from inside Workspace). A search box at the top of the left rail finds a setting by name or keyword and flashes the row. In a narrow window the rail becomes a section picker above the page. The page remembers the section you last used.
 
 Most settings save as you change them. A row that differs from its default shows a Modified tag and a Revert button. A failed save shows its reason in the row. Some rows are dependent: while the parent switch is off (for example File tools for Rich file reading) they are dimmed and keep their value.
 
 ## Sections in order
 
-The rail has six groups.
+Two overview pages sit at the top of the rail, followed by four groups: Jenny, App, Work and System.
 
-### Model and tools
+### Overview
 
-- Readiness: a status board with a count badge. It tells you whether chat has a model, whether first-run setup is complete, whether file tools have a folder, whether Force local inference is healthy, and whether the memory manager is ready, with buttons that jump to the page that fixes each.
-- Models: the model library, GGUF folders, the image engine, the NInfer card, Troubleshooting for Ollama, Load model at startup, and Cloud models (Sign in with ChatGPT, Codex CLI, Show ChatGPT models in Composer). See setup-and-engines.
-- Offline: Force local inference. It confines model requests to the selected local engine and shows whether the local model is ready. It does not block network tools, extensions, updates or downloads.
-- Tools: the workspace folder line (with a Choose button), then the groups below.
-  - Permissions: Safety mode (Normal, Strict, Paranoid), Default run mode, Pause Auto when you are away, Auto-approval limit.
-  - Approval rules: what Always allow has saved, with Remove.
-  - Files and documents: File tools, Rich file reading, Image and PDF page reads, PDF reading add-on.
-  - Web: Web tools and the search provider.
-  - Computer: Let chats use the computer (on by default; each chat still turns Computer on itself), the Stop key (Ctrl+Alt+Shift+F12, shown and not changeable, with a note when another program holds it) and Your programs (programs with no Start menu entry, with Add program, rename and Remove). Windows only; the group is greyed out elsewhere. See tools-overview.
-  - Code and commands: Terminal commands, Run commands in a sandbox, Python execution, Code intelligence, Worktree tools, Delegated research.
+- Readiness: a status board with a count badge showing whether chat has a model, setup is complete, file tools have a folder, Force local inference is healthy and memory is ready, plus Setup with Resume setup (or Open setup once complete).
+- Changed settings: every setting that differs from its default, with a count badge in the rail and revert controls.
+
+### Jenny
+
+- Models: Running now, Library, Engines and providers (Ollama, managed llama-server, NInfer, OpenAI-compatible servers, Cloud providers with API keys, Sign in with ChatGPT, Codex CLI), and Local use (Force local inference, which blocks cloud models, downloads, Team and Remote Control, plus Load model at startup). See setup-and-engines.
+- Permissions: How much Jenny asks (Default run mode: Ask, Auto or Plan; Safety mode: Normal, Strict or Paranoid), While Auto runs (Pause Auto when you are away: 5 min to 2 hours or Never; Auto-approval limit: default 250, max 500), File access (per-project read-only access to specific files or folders outside the project), and Saved rules (Always allow rules with Remove). See run-modes-and-approvals.
+- Tools: the Workspace folder line, then Files and documents (File tools, Rich file reading, Data file queries, Image and PDF page reads, PDF reading add-on), Web (Web tools, search provider), Computer (Let chats use the computer, Stop key Ctrl+Alt+Shift+F12, Your programs; Windows only), and Code and commands (Terminal commands, Run commands in a sandbox, Where commands run, Python execution, Code intelligence, Worktree tools, Delegated research). See tools-overview.
+- Extensions: Skills (user/project switches, per-skill toggles, automatic skill index) and MCP connections. See skills-and-mcp.
+- Memory: the Memory page, Forgotten fold (permanently erased after 30 days) and History fold, notes files, and the four How Jenny remembers switches. See memory-and-personality.
+- Personality: Name, Voice, Personality note and About you.
+
+### App
+
+- General: Language and text (interface language, 24-hour clock, Check spelling as you type), You (optional local profile name stored on this device; no account needed), Quick capture (Home quick-capture mode and Ctrl+Shift+Space), and Machine status (Show machine load in the title bar, Show performance in the session rail, GPU memory warnings).
+- Appearance: Theme (Theme bundle, Palette - Slate is the default for new profiles, including Aurora and Midnight), Text (Typography, Text size, Overall app zoom), Effects (Background effect including Aurora Ridge, Holographic typing border, Startup animation), and Reset Appearance.
+- Chat: Layout (Chat width: Narrow, Standard or Wide; Transcript view; Team chat density when in a team), Side panel (Open the artifact panel when an artifact arrives, Show before and after pictures of page changes, Drawing instructions: Short, Full or Mermaid), Long chats (Automatic summarization, Summary guidance), This chat (per-chat Personality and notes, Use memory in this chat, Don't remember this chat), Dictation (push-to-talk / hands-free model), and Jenny chat (model preferences and While you are away digests).
+- Editor: Font size, Default tab size, Render whitespace, Column rulers, Word wrap, Minimap, Line numbers, Format on save, Trim trailing whitespace on save, Insert final newline on save, Auto-save files.
+- Notifications: General (Desktop notifications, Only when Jenny is in the background, Play sound), Notify me when (a reply is ready, a run fails, Jenny needs permission, Jenny asks a question or a plan is ready, a reminder is due, Jenny finishes a check or an update), Content (Show the first line of the reply or message), and Quiet hours (silences Jenny chat desktop notifications and away digests). Your own Stop never notifies.
 
 ### Work
 
 - Projects: your projects, with New project from folder, Open as Workspace, Change folder, Rename, Reveal folder and Delete. See chats-and-projects.
+- Team: host or join settings, Project storage, Export this team and Delete team and files (shown when the team flag is on). See team and team-collaboration.
+- Remote Control: Use Jenny from your phone (default off), Tailscale / custom HTTPS / Home Wi-Fi, Your phones (up to 5 paired devices), Keep Jenny running when I close the window, Alerts on your phone / webhook, and Advanced port. See remote-control.
 - Usage: tokens, speed and outcomes for retained turns, kept on this device. It reads "no recorded turns" until you have chatted.
-
-### Context and memory
-
-- Context: What is sent: History scope, Personality and notes, Approved memories. Summaries: Automatic summarization and an optional Summary guidance box that steers what a summary emphasizes.
-- Memory: the memory page and the four How Jenny remembers switches. See memory-and-personality.
-- Personality: Name, Voice, Personality note, About you.
-
-### App
-
-- Appearance: Theme and palette (Theme bundle, Palette), Typography and text (Typography, Text size), Chat layout (Chat width, Transcript view, Open the artifact panel when an artifact arrives), Background (Effect), Language and a 24-hour clock, Check spelling as you type, Show performance in the session rail, GPU memory warnings, and further rows such as Overall app zoom, Startup animation, Holographic typing border and Show machine load in the title bar. Reset appearance restores the defaults.
-- Editor: Font size, Default tab size, Render whitespace, Column rulers, Word wrap, Minimap, Line numbers, Format on save, Trim trailing whitespace on save, Insert final newline on save, Auto-save files.
-- Home: Quick-capture mode (append a timestamped line or replace the note) and the Ctrl+Shift+Space quick-capture shortcut while Jenny is focused. The Jenny chat row can be shown or hidden here.
-- Notifications: Desktop notifications, Only when Jenny is in the background, Play sound, Show the first line of the reply, and which events notify: a reply is ready, a run fails, Jenny needs permission, Jenny asks a question or a plan is ready, a reminder is due. Your own Stop never notifies.
 
 ### System
 
-- Extensions: skill folders and MCP connections. See skills-and-mcp.
-- Profile, data and updates: Local profile (an optional profile name stored on this device; Jenny runs without an account), Setup (Run setup again), Data and removal (create a verified archive, restore, Uninstall Jenny), About and Updates (version, Check for Updates, and on Windows the Command-line tool row with Add to PATH), and Remove Jenny.
-
-### Developer
-
-- Limits and budgets: how long and how much Jenny may do. Groups are One reply, Timeouts, Helpers, Running at once, and a closed "Rarely needed" fold. Each limit may have separate Local and Cloud values, a revert control and quick-pick values. "Reset this page" restores the defaults in two steps. Most people never need this page.
+- Data & privacy: Your data (folder sizes with click to open), Backup and restore (create a verified encrypted or plain archive, restore), Copy a conversation, and Remove Jenny (uninstall assistant).
+- About: This copy of Jenny (version, software disclosure, Check for Updates, and the Command-line tool row with Add to PATH on Windows) and Built with (open-source credits).
+- Limits: expert engine and runtime limits (One reply, Timeouts, Helpers, Running at once, Runtime limits, and a closed Rarely needed fold). Each limit may have separate Local and Cloud values and a revert control. Reset this page restores defaults in two steps. Most people never need this page.
 
 ## The settings people ask about most
 
-- Which model is running, or switch it: the model pill in the composer, or Use on a row of Settings > Models.
-- How much Jenny asks before acting: Settings > Tools > Permissions, or the run-mode chip for one chat.
-- Turn on terminal commands, web search or Python: Settings > Tools > Code and commands or Web.
-- Why file tools do nothing: the workspace folder line at the top of Settings > Tools.
-- Make memory more or less active: Settings > Memory > How Jenny remembers.
-- Keep everything on this computer: Settings > Offline > Force local inference.
-- Make the text larger: Settings > Appearance > Text size, or Ctrl + and Ctrl - to zoom the window.
-- Change how Jenny draws diagrams, or go back to Mermaid: Settings > Chat > Drawing instructions (Short, Full or Mermaid). See drawing.
-- Run first-run setup again: Settings > Profile, data and updates > Setup > Run setup again.
-- Back up or remove your data: Settings > Profile, data and updates > Data and removal.
+- Which model is running, or switch it: the model pill in the composer, or Use on a row of Settings > Jenny > Models.
+- How much Jenny asks before acting: Settings > Jenny > Permissions, or the run-mode chip for one chat.
+- Turn on or off terminal commands, web search, data file queries or Python: Settings > Jenny > Tools.
+- Allow Jenny to read a file or folder outside a project: Settings > Jenny > Permissions > File access.
+- Why file tools do nothing: the Workspace folder line at the top of Settings > Jenny > Tools.
+- Make memory more or less active: Settings > Jenny > Memory > How Jenny remembers, or Settings > App > Chat > This chat for one chat.
+- Keep everything on this computer: Settings > Jenny > Models > Local use > Force local inference.
+- Make the text larger: Settings > App > Appearance > Text size, or Ctrl+ plus and Ctrl+ minus to zoom the window.
+- Change how Jenny draws diagrams, or go back to Mermaid: Settings > App > Chat > Drawing instructions (Short, Full or Mermaid). See drawing.
+- Turn on away digests or quiet hours: Settings > App > Chat > Jenny chat > While you are away, and Settings > App > Notifications > Quiet hours.
+- Use Jenny from your phone: Settings > Work > Remote Control.
+- Resume or reopen first-run setup: Settings > Readiness > Setup.
+- Back up or remove your data: Settings > System > Data & privacy.
 
 ## Settings Jenny can change
 
-In the Jenny chat you can ask Jenny to change a few settings for you. She reads them with settings_get and changes them with settings_change. Each change shows a card with the old and new value, and nothing changes until you approve it. Up to five settings can change in one card, all or none. Jenny can change these:
+In the Jenny chat you can ask Jenny to change a few settings for you. She reads them with settings_get and changes them with settings_change. Each change shows a card with the old and new value, and nothing changes until you approve it (except in Full auto). Up to five settings can change in one card, all or none. Jenny can change these:
 
 - Time and language: the 24-hour clock, the interface language.
 - Chats: the default run mode (Ask, Plan or Propose), the default transcript view.
@@ -77,4 +75,4 @@ Jenny never changes API keys, models, engines, safety settings or tool permissio
 
 ## Language and time
 
-Settings > Appearance offers many interface languages and an optional 24-hour clock. Language and direction changes need a restart; the 24-hour setting updates times at once. Translations are model-authored, so some wording may stay in English. Arabic mirrors the layout, while code and paths stay left to right.
+Settings > App > General > Language and text offers many interface languages and an optional 24-hour clock. Language and direction changes need a restart; the 24-hour setting updates times at once. Translations are model-authored, so some wording may stay in English. Arabic mirrors the layout, while code and paths stay left to right.

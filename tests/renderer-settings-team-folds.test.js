@@ -37,7 +37,7 @@ test('summary facts that cannot be told are left out; the Joining fact names the
   assert.equal(none.q('[data-team-jump="network"]'), null, 'no Network group, no Joining fact');
 });
 
-test('a fold the person opened stays open across a store push; Stop opens its fold with the confirm', async (t) => {
+test('a fold the person opened stays open across a store push; Stop opens a modal without forcing the fold open', async (t) => {
   const h = ownerPage(t);
   await flush();
   const fold = h.q('details[data-team-fold="activity"]');
@@ -48,9 +48,10 @@ test('a fold the person opened stays open across a store push; Stop opens its fo
   assert.equal(h.q('details[data-team-fold="activity"]').open, true);
   assert.equal(h.q('details[data-team-fold="delete"]').open, false);
   h.click('[data-team-group="ownership"] [data-team-action="stop"]');
-  assert.match(h.q('details[data-team-fold="ownership"]').textContent, /Everyone else in the team is disconnected now/);
-  assert.equal(h.q('details[data-team-fold="ownership"]').open, true);
-  h.click('[data-team-action="confirm-cancel"]');
+  assert.equal(h.q('.team-set-confirm'), null);
+  assert.match(h.modal('[role="dialog"]').textContent, /Everyone else in the team is disconnected now/);
+  assert.equal(h.q('details[data-team-fold="ownership"]').open, false);
+  h.modal('[data-step-modal-action="cancel"]').click();
   assert.equal(h.sent('hostStop').length, 0);
 });
 
@@ -73,23 +74,24 @@ test('a summary fact focuses its group heading; a group in a closed fold opens f
   assert.equal(h.window.document.activeElement.id, 'teamGroup-activity');
 });
 
-// Team polish (C9): a fold is forced open only where a confirm or note first shows, then follows the person's toggle.
-test('a fold the person closes stays closed while its confirm is still shown, and opens again for a new one', async (t) => {
+// Team polish (C9): a fold is forced open only where a note first shows, then follows the person's toggle.
+test('a fold the person closes stays closed while its note is still shown, and opens again for a new one', async (t) => {
   const h = ownerPage(t);
   await flush();
-  h.click('[data-team-group="ownership"] [data-team-action="stop"]');
-  const fold = () => h.q('details[data-team-fold="ownership"]');
-  assert.equal(fold().open, true, 'forced open where the confirm first shows');
+  h.click('[data-team-group="join"] [data-team-action="join"]');
+  const fold = () => h.q('details[data-team-fold="join"]');
+  assert.equal(fold().open, true, 'forced open where the note first shows');
   fold().open = false;
   fold().dispatchEvent(new h.window.Event('toggle'));
   h.listeners.state({ teams: [snapshot({ team_name: 'Studio 2' })] });
   await flush();
-  assert.match(fold().textContent, /Everyone else in the team is disconnected now/, 'the confirm is still there');
+  assert.ok(fold().querySelector('.team-set-note'), 'the note is still there');
   assert.equal(fold().open, false, 'the redraw does not open it again');
-  h.click('[data-team-action="confirm-cancel"]');
+  h.section._live.errors.join = '';
+  h.listeners.state({ teams: [snapshot({ team_name: 'Studio 3' })] });
   await flush();
-  h.click('[data-team-group="ownership"] [data-team-action="stop"]');
-  assert.equal(fold().open, true, 'a new confirm opens it again');
+  h.click('[data-team-group="join"] [data-team-action="join"]');
+  assert.equal(fold().open, true, 'a new note opens it again');
 });
 
 test('Hand over ownership jumps to People', async (t) => {
@@ -112,10 +114,10 @@ test('the stop-sharing question is cleared when sharing is no longer serving', a
   await flush();
   h.click('#teamShareGpu');
   await flush();
-  assert.ok(h.q('[data-team-action="share-after"]'), 'the question is open while a request runs');
+  assert.ok(h.modal('[data-step-modal-action="share-after"]'), 'the question is open while a request runs');
   h.listeners.state({ teams: [memberTeam({ label: 'Tower' })], sharing: sharing('idle'), pools: {} });
   await flush();
-  assert.equal(h.q('[data-team-action="share-after"]'), null, 'the request ended: nothing to ask');
+  assert.equal(h.modal(), null, 'the request ended: nothing to ask');
 });
 
 // A team project's page (renderer-team-project-page.js) draws its folds and its summary line with these two builders.

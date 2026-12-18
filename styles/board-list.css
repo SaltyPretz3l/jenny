@@ -1,0 +1,255 @@
+/* The Boards sidebar column (spec BOARD_SIDEBAR_PANEL_SPEC_2026-12-16; row 150 / 151).
+ * Loaded lazily right after styles/board.css via renderer-board-script-manifest.js. Three-band flex layout
+ * inside [data-wb-view="boards"]: sticky project switcher, scrolling board list (plus admin deleted boards),
+ * and pinned bottom footer. Directions are logical; tokens come from foundation.css. */
+
+.board-workbench .wb-view-host[data-wb-view="boards"]:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  container-type: inline-size;
+  container-name: boardlist;
+}
+
+.board-list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: 0;
+}
+
+.board-list__top {
+  flex: none;
+  padding: var(--space-3) var(--space-4);
+  border-block-end: 1px solid var(--line);
+}
+
+.board-list__project {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-footnote);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.board-list__project:has(> .board-list__project-button) {
+  padding: 0;
+}
+
+.board-list__project-button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-2);
+  align-items: center;
+  width: 100%;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--rail-item-radius);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.board-list__project-button:hover,
+.board-list__project-button[aria-expanded="true"] {
+  background: var(--rail-hover-bg);
+}
+
+.board-list__project-button:focus-visible,
+.board-row-action:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
+.board-list__project-name {
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.board-list__chevron {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  color: var(--text-muted);
+}
+
+.board-list__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-3) var(--space-4);
+}
+
+.board-list__empty,
+.board-list__empty-wrap,
+.board-list__error {
+  padding: var(--space-4);
+}
+
+.board-list__empty-wrap,
+.board-list__error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.board-list__empty-wrap[hidden],
+.board-list__error[hidden],
+.board-list__deleted-slot:empty,
+.board-list__footer:empty {
+  display: none;
+}
+
+.board-list__empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.board-list__error p {
+  margin: 0;
+  color: var(--text-danger-soft);
+  font-size: var(--font-size-footnote);
+  line-height: 1.45;
+}
+
+.board-list__deleted-slot .board-team-deleted {
+  margin-block: var(--space-6) var(--space-2);
+}
+
+.board-list__footer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-4) var(--space-6);
+  border-block-start: 1px solid var(--line);
+}
+
+.board-list__foot {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  line-height: 1.4;
+}
+
+.board-row .session-row__open {
+  padding-inline-end: var(--space-4);
+}
+
+.board-row:has(.board-row__time) .session-row__open {
+  padding-inline-end: calc(var(--space-5) + var(--font-size-caption) * 4.6);
+}
+
+.board-row:is(:hover, :focus-within, :has([aria-expanded="true"])) .session-row__open {
+  padding-inline-end: calc(var(--space-2) + 32px);
+}
+
+.board-row .session-row__title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-row__time {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: var(--space-4);
+  transform: translateY(-50%);
+  max-inline-size: calc(var(--font-size-caption) * 4.6);
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.board-row:is(:hover, :focus-within, :has([aria-expanded="true"])) .board-row__time {
+  opacity: 0;
+}
+
+/* Single row-menu button: non-clickable while hidden, focusable by keyboard. */
+.board-row-actions {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: var(--space-1);
+  height: var(--session-row-height);
+  display: flex;
+  align-items: center;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.board-row:is(:hover, :focus-within, :has([aria-expanded="true"])) .board-row-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.board-row-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--rail-item-radius);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.board-row-action:is(:hover, :focus-visible, [aria-expanded="true"]):not(:disabled) {
+  background: var(--rail-hover-bg);
+  color: var(--text-primary);
+}
+
+.board-row-action:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.board-row-action svg {
+  width: 14px;
+  height: 14px;
+}
+
+.board-row-error {
+  margin: var(--space-1) var(--space-4) 0;
+  color: var(--state-danger, var(--text-secondary));
+  font-size: var(--font-size-caption);
+  line-height: 1.4;
+}
+
+@container boardlist (max-width: 229px) {
+  .board-row__time { display: none; }
+  .board-row:has(.board-row__time) .session-row__open { padding-inline-end: var(--space-4); }
+  .board-row:is(:hover, :focus-within, :has([aria-expanded="true"])) .session-row__open { padding-inline-end: calc(var(--space-2) + 32px); }
+}
+
+@media (hover: none) {
+  .board-row__time { display: none; }
+  .board-row .session-row__open,
+  .board-row:has(.board-row__time) .session-row__open { padding-inline-end: calc(var(--space-2) + 32px); }
+  .board-row-actions { opacity: 1; pointer-events: auto; }
+}
+
+/* Kept after @container and @media (hover: none) so inline rename keeps the full row at every width and on touch. */
+.board-row:has(.inv-inline-title-editor) .session-row__open {
+  padding-inline-end: var(--space-4);
+}
+
+.board-row:has(.inv-inline-title-editor) :is(.board-row-actions, .board-row__time) {
+  display: none;
+}
+
+@media (forced-colors: active) {
+  .board-row.active .board-row__time,
+  .board-row.active .board-row-action { color: HighlightText; }
+  .board-list__project-button:focus-visible,
+  .board-row-action:focus-visible { outline: 2px solid Highlight; }
+}

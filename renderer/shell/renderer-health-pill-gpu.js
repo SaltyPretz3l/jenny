@@ -506,7 +506,7 @@
       if (action === 'unload-llama') {
         const alias = helperAlias;
         if (!alias) return true;
-        call = () => modelActions().unloadCloudLlama(bridge.llamaServer, alias);
+        call = () => modelActions().unloadCloudLlama(bridge, alias);
         failure = jt('healthPill.engine.unloadFailed', 'Could not unload the model.');
       } else if (action === 'unload-model') {
         call = callable(models, 'unload');
@@ -531,8 +531,43 @@
     };
   }
 
+  // Row 203 C2: merge pushed backend.onStatus lifecycle fields into the pill's
+  // snapshot so normal startup transitions paint without invoking getJennyStatus().
+  function mergeBackendStatusSnapshot(prevSnapshot, backendStatus) {
+    if (!backendStatus || typeof backendStatus !== 'object') return null;
+    const phase = stringUtils.normalizeString(backendStatus.phase).toLowerCase();
+    if (!phase) return null;
+    const prevRuntime = isObject(prevSnapshot?.runtime) ? prevSnapshot.runtime : {};
+    const prevLifecycle = isObject(prevRuntime.lifecycle) ? prevRuntime.lifecycle : {};
+    const modelState = stringUtils.normalizeString(backendStatus.model_state || backendStatus.modelState).toLowerCase();
+    const acquisition = backendStatus.model_acquisition || backendStatus.modelAcquisition || prevLifecycle.model_acquisition || null;
+    const nextLifecycle = {
+      ...prevLifecycle,
+      state: phase === 'failed' ? 'error' : phase,
+      phase,
+      detail: stringUtils.normalizeString(backendStatus.detail) || prevLifecycle.detail || '',
+      startup_ms: Number.isFinite(Number(backendStatus.startupMs)) ? Number(backendStatus.startupMs) : prevLifecycle.startup_ms,
+      ...(modelState ? { model_state: modelState } : (prevLifecycle.model_state ? { model_state: prevLifecycle.model_state } : {})),
+      ...(acquisition ? { model_acquisition: acquisition } : {}),
+      ...(backendStatus.requested_model ? { requested_model: backendStatus.requested_model } : {}),
+    };
+    const snapshot = {
+      ...(isObject(prevSnapshot) ? prevSnapshot : {}),
+      runtime: {
+        ...prevRuntime,
+        lifecycle: nextLifecycle,
+        ...(backendStatus.engine ? { engine: backendStatus.engine } : {}),
+        ...(backendStatus.model ? { model: backendStatus.model } : {}),
+        ...(typeof backendStatus.model_loaded === 'boolean' ? { model_loaded: backendStatus.model_loaded } : {}),
+        ...(backendStatus.chromium_sandbox ? { chromium_sandbox: backendStatus.chromium_sandbox } : {}),
+      },
+    };
+    const isFailure = phase === 'failed' || phase === 'error' || phase === 'model_unavailable' || modelState === 'unavailable';
+    return { snapshot, isFailure };
+  }
+
   return {
     HOST_SESSION_ID, ACTION_HIDE, TONES, safeBasename, stateLine, describeGpu, buildGpuSection, gpuSignature, createGpuFeed,
-    nameSignal, describeEngine, createEngineFacts,
+    nameSignal, describeEngine, createEngineFacts, mergeBackendStatusSnapshot,
   };
 });

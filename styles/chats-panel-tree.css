@@ -104,7 +104,7 @@
   block-size: 18px;
   padding-block: 0;
   padding-inline: var(--space-3);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-xs);
   background: var(--rail-hover-bg);
   color: var(--text-secondary);
   font-size: var(--font-size-caption);

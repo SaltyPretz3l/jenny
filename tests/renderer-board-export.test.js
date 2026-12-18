@@ -205,8 +205,24 @@ function pageHarness(t, { transfer = true, importText = null, importExtra = null
     window, doc, source, calls, toasts, saved, answers,
     row: (name) => [...doc.querySelectorAll('[data-board-id]')].find((el) => el.getAttribute('data-board-name') === name),
     names: () => [...doc.querySelectorAll('[data-board-id] .session-row__title-text')].map((el) => el.textContent),
-    importButton: () => doc.querySelector('[data-board-list] .board-list__new [data-board-action="import"]'),
-    menuItems: () => [...doc.querySelectorAll('.inv-context-menu [role="menuitem"]')],
+    importButton: () => {
+      const inline = doc.querySelector('[data-board-action="import"]');
+      if (inline) return inline;
+      const stack = doc.querySelector('[data-wb-view="boards"]').closest('[data-wb-stack]');
+      stack.querySelector('[data-wb-action="more"]').click();
+      return doc.querySelector('.inv-context-menu [data-value="import"]');
+    },
+    openRowMenu: (name) => {
+      const row = [...doc.querySelectorAll('[data-board-id]')].find((el) => el.getAttribute('data-board-name') === name);
+      row.querySelector('[data-board-action="menu"]').click();
+      return doc.querySelector('.inv-context-menu');
+    },
+    openExportSub: (name) => {
+      const row = [...doc.querySelectorAll('[data-board-id]')].find((el) => el.getAttribute('data-board-name') === name);
+      row.querySelector('[data-board-action="menu"]').click();
+      doc.querySelector('.inv-context-menu [data-value="export"]').click();
+    },
+    menuItems: () => [...[...doc.querySelectorAll('.inv-context-menu')].at(-1).querySelectorAll('[role="menuitem"]')],
     async start() {
       const page = createBoardPage({ container: doc.getElementById('boardView'), windowRef: window, storage: window.localStorage,
         getProjectSwitcher: async () => switcher, showToast: (message, options) => toasts.push({ message, ...options }) });
@@ -222,12 +238,12 @@ test('each board row has an Export icon button whose menu offers the six formats
   const h = pageHarness(t);
   await h.source.create({ projectId: PROJECT, name: 'Plan' });
   await h.start();
-  const button = h.row('Plan').querySelector('[data-board-action="export"]');
-  assert.ok(button, 'the Export control');
-  assert.equal(button.getAttribute('aria-label'), 'Export Plan');
-  assert.equal(button.title, 'Export Plan');
+  const button = h.row('Plan').querySelector('[data-board-action="menu"]');
+  assert.ok(button, 'the row menu control');
+  assert.equal(button.getAttribute('aria-label'), 'More actions for Plan');
+  assert.equal(button.title, 'More actions');
   assert.equal(button.disabled, false);
-  button.click();
+  h.openExportSub('Plan');
   await flush();
   assert.deepEqual(h.menuItems().map((item) => item.textContent), ['Picture (PNG)', 'Drawing (SVG)', 'Excalidraw file', 'Outline (Markdown)', 'JSON Canvas file (.canvas)', 'Jenny board file (.jennyboard)']);
   h.menuItems()[5].click();
@@ -236,13 +252,13 @@ test('each board row has an Export icon button whose menu offers the six formats
   assert.equal(h.toasts.at(-1).message, 'Saved as Plan.jennyboard.');
   h.answers.exportFile = { ok: false, reason: 'cancelled' };
   const before = h.toasts.length;
-  button.click();
+  h.openExportSub('Plan');
   await flush();
   h.menuItems()[5].click();
   await flush();
   assert.equal(h.toasts.length, before, 'a closed dialog says nothing');
   h.answers.exportFile = { ok: true, name: 'x.jennyboard', missingPictures: 2 };
-  button.click();
+  h.openExportSub('Plan');
   await flush();
   h.menuItems()[5].click();
   await flush();
@@ -254,9 +270,8 @@ test('the Markdown, SVG, Excalidraw and JSON Canvas exports are built in the pag
   const board = (await h.source.create({ projectId: PROJECT, name: 'Plan' })).board;
   await h.source.apply({ boardId: board.id, batch: { batch_id: 'b1', board_id: board.id, ops: [{ op: 'card.add', card: { id: uid(5), kind: 'note', data: { text: 'Hello' } } }] } });
   await h.start();
-  const button = h.row('Plan').querySelector('[data-board-action="export"]');
   for (const [index, ext, format] of [[3, 'md', 'markdown'], [1, 'svg', 'plain'], [2, 'excalidraw', 'plain'], [4, 'canvas', 'plain']]) {
-    button.click();
+    h.openExportSub('Plan');
     await flush();
     h.menuItems()[index].click();
     await flush();
@@ -286,7 +301,7 @@ test('Import board sits beside New board, opens the imported board, and says so;
   button.click();
   await flush();
   assert.deepEqual(h.calls.filter(([name]) => name === 'importFile').map(([, request]) => request), [{ projectId: PROJECT }]);
-  assert.deepEqual(h.names(), ['Plan', 'From afar']);
+  assert.deepEqual(h.names(), ['From afar', 'Plan']);
   assert.equal(h.doc.querySelector('[data-board-id].active').getAttribute('data-board-name'), 'From afar', 'the imported board is open');
   assert.equal(h.toasts.at(-1).message, 'Board imported.');
 
@@ -316,16 +331,16 @@ test('an older bridge without the two calls: Export and Import are disabled with
   const importButton = h.importButton();
   assert.ok(importButton, 'still there');
   assert.equal(importButton.disabled, true);
-  assert.match(importButton.title, /not available/);
-  const exportButton = h.row('Plan').querySelector('[data-board-action="export"]');
-  assert.equal(exportButton.disabled, false, 'the five page-built exports still work');
-  exportButton.click();
+  assert.match(importButton.textContent, /not available/);
+  h.openExportSub('Plan');
   await flush();
   assert.equal(h.menuItems().at(-1).disabled, true, 'the .jennyboard file needs the newer bridge');
+  h.doc.body.click();
   h.window.jennyShell.dialog = undefined;
   h.source.create({ projectId: PROJECT, name: 'Second' });
   await flush();
-  const second = h.row('Second').querySelector('[data-board-action="export"]');
-  assert.equal(second.disabled, true);
-  assert.match(second.title, /not available/);
+  h.openRowMenu('Second');
+  const exportItem = h.doc.querySelector('.inv-context-menu [data-value="export"]');
+  assert.equal(exportItem.disabled, true);
+  assert.match(exportItem.textContent, /not available/);
 });

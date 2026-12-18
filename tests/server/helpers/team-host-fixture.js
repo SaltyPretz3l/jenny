@@ -18,6 +18,7 @@ const { MemberStore } = require('../../../server/team/member-store');
 const { startTeamHost } = require('../../../server/team/team-main');
 const { keyPairFromSeed } = require('../../../server/team/ids');
 const { LOCAL_COMMAND } = require('../../../server/team/member-schema');
+const { AttachmentAssetStore } = require('../../../services/attachment-asset-store');
 const { RuntimeLaneAdmission } = require('../../../services/session-runtime/lanes');
 
 const HOST_SEED = crypto.createHash('sha256').update('team-startup-host-seed').digest();
@@ -127,6 +128,9 @@ function createTeamHostFixture(t, { keySource = 'secret_file', writeKey = true, 
       const dir = path.join(root, `backend-${backends.length}`);
       fs.mkdirSync(dir, { recursive: true });
       const backend = new BackendHarness(dir);
+      backend.attachmentAssetStore = new AttachmentAssetStore({
+        rootDir: path.join(options.userDataPath || dir, 'attachments'), nativeImage: null,
+      });
       backend.sidecarManager = { process: null };
       backend.sessionRuntime = { lanes: new RuntimeLaneAdmission() };
       backend.currentStatus = { effective_context_length: null };

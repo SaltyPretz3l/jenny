@@ -149,10 +149,26 @@ def test_generate_returns_message_on_success() -> None:
 
 
 def test_generate_disables_thinking_for_background_call() -> None:
-    """Background classifier calls must send an explicit think:false so a
-    thinking-capable model cannot burn its 16k thinking headroom holding the
-    single Ollama slot (2026-07-17 splash-suggestions RCA; same class)."""
+    """Background classifier calls must disable thinking ("none") so a
+    thinking-capable model cannot burn its 220-token budget reasoning or hit
+    a thinking-budget cap; codex-cli rejects "none" so "low" is its floor."""
     container = _make_brain_container("feat: x")
+    container.stack.config = SimpleNamespace(
+        feature_flags={},
+        engine_type="openai-compatible",
+        model="qwen4-35b-a3b-ud-q4_k_xl",
+    )
+    generate_commit_message(container, "diff --git a/x b/x", logging.getLogger("test"))
+    assert container.stack.engine.generate.call_args.kwargs["reasoning_effort"] == "none"
+
+
+def test_generate_uses_low_effort_floor_for_codex_cli() -> None:
+    container = _make_brain_container("feat: x")
+    container.stack.config = SimpleNamespace(
+        feature_flags={},
+        engine_type="codex-cli",
+        model="gpt-5-codex",
+    )
     generate_commit_message(container, "diff --git a/x b/x", logging.getLogger("test"))
     assert container.stack.engine.generate.call_args.kwargs["reasoning_effort"] == "low"
 

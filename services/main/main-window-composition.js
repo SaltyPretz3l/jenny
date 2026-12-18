@@ -141,12 +141,13 @@ function createMainWindowWithDeps({
       revealInactive: revealWindowInactive,
       revealMaximized: initialWindowState.isMaximized === true,
       emitStartupAuditMark,
-      logReady: (source, activeWindow) => {
+      logReady: (source, activeWindow, meta) => {
         log('INFO', 'window.ready', {
           source,
           width: activeWindow.getBounds().width,
           height: activeWindow.getBounds().height,
           startupMs: getStartupElapsedMs(),
+          ...(meta && Number.isFinite(meta.revealTimeoutDelayMs) ? { revealTimeoutDelayMs: meta.revealTimeoutDelayMs } : {}),
         });
       },
       logLoadFailure: ({ code, description, validatedURL, isMainFrame }) => {

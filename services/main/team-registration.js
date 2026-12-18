@@ -46,7 +46,7 @@ const { resolveOpenAICompatibleApiUrl } = require('../backend/managed-sidecar-co
 const { isTeamModelId, liveTeamSelection } = require('../backend/team-engine-models');
 const { clearModelListCaches } = require('../backend/backend-model-list');
 const { isBackendRuntimeReady } = require('../backend/backend-observed-status');
-const { TEAM_DIR, TEAM_DIR_NAME } = require('./team-data-probe');
+const { TEAM_DIR, TEAM_DIR_NAME, hasHostData } = require('./team-data-probe');
 
 function noop() {}
 
@@ -237,11 +237,44 @@ function registerTeam(ipcMainLike, {
     return host;
   }
 
+  // Row 203 C2: answer `hostStatus` without loading services/team/host/ when no host
+  // config, member store, or old-host directory exists on disk. Unknown/unreadable disk
+  // state returns true from hasHostData and falls through to getHost() (fail open to full check).
+  function absentHostStatus() {
+    const plat = hostOptions.platform || process.platform;
+    let packaged;
+    if (typeof hostOptions.isPackaged === 'function') {
+      packaged = hostOptions.isPackaged() !== false;
+    } else {
+      try { packaged = require('electron')?.app?.isPackaged !== false; } catch { packaged = true; }
+    }
+    const desktopHosting = plat === 'win32' || (plat === 'linux' && !packaged);
+    let forceLocal = true;
+    if (typeof readOfflineMode === 'function') {
+      try { forceLocal = readOfflineMode() !== 'disabled'; } catch { forceLocal = true; }
+    }
+    const nowFn = typeof hostOptions.now === 'function' ? hostOptions.now : Date.now;
+    return {
+      ok: true,
+      host: {
+        state: 'stopped', team_id: null, team_name: null, deployed: false, reason: null, since: nowFn(),
+        reach: null, direct_port: null, internet: null, internet_draft: null, autostart: false, key: null,
+        old_teams: [], operation: null, owner: null, desktop_hosting: desktopHosting, pool_context_cap: null,
+        pairing: null, firewall: null,
+        ...(forceLocal ? { force_local: true } : {}),
+      },
+    };
+  }
+
   const handlers = {};
   for (const methodPath of teamMethods()) {
     const method = methodPath.slice('team.'.length);
     if (HOST_METHOD.test(method)) {
       handlers[methodPath] = (event, payload) => {
+        if (disposed) return { ok: false, error: { code: 'invalid_request', reason: 'team_disposed' } };
+        if (method === 'hostStatus' && !host && (payload === undefined || payload === null) && !hasHostData(userDataPath)) {
+          return absentHostStatus();
+        }
         const active = getHost();
         if (!active) return { ok: false, error: { code: 'invalid_request', reason: 'team_disposed' } };
         // The asking window: a backup picked for Restore is kept per window and dropped when it goes.

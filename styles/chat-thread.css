@@ -148,6 +148,9 @@
   padding-block: var(--chat-thread-offset) var(--composer-safe-offset);
   padding-inline-start: var(--chat-sprite-rail-offset);
   padding-inline-end: 0;
+  /* Re-resolve on the column so breakpoint overrides of --chat-sprite-rail-offset
+     keep the sprite and thread toggles centered in the rail gutter. */
+  --_dot-offset: calc(var(--chat-sprite-rail-offset) / 2);
 }
 
 /* Generate the scrim only while data-widget-modifier is present on the chat effect gutter;
@@ -206,7 +209,7 @@
   --thread-dot-hit-size: 24px;
   --thread-node-gap: 14px;
   --thread-holo-scale: 1;
-  --_dot-offset: 10px;
+  --_dot-offset: calc(var(--chat-sprite-rail-offset) / 2);
 }
 
 :root[data-thread-style="subtle"] {
@@ -406,7 +409,7 @@
 }
 
 .chat-entry.artifact-source-highlight {
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--accent) 6%, var(--mat-work-bg));
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent),

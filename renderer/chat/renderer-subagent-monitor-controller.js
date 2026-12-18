@@ -16,22 +16,12 @@
   const REHOST_EVENT = 'subagent-monitor:rehost';
   const DEFAULT_PANEL_ID = 'artifactReviewPanel';
 
-  // One monitor controller per chat pane. Two pages, at every width: the tree
-  // (a delegation's children) and one child's drill-in. In Chat the monitor
-  // is rail mode `subagents` of the artifact review panel: this controller
-  // never writes into the panel, it hands its markup to the panel rail
-  // (renderer-subagent-rail.js) when the panel asks (a pull). In the Workspace
-  // IDE dock there is no artifact panel, so the pane's in-stage aside hosts
-  // the same markup.
+  // One monitor controller per chat pane (tree + child drill-in), hosted in the panel rail or IDE dock aside.
   function createSubagentMonitorController(options = {}) {
     const state = options.state || {};
     const documentRef = options.documentRef || (typeof document !== 'undefined' ? document : null);
     const windowRef = options.windowRef || documentRef?.defaultView || globalThis;
-    // Split view W3-2: one monitor per chat pane. The pane hands its own
-    // in-stage aside (never looked up by id here: a pane without one must not
-    // take pane 0's), its session accessor, and `ownsTrigger`, which keeps the
-    // document-level listeners to its own [data-subagent-open] triggers.
-    // Omitted, the monitor reads the focused session and owns every trigger.
+    // Split view: one monitor per pane; omitted reads the focused session and owns every trigger.
     const inspector = options.inspector || null;
     // `idSuffix` keeps a second pane's ids (its title's, the disclosures') unique.
     const idSuffix = String(options.idSuffix || '');
@@ -46,8 +36,7 @@
       : () => String(state.currentSessionId || '');
     const ownsTrigger = typeof options.ownsTrigger === 'function' ? options.ownsTrigger : () => true;
     const appendClientLog = typeof options.appendClientLog === 'function' ? options.appendClientLog : () => {};
-    // ensure builds the rail through the bridge hook when no surface exists yet;
-    // the built rail is kept so later lookups never depend on it being published.
+    // Ensure builds the rail on first need and caches it.
     let ensuredRail = null;
     const resolveRail = (ensure = false) => {
       const known = options.rail || windowRef.rendererSubagentRailHost || ensuredRail;
@@ -67,14 +56,30 @@
     let elapsedTimer = null;
     let lastSignature = '';
     let cachedParts = null;
-    // The last model that had children. A delegation whose steps and report
-    // both fail to reach the messages keeps this on screen instead of closing.
+    // Last model that had children; kept visible if a delegation's report never arrives.
     let lastModel = null;
     let lastAsideHtml = '';
     let lastDockStage = null;
     let hadResponseSelection = false;
-    // Children whose drill-in shows the Transcript instead of the Overview.
+    let offControls = null;
     const transcriptKeys = new Set();
+
+    const controls = () => windowRef.rendererSubagentControls || null;
+    function subscribeControls() {
+      const ctrl = controls();
+      if (offControls || typeof ctrl?.onChange !== 'function') return;
+      ctrl.bind?.({ windowRef, state });
+      offControls = ctrl.onChange(() => { if (!disposed && openKey) render({ force: true }); });
+    }
+    function ensureControlsLoaded() {
+      subscribeControls();
+      if (controls() || !windowRef.jennyShell?.subagentControl) return;
+      windowRef.scriptLoaderUtils?.ensureScript?.({
+        src: 'renderer/chat/renderer-subagent-controls.js',
+        isReady: () => Boolean(controls()),
+        log: appendClientLog,
+      })?.then?.((ok) => { if (ok && !disposed) { subscribeControls(); if (openKey) render({ force: true }); } }, () => {});
+    }
 
     function currentMessages() {
       return getMessages(readSessionId().trim()) || [];
@@ -90,8 +95,7 @@
       return Boolean(inspector?.closest?.('#ideChatDock'));
     }
 
-    // The artifact panel shows only in the Chat view: opening its rail from
-    // another view would force a view switch (openArtifactRail).
+    // The artifact panel shows only in the Chat view.
     function chatViewActive() {
       const view = state.ui?.activeView;
       return view == null || view === 'chat';
@@ -119,29 +123,23 @@
 
     function viewModel(now = Date.now()) {
       const carry = lastModel && lastModel.key === openKey ? lastModel.children : undefined;
-      return modelUtils.buildMonitorFromMessages?.(
-        currentMessages(), openKey, selectedKey, now, carry
-      ) || null;
+      const model = modelUtils.buildMonitorFromMessages?.(currentMessages(), openKey, selectedKey, now, carry) || null;
+      return model && controls()?.overlayModel ? controls().overlayModel(model, readSessionId().trim()) : model;
     }
 
-    // Elapsed seconds are left out on purpose: the tick updates the live
-    // elapsed text in place, and a repaint per second would drop focus and
-    // scroll position.
     function signature(model) {
       if (!model) return '';
       return JSON.stringify({ page, hosted, transcript: [...transcriptKeys], model: modelUtils.signatureState(model) });
     }
 
-    // The markup for the current state; unchanged state returns the SAME
-    // strings, which lets the panel rail skip the write entirely.
+    // Cached markup; unchanged state returns the same strings so the rail skips writes.
     function compute(now) {
       let model = viewModel(now);
       if (model?.childCount) {
         lastModel = model;
       } else if (lastModel && lastModel.key === openKey && readSessionId().trim() === openSessionId
         && (lastModel.terminal || lastModel.detailsUnavailable)) {
-        // Once shown, the panel stays: the messages lost the children (the
-        // live steps are not persisted), but the delegation did not vanish.
+        // Messages lost the children (live steps are not persisted), keep last model.
         model = lastModel;
       } else {
         return null;
@@ -213,8 +211,7 @@
       return computed.changed || renderOptions.force === true;
     }
 
-    // Puts the monitor on the host this pane's stage calls for. A refused
-    // panel open (the panel could not show) degrades to the in-stage aside.
+    // Attaches to the panel rail or falls back to the in-stage aside.
     function attachHost() {
       const snapshot = { key: openKey, page, selectedKey, manualSelection, origin };
       hosted = '';
@@ -259,6 +256,7 @@
         return false;
       }
       openSessionId = readSessionId().trim();
+      ensureControlsLoaded();
       openSource = openOptions.origin || 'chat';
       selectedKey = model.selectedKey;
       // One child: straight to its drill-in. Several: the tree lands first.
@@ -279,57 +277,35 @@
     }
 
     function resetState() {
-      openKey = '';
-      openSessionId = '';
-      selectedKey = '';
-      manualSelection = false;
-      page = 'tree';
-      hosted = '';
-      lastSignature = '';
-      cachedParts = null;
-      lastModel = null;
+      openKey = ''; openSessionId = ''; selectedKey = ''; manualSelection = false;
+      page = 'tree'; hosted = ''; lastSignature = ''; cachedParts = null; lastModel = null;
       transcriptKeys.clear();
     }
 
     function close(closeOptions = {}) {
-      const wasOpen = Boolean(openKey);
-      const wasKey = openKey;
-      const wasPanel = hosted === 'panel';
-      const restoreFocus = closeOptions.restoreFocus !== false && origin !== null;
-      const openedFrom = origin;
-      resetState();
-      clearAside();
-      syncOriginExpanded(false);
-      clearElapsedTick();
-      origin = null;
+      const wasOpen = Boolean(openKey); const wasKey = openKey; const wasPanel = hosted === 'panel';
+      const restoreFocus = closeOptions.restoreFocus !== false && origin !== null; const openedFrom = origin;
+      resetState(); clearAside(); syncOriginExpanded(false); clearElapsedTick(); origin = null;
       if (wasPanel) resolveRail()?.close?.({ handle });
       if (restoreFocus) {
-        // The panel restore may have re-rendered the timeline: focus the card's live node.
         const card = ownTriggers().find((trigger) => trigger.getAttribute('data-subagent-open') === wasKey) || openedFrom;
-        card?.focus?.();
+        const target = card?.isConnected ? card : documentRef?.querySelector?.('[data-chat-node="chatInput"], #chatInput');
+        target?.focus?.();
       }
       return wasOpen || Boolean(inspector);
     }
 
-    // The panel rail ended the record (another mode, a hidden panel, another
-    // pane's open, a session switch): reset, restore nothing, focus nothing.
+    // Rail ended the record; reset without restoring focus.
     function released() {
-      resetState();
-      clearAside();
-      syncOriginExpanded(false);
-      clearElapsedTick();
-      origin = null;
+      resetState(); clearAside(); syncOriginExpanded(false); clearElapsedTick(); origin = null;
     }
 
-    // The stage moved between Chat and the IDE dock (explicit call from the
-    // dock move / view switch, or the `subagent-monitor:rehost` window event).
+    // Stage moved between Chat and the IDE dock.
     function rehost() {
       if (disposed || !openKey || !hosted) return false;
       lastDockStage = isDockStage();
       if (!lastDockStage && !chatViewActive()) {
-        // The stage left the dock while another view is up (the dock closed
-        // in the IDE): no host can show the monitor, and opening the panel's
-        // rail would force the Chat view. Close and put the prefs back.
+        // Stage left the dock while another view is up: close without switching to Chat.
         close({ restoreFocus: false });
         return true;
       }
@@ -367,9 +343,7 @@
       return true;
     }
 
-    // The switch's keyboard path: the inventory control moves and announces the change.
-    // The Overview | Transcript switch: the inventory's own handlers turn its
-    // clicks and arrow keys into this event.
+    // The Overview | Transcript switch event from the inventory control.
     function handleViewChange(event) {
       const group = event.target?.closest?.('[data-subagent-view]');
       if (group && contentRoot()?.contains?.(group)) showView(group.getAttribute('data-subagent-view'), event.detail?.value === 'transcript');
@@ -424,6 +398,19 @@
         back();
         return;
       }
+      const stopTrigger = event.target?.closest?.('[data-subagent-stop]');
+      if (stopTrigger) {
+        event.preventDefault();
+        const announce = (msg) => { const el = contentRoot()?.querySelector?.('[data-subagent-announce]'); if (el) el.textContent = msg; };
+        if (stopTrigger.getAttribute('aria-disabled') === 'true') {
+          announce(stopTrigger.getAttribute('title') || '');
+          return;
+        }
+        const selected = viewModel()?.selected;
+        if (selected && controls()?.stopHelper) void controls().stopHelper(selected, readSessionId().trim(), { announce, rerender: () => render({ force: true }) });
+        return;
+      }
+      if (controls()?.handleMonitorClick?.(event, { child: viewModel()?.selected, sessionId: readSessionId().trim(), rootEl: contentRoot(), announce: (m) => { const el = contentRoot()?.querySelector?.('[data-subagent-announce]'); if (el) el.textContent = m; }, rerender: () => render({ force: true }) })) return;
       // A transcript call's output "Show more" (the chat's own detail body).
       const clamp = event.target?.closest?.('[data-tool-detail-toggle]');
       if (clamp) { event.preventDefault(); globalThis.rendererToolDetailBody?.toggleDetailClamp?.(clamp); return; }
@@ -448,10 +435,16 @@
       const inside = hosted === 'panel' || rootEl.contains?.(event.target);
       if (!inside) return;
       if (event.key === 'Escape') {
+        if (event.isComposing) return;
         event.preventDefault();
-        close();
+        if (openSource === 'runs' && hosted === 'panel' && typeof resolveRail()?.backToRuns === 'function') {
+          resolveRail().backToRuns();
+        } else {
+          close();
+        }
         return;
       }
+      if (controls()?.handleMonitorKeydown?.(event, { child: viewModel()?.selected, sessionId: readSessionId().trim(), rootEl, announce: (m) => { const el = rootEl?.querySelector?.('[data-subagent-announce]'); if (el) el.textContent = m; }, rerender: () => render({ force: true }) })) return;
       if (event.ctrlKey || event.metaKey || isEditable(event.target)) return;
       // The view switch moves with its own arrows (inv-segmented-change), not "back".
       if (event.target?.closest?.('[data-subagent-view]')) return;
@@ -497,6 +490,9 @@
     function handleDocumentKeydown(event) {
       if (hosted === 'dock') handleKeydown(event);
     }
+    function handleDocumentInput(event) {
+      if (openKey && contentRoot()?.contains?.(event.target)) controls()?.handleMonitorInput?.(event, viewModel()?.selected);
+    }
 
     function applyLiveElapsed(model) {
       const rootEl = contentRoot();
@@ -536,7 +532,7 @@
           const key = trigger.getAttribute('data-subagent-open');
           return modelUtils.buildMonitorFromMessages?.(currentMessages(), key)?.terminal === false;
         });
-      if (hasActive) elapsedTimer = windowRef.setTimeout(refreshElapsed, 1000);
+      if (hasActive) { ensureControlsLoaded(); elapsedTimer = windowRef.setTimeout(refreshElapsed, 1000); }
     }
 
     function clearElapsedTick() {
@@ -571,10 +567,12 @@
       if (!documentRef || disposed) return;
       documentRef.addEventListener('click', handleDocumentClick);
       documentRef.addEventListener('keydown', handleDocumentKeydown);
+      documentRef.addEventListener('input', handleDocumentInput);
       documentRef.addEventListener('visibilitychange', handleVisibilityChange);
       documentRef.addEventListener('selectionchange', handleSelectionChange);
       documentRef.addEventListener('inv-segmented-change', handleViewChange);
       windowRef.addEventListener?.(REHOST_EVENT, rehost);
+      subscribeControls();
       lastDockStage = isDockStage();
       reconcile();
     }
@@ -583,8 +581,10 @@
       if (disposed) return;
       close({ restoreFocus: false });
       disposed = true;
+      if (typeof offControls === 'function') { try { offControls(); } catch { /* ignore */ } offControls = null; }
       documentRef?.removeEventListener?.('click', handleDocumentClick);
       documentRef?.removeEventListener?.('keydown', handleDocumentKeydown);
+      documentRef?.removeEventListener?.('input', handleDocumentInput);
       documentRef?.removeEventListener?.('visibilitychange', handleVisibilityChange);
       documentRef?.removeEventListener?.('selectionchange', handleSelectionChange);
       documentRef?.removeEventListener?.('inv-segmented-change', handleViewChange);

@@ -128,7 +128,7 @@ const out = (m, seq, text, call = CALL) => m.event('team_exec_output', { call_id
 const paint = (m) => { m.advance(100); m.frame(); };
 const live = (m) => m.q('[data-conv-region="live"]');
 const label = (m) => (live(m).querySelector('.team-live-line__label') || { textContent: '' }).textContent;
-const stopBtn = (m) => live(m).querySelector('.team-live-line .team-icon-btn');
+const stopBtn = (m) => live(m).querySelector('[data-project-action="stop"]');
 const click = (m, el) => el.dispatchEvent(new m.window.MouseEvent('click', { bubbles: true, cancelable: true }));
 
 async function running(t, { tool = RUN, pending = [], messages = [ask(), useMsg(tool)] } = {}) {
@@ -175,7 +175,7 @@ test('the output line appears with the first chunk, is replaced in place, and ne
   paint(m);
   const line = live(m).querySelector('.team-live-out');
   assert.equal(line.textContent, 'PASS tests/a.test.js');
-  assert.equal(line.previousElementSibling.className, 'team-live-line', 'directly under the live line');
+  assert.ok(line.previousElementSibling.classList.contains('team-turn-line--live'), 'directly under the compact live heading');
   out(m, 2, '<b>PASS</b> tests/b.test.js\n');
   paint(m);
   const again = live(m).querySelectorAll('.team-live-out');
@@ -291,4 +291,62 @@ test('the output listener goes with the conversation', async (t) => {
   assert.doesNotThrow(() => out(m, 2, 'after\n'));
   assert.equal(m.timers.size, 0, 'and none is armed by output that comes after');
   assert.equal(m.conv.resources().frame, false);
+});
+
+// ------------------------------------------------------------------ Slice 3B: Copy output button & right-click menu
+
+test('live output pane renders Copy output button with Copied feedback and clears its timer on dispose', async (t) => {
+  const m = await running(t);
+  const copied = [];
+  m.window.jennyShell = { clipboard: { writeText: (text) => { copied.push(text); return Promise.resolve(); } } };
+  out(m, 1, 'PASS a\nPASS b\n');
+  paint(m);
+  click(m, details(m));
+  const btn = pane(m).querySelector('[data-live-output-action="copy"]');
+  assert.ok(btn, 'inline Copy output button renders');
+  assert.equal(btn.textContent.trim(), 'Copy output');
+  click(m, btn);
+  await flush();
+  assert.deepEqual(copied, ['PASS a\nPASS b\n']);
+  assert.equal(btn.textContent, 'Copied');
+  assert.equal(btn.getAttribute('data-copy-status'), 'copied');
+  m.conv.dispose();
+  assert.equal(m.timers.size, 0, 'dispose clears the Copied feedback timer');
+});
+
+test('right-clicking live output opens inventoryContextMenu with Copy selection, Copy output, and Copy command', async (t) => {
+  const menus = [];
+  const copied = [];
+  const savedMenu = globalThis.inventoryContextMenu;
+  globalThis.inventoryContextMenu = { show: (opts) => menus.push(opts) };
+  t.after(() => { if (savedMenu === undefined) delete globalThis.inventoryContextMenu; else globalThis.inventoryContextMenu = savedMenu; });
+  const m = await running(t);
+  m.window.jennyShell = { clipboard: { writeText: (text) => { copied.push(text); return Promise.resolve(); } } };
+  out(m, 1, 'PASS a\nPASS b\n');
+  paint(m);
+  click(m, details(m));
+  const pre = pane(m).querySelector('.tool-live-output-text');
+  pre.dispatchEvent(new m.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 40 }));
+  assert.equal(menus.length, 1);
+  assert.deepEqual(menus[0].items.map((i) => i.value), ['copy-output', 'copy-command']);
+  menus[0].items.find((i) => i.value === 'copy-command').action();
+  await flush();
+  assert.equal(copied[0], 'npm test');
+  menus[0].items.find((i) => i.value === 'copy-output').action();
+  await flush();
+  assert.equal(copied[1], 'PASS a\nPASS b\n');
+
+  const range = m.window.document.createRange();
+  range.selectNodeContents(pre.firstChild);
+  const sel = m.window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  pre.dispatchEvent(new m.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 35, clientY: 45 }));
+  assert.equal(menus.length, 2);
+  assert.deepEqual(menus[1].items.map((i) => i.value), ['copy-selection', 'copy-output', 'copy-command']);
+  menus[1].items.find((i) => i.value === 'copy-selection').action();
+  await flush();
+  assert.equal(copied[2], 'PASS a\nPASS b');
+  m.conv.dispose();
+  assert.equal(m.timers.size, 0);
 });

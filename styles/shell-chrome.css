@@ -424,7 +424,7 @@
   padding: 1px var(--space-6);
   margin-inline-end: var(--space-6);
   border: 1px solid var(--state-warning);
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
   color: var(--state-warning);
   font-size: var(--font-size-xs);
   font-weight: 500;

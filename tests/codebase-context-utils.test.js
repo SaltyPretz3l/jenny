@@ -561,4 +561,21 @@ describe('getCodebaseContext — credential files (row 214 S3)', () => {
       removeTempDir(dir);
     }
   });
+
+  test('row 214 S7: a directory link inside the project pointing at .ssh is never read', async () => {
+    const { linkDirectory } = require('./helpers/platform-skips');
+    const dir = makeTempDir('sensitive-link');
+    const link = path.join(dir, 'shortcut');
+    try {
+      writeFile(dir, '.ssh/notes.txt', 'const zephyrquartz_ssh = "hunter2-ssh-link";\n');
+      writeFile(dir, 'src/ok.js', 'const zephyrquartz_ok = 1;\n');
+      linkDirectory(path.join(dir, '.ssh'), link);
+      const result = await getCodebaseContext(dir, 'zephyrquartz_ssh zephyrquartz_ok');
+      assert.ok(result && result.includes('src/ok.js:1'), result);
+      assert.ok(!result.includes('hunter2-ssh-link'), `linked .ssh file leaked:\n${result}`);
+    } finally {
+      try { fs.unlinkSync(link); } catch { try { fs.rmdirSync(link); } catch { /* ignore */ } }
+      removeTempDir(dir);
+    }
+  });
 });

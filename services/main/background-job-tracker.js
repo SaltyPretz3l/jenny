@@ -27,6 +27,7 @@ const { MAX_OUTPUT_LINES, MAX_OUTPUT_CHARS, readJobOutput, readLiveOutput } = re
 const { createServingWatcher, listRunningSessionJobs } = require('./background-job-serving'); // row 176: loopback address that answers a probe
 
 const { BACKGROUND_JOB_ID_PATTERN: JOB_ID_PATTERN } = require('../backend/chat-stream-background-jobs'); // shell_background.py's uuid4().hex[:12]; anything else is refused before a path join (WIDE-011)
+const { isForegroundJobId } = require('./foreground-command-tracker');
 // Mirrors sidecar shell_background_status.MAX_STATUS_FILE_BYTES: bounds the read before JSON.parse so an
 // oversized/hostile status file cannot force an unbounded in-memory parse on the Electron side either.
 const MAX_STATUS_FILE_BYTES = 262_144;
@@ -114,6 +115,7 @@ function createBackgroundJobTracker({
   let pollTimer = null;
   let disposed = false;
   let registrationSeq = 0;
+  let foregroundTracker = null;
   const servingWatcher = createServingWatcher({
     probeImpl: probePortImpl, readLiveOutputImpl, nowImpl, log,
     onChange: (job) => { if (!disposed) emitChanged([job.sessionId]); },
@@ -156,7 +158,7 @@ function createBackgroundJobTracker({
 
   function getState() {
     return {
-      jobs: Array.from(jobs.values()).filter(isVisible).map(snapshotJob),
+      jobs: [...(foregroundTracker ? foregroundTracker.listPromoted() : []), ...Array.from(jobs.values()).filter(isVisible).map(snapshotJob)],
       generatedAt: new Date(nowImpl()).toISOString(),
     };
   }
@@ -455,6 +457,7 @@ function createBackgroundJobTracker({
 
   async function killJob(jobId) {
     const normalizedJobId = String(jobId || '').trim();
+    if (foregroundTracker && isForegroundJobId(normalizedJobId)) return foregroundTracker.stopCommand(normalizedJobId);
     const job = JOB_ID_PATTERN.test(normalizedJobId) ? jobs.get(normalizedJobId) : null;
     if (!job) {
       return { ok: false, reason: 'unknown_job' };
@@ -511,10 +514,7 @@ function createBackgroundJobTracker({
 
   function getSessionJobs(sessionId) {
     const wanted = String(sessionId || '').trim();
-    return Array.from(jobs.values())
-      .filter((job) => job.sessionId === wanted && isVisible(job))
-      .sort(newestFirst('startedAtMs'))
-      .map(snapshotJob);
+    return [...(foregroundTracker ? foregroundTracker.listPromoted(wanted) : []), ...Array.from(jobs.values()).filter((job) => job.sessionId === wanted && isVisible(job)).sort(newestFirst('startedAtMs')).map(snapshotJob)];
   }
 
   // Read-only: a chat's finished jobs with the root captured at registration, so deleting the chat can remove their output.
@@ -525,6 +525,7 @@ function createBackgroundJobTracker({
   // exists); both files are workspace-writable, so no path is ever taken from them.
   function readOutput(jobId) {
     const normalizedJobId = String(jobId || '').trim();
+    if (foregroundTracker && isForegroundJobId(normalizedJobId)) return foregroundTracker.readOutput(normalizedJobId);
     const job = JOB_ID_PATTERN.test(normalizedJobId) ? jobs.get(normalizedJobId) : null;
     if (!job || !isVisible(job)) {
       return { ok: false, reason: 'not_found' };
@@ -558,18 +559,10 @@ function createBackgroundJobTracker({
     return { ok: true, restored: restored.filter((job) => jobs.has(job.jobId)).length };
   }
 
-  function dispose() {
-    disposed = true;
-    stopPolling();
-    servingWatcher.dispose();
-    jobs.clear();
-    changeListeners.clear();
-    settleListeners.clear();
-  }
+  function dispose() { disposed = true; stopPolling(); servingWatcher.dispose(); foregroundTracker?.dispose?.(); jobs.clear(); changeListeners.clear(); settleListeners.clear(); }
 
   return {
-    registerJob,
-    killJob,
+    registerJob, attachForegroundTracker: (t) => { foregroundTracker = t || null; }, notifyForegroundChanged: (sids) => { if (!disposed) emitChanged(sids); }, killJob,
     getState,
     getSessionJobs,
     getRunningSessionJobs: (sessionId) => listRunningSessionJobs(jobs, sessionId, lookupStartTime),

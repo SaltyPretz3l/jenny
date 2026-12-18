@@ -441,3 +441,149 @@ test('isChangesPush matches only a changes push for this team and project; the h
     [false, false, false, false, false]);
   assert.deepEqual([mod.SNAPSHOT_PROJECT_MAX_BYTES, mod.SNAPSHOT_KEEP_FILE_MAX_BYTES], [512 * 1024 * 1024, 32 * 1024 * 1024]);
 });
+
+test('Team change diff uses shared two-gutter viewer with word marks, gap labels, created-file plain mode, and never invokes revert on open', async (t) => {
+  const edited = change(6, { path: 'src/greet.js', status: 'modified' });
+  const hunks = [
+    { oldStart: 2, oldLines: 2, newStart: 2, newLines: 2, lines: [' const a = 1;', '-const msg = "hello";', '+const msg = "world";'] },
+    { oldStart: 12, oldLines: 1, newStart: 12, newLines: 1, lines: ['+const b = 2;'] },
+  ];
+  const m = mount(t, { answers: { projectChangesList: (p) => (p.snapshot_id ? one(edited, { diff: { status: 'modified', hunks } }) : page([edited])) } });
+  m.pane.show();
+  await flush();
+  await open(m, snap(6));
+  const body = m.el.querySelector('.file-diff-body[role="list"]');
+  assert.ok(body, 'shared file-diff-body carries role="list"');
+  assert.equal(body.querySelector('.diff-hunk-header'), null, 'no decorative @@ headers');
+  assert.equal(body.querySelector('.diff-line-remove .diff-marker').textContent, '−');
+  assert.equal(body.querySelector('.diff-line-remove mark.diff-word').textContent, 'hello');
+  assert.equal(body.querySelector('.diff-line-add mark.diff-word').textContent, 'world');
+  assert.equal(body.querySelectorAll('.diff-line-context .diff-gutter').length, 2, 'two gutters on context lines');
+  assert.match(body.querySelector('.diff-gap-label').textContent, /8 unmodified lines/);
+  assert.equal(m.sent('projectChangeRevert').length, 0, 'opening a diff never invokes revert');
+
+  const created = change(7, { path: 'src/new.js', status: 'created' });
+  const mNew = mount(t, { answers: { projectChangesList: (p) => (p.snapshot_id ? one(created, { diff: { status: 'created', hunks: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 1, lines: ['+export const x = 1;'] }] } }) : page([created])) } });
+  mNew.pane.show();
+  await flush();
+  await open(mNew, snap(7));
+  assert.ok(mNew.el.querySelector('.file-diff-body--new-file'), 'confirmed created file uses plain-code treatment');
+});
+
+// ------------------------------------------------------------ Slice 3B: filter, row menu, diff code actions & find
+
+test('filename filter appears when >0 snapshots, filters rows by path, and Escape clears it', async (t) => {
+  const m = mount(t, { answers: { projectChangesList: two() } });
+  m.pane.show();
+  await flush();
+  const input = m.el.querySelector('[data-changes-filter]');
+  assert.ok(input, 'filter input renders when snapshots exist');
+  input.value = 'notes';
+  input.dispatchEvent(new m.win.Event('input', { bubbles: true }));
+  assert.deepEqual(m.rows().map((r) => r.dataset.snapshotId), [snap(7)]);
+  input.value = 'nonexistent';
+  input.dispatchEvent(new m.win.Event('input', { bubbles: true }));
+  assert.equal(m.rows().length, 0);
+  assert.match(m.text('.team-change__note'), /No matching file changes/);
+  input.dispatchEvent(new m.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  assert.equal(input.value, '');
+  assert.equal(m.rows().length, 2, 'Escape clears filter and restores rows');
+
+  const empty = mount(t, { answers: { projectChangesList: page([]) } });
+  empty.pane.show();
+  await flush();
+  assert.equal(empty.el.querySelector('[data-changes-filter]'), null, 'no filter input when 0 snapshots');
+});
+
+test('snapshot rows open context menu on right-click and Shift+F10 with Open diff, Open in Files, Copy path, Copy diff', async (t) => {
+  const menus = [];
+  const copied = [];
+  const previews = [];
+  const savedMenu = globalThis.inventoryContextMenu;
+  globalThis.inventoryContextMenu = { show: (opts) => menus.push(opts) };
+  t.after(() => { if (savedMenu === undefined) delete globalThis.inventoryContextMenu; else globalThis.inventoryContextMenu = savedMenu; });
+  const m = mount(t, { answers: { projectChangesList: (p) => (p.snapshot_id ? one(change(6)) : two()) } });
+  m.win.jennyShell = { clipboard: { writeText: (text) => { copied.push(text); return Promise.resolve(); } } };
+  m.el.addEventListener('team:file-preview', (e) => previews.push(e.detail));
+  m.pane.show();
+  await flush();
+  const row = m.rows().find((r) => r.dataset.snapshotId === snap(6));
+  row.dispatchEvent(new m.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 60 }));
+  assert.equal(menus.length, 1);
+  assert.deepEqual(menus[0].items.map((i) => i.value), ['open-diff', 'open-files', 'copy-path', 'copy-diff', 'ask-jenny']);
+  menus[0].items.find((i) => i.value === 'copy-path').action();
+  await flush();
+  assert.equal(copied[0], 'src/styles/tokens.css');
+  menus[0].items.find((i) => i.value === 'copy-diff').action();
+  await flush();
+  assert.match(copied[1], /^--- a\/src\/styles\/tokens\.css\n\+\+\+ b\/src\/styles\/tokens\.css\n@@ -1,2 \+1,3 @@\n/);
+  menus[0].items.find((i) => i.value === 'open-files').action();
+  assert.equal(previews.length, 1);
+  assert.equal(previews[0].path, 'src/styles/tokens.css');
+  row.dispatchEvent(new m.win.KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }));
+  assert.equal(menus.length, 2);
+  assert.equal(menus[1].anchorEl, row, 'Shift+F10 anchors to the row');
+  menus[1].items.find((i) => i.value === 'open-diff').action();
+  await flush();
+  assert.ok(m.el.querySelector('.file-diff-body'), 'Open diff opens the change detail');
+});
+
+test('diff detail mounts rendererPanelCodeActions and rendererPanelCodeFind and disposes cleanly on Back and dispose', async (t) => {
+  const menus = [];
+  const copied = [];
+  const savedMenu = globalThis.inventoryContextMenu;
+  globalThis.inventoryContextMenu = { show: (opts) => menus.push(opts) };
+  t.after(() => { if (savedMenu === undefined) delete globalThis.inventoryContextMenu; else globalThis.inventoryContextMenu = savedMenu; });
+  const m = mount(t, { answers: { projectChangesList: (p) => (p.snapshot_id ? one(change(6)) : two()) } });
+  m.win.jennyShell = { clipboard: { writeText: (text) => { copied.push(text); return Promise.resolve(); } } };
+  m.pane.show();
+  await flush();
+  await open(m, snap(6));
+  const diffBody = m.el.querySelector('.file-diff-body');
+  assert.ok(m.el.querySelector('.panel-code-ask'), 'panelCodeActions chip mounted');
+  diffBody.querySelector('.diff-line-add').dispatchEvent(new m.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 20 }));
+  assert.equal(menus.length, 1);
+  const copyDiffItem = menus[0].items.find((i) => i.label === 'Copy diff');
+  assert.ok(copyDiffItem, 'diff context menu exposes Copy diff');
+  await copyDiffItem.action();
+  await flush();
+  assert.match(copied[0], /\+ {2}--accent: #3b82f6;/);
+  diffBody.dispatchEvent(new m.win.KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }));
+  const findInput = m.el.querySelector('.panel-code-find-input');
+  assert.ok(findInput, 'Ctrl+F mounts panelCodeFind bar');
+  findInput.value = 'accent';
+  findInput.dispatchEvent(new m.win.Event('input', { bubbles: true }));
+  findInput.dispatchEvent(new m.win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  assert.equal(m.el.querySelector('.panel-code-find-count').textContent, '1 of 1');
+  m.act('back').click();
+  await flush();
+  assert.equal(m.el.querySelector('.panel-code-ask'), null, 'Back detaches panelCodeActions chip');
+  assert.equal(m.el.querySelector('.panel-code-find'), null, 'Back detaches panelCodeFind bar');
+});
+
+test('UI-02/UI-03: switching This chat / Project keeps the segmented switcher node intact and caches scope lists without repaint flicker', async (t) => {
+  let calls = 0;
+  const m = mount(t, { answers: { projectChangesList: (p) => { calls += 1; return p.scope === 'project' ? { ok: true, changes: [change(9, { path: 'proj.js' })], more: false } : two(); } } });
+  m.pane.show();
+  await flush();
+  assert.equal(calls, 1);
+  const segBefore = m.el.querySelector('.inv-segmented');
+  assert.ok(segBefore, 'scope segmented switcher mounted');
+  segBefore.querySelector('[data-value="project"]').click();
+  await flush();
+  assert.equal(calls, 2);
+  assert.equal(m.el.querySelector('.inv-segmented'), segBefore, 'segmented switcher DOM node is preserved in place for slide animation');
+  assert.ok(m.el.textContent.includes('proj.js'));
+  // Switching back to This chat uses cached session list with zero extra fetch or loading flash.
+  segBefore.querySelector('[data-value="session"]').click();
+  assert.equal(m.el.textContent.includes('Loading changes'), false, 'no loading flash on cached scope switch');
+  assert.equal(calls, 2, 'cached scope avoids redundant projectChangesList call');
+  assert.equal(m.el.querySelector('.inv-segmented'), segBefore, 'segmented switcher node still intact');
+  // A changes push marks the inactive project scope stale so switching back refreshes quietly without loading flash.
+  m.push({ type: 'changes', team_id: OTHER, project_id: P1, session_id: 'other_sess' });
+  await flush();
+  segBefore.querySelector('[data-value="project"]').click();
+  assert.equal(m.el.textContent.includes('Loading changes'), false, 'quiet refresh keeps cached rows visible');
+  await flush();
+  assert.equal(calls, 3, 'stale scope refreshed quietly');
+});

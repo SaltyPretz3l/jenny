@@ -29,6 +29,7 @@ def test_markup_passes(tree, capsys, content):
 
 
 @pytest.mark.parametrize("content", [
+    '<button aria-label="Close"><selectedcontent></selectedcontent><svg/></button>',
     '<button aria-label="Close">×</button>',
     '<button aria-label="Up">&#8593;</button>',
     '<button aria-label="Close">${renderIcon({ size: 12 })}</button>',

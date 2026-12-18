@@ -910,3 +910,24 @@ test('.btn danger colour holds through hover and press, and reduced motion remov
   assertDeclares(css, '.btn:active', { color: 'var(--btn-active-color)' });
   assertDeclares(css, '.btn', { transition: 'none' }, { at: 'prefers-reduced-motion: reduce' });
 });
+
+test('.inv-tooltip uses dedicated opaque surface, overlay z-index, and roomier wrap without image-viewer band-aid', () => {
+  const { loadCascade, assertDeclares } = require('./helpers/css-cascade');
+  const foundation = loadCascade({ sheets: ['styles/foundation.css'] });
+  assertDeclares(foundation, ':root', {
+    '--z-tooltip': '88',
+    '--surface-tooltip-background': /^light-dark\(/,
+  });
+  const inventory = loadCascade({ sheets: ['renderer/inventory/inventory.css'] });
+  assertDeclares(inventory, '.inv-tooltip', {
+    'z-index': 'var(--z-tooltip)',
+    'max-width': 'min(280px, calc(100vw - 16px))',
+    padding: '6px 10px',
+    'border-radius': 'var(--radius-base)',
+    background: 'var(--surface-tooltip-background)',
+    border: '1px solid var(--border-strong)',
+    'box-shadow': 'var(--shadow-elevation-2)',
+  });
+  const imageViewer = loadCascade({ sheets: ['styles/image-viewer.css'] });
+  assert.deepEqual(imageViewer.rulesMatching(/\.inv-tooltip/), [], 'image-viewer no longer needs a one-off tooltip z-index patch');
+});

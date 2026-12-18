@@ -130,7 +130,9 @@ class _ExactRun(TerminalBuilders):  # noqa: PLR0902 - one run's identity, emitte
         from sidecar.runtime.continuation_checkpoint import build_continuation_checkpoint_callback
 
         request, stack = self.request, self.stack
-        payload_externalizer = IpcPayloadExternalizer.from_config(stack.config)
+        payload_externalizer = IpcPayloadExternalizer.from_config(
+            stack.config, workspace_root=request.execution_context.root_path
+        )
         runtime_holder: list[LoopRuntime] = []
 
         def _emit(event: Any) -> None:

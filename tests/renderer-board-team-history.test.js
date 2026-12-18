@@ -61,6 +61,8 @@ const calls = (m) => m.bridge.of('boardHistory');
 const openHistory = async (m) => { historyButton(m).click(); await tick(); };
 const msg = (m) => m.q('.board-team-history__empty p').textContent;
 const take = (m, rev) => m.q(`[data-board-history-rev="${rev}"] [data-board-team-history="take"]`);
+const modals = (m) => [...m.doc.querySelectorAll('[data-step-modal] [role="dialog"][aria-modal="true"]')];
+const modalAct = (m, id) => m.doc.querySelector(`[data-step-modal] [data-step-modal-action="${id}"]`);
 const people = (extra = []) => K.members([[DOT, 'Dot'], [MAYA, 'Maya'], ...extra]);
 
 test('the History button is in the column head for a reader, a writer and an admin, disabled with its reason when no board is open', async (t) => {
@@ -203,30 +205,34 @@ test('Take back: one confirm at a time, Cancel and Escape return focus, confirmi
   const m = await mountTeam(t, { answers: { members: people(), boardHistory: listOf(...TAKE), boardRevert: () => gate.promise } });
   await openHistory(m);
   take(m, 4).click();
-  const confirms = () => m.qa('.board-team-history__log .team-set-confirm');
-  assert.equal(confirms().length, 1);
-  assert.equal(take(m, 4).closest('li').nextElementSibling, confirms()[0].parentElement, 'the next row of the list');
-  assert.equal(confirms()[0].querySelector('p').textContent, `Take back ${iso('Maya')}’s change?${CONFIRM_END}`);
-  assert.deepEqual([...confirms()[0].querySelectorAll('button')].map((b) => b.textContent.trim()), ['Take back', 'Cancel']);
+  assert.equal(modals(m).length, 1);
+  assert.equal(m.qa('.board-team-history__log .team-set-confirm, .board-team-history__confirm').length, 0, 'no inline confirm');
+  assert.ok(modals(m)[0].classList.contains('inv-step-modal--danger'));
+  assert.equal(modals(m)[0].querySelector('.inv-step-modal-summary').textContent, `Take back ${iso('Maya')}’s change?${CONFIRM_END}`);
+  assert.deepEqual([...modals(m)[0].querySelectorAll('.inv-step-modal-actions button')].map((b) => b.textContent.trim()), ['Cancel', 'Take back']);
+  assert.ok(modalAct(m, 'confirm').classList.contains('btn--danger'));
+  assert.equal(m.doc.activeElement, modalAct(m, 'cancel'), 'danger modal focuses Cancel');
   take(m, 5).click();
-  assert.equal(confirms().length, 1, 'one at a time');
-  assert.equal(confirms()[0].querySelector('p').textContent, `Take back your change?${CONFIRM_END}`);
-  m.q('[data-board-team-history="cancel"]').click();
-  assert.deepEqual([confirms().length, m.doc.activeElement], [0, take(m, 5)]);
+  assert.equal(modals(m).length, 1, 'one at a time');
+  assert.equal(modals(m)[0].querySelector('.inv-step-modal-summary').textContent, `Take back your change?${CONFIRM_END}`);
+  modalAct(m, 'cancel').click();
+  assert.deepEqual([modals(m).length, m.doc.activeElement], [0, take(m, 5)]);
   take(m, 4).click();
   key(m, m.doc.activeElement, 'Escape');
-  assert.deepEqual([confirms().length, m.doc.activeElement, historyAside(m) !== null], [0, take(m, 4), true], 'Escape closes the confirm first');
+  assert.deepEqual([modals(m).length, m.doc.activeElement, historyAside(m) !== null], [0, take(m, 4), true], 'Escape closes the confirm first');
   take(m, 4).click();
-  const go = m.q('[data-board-team-history="confirm"]');
+  const go = modalAct(m, 'confirm');
   go.click();
   go.click();
   await tick();
   assert.deepEqual(m.bridge.of('boardRevert'), [{ team_id: TEAM, project_id: PROJECT, board_id: boardId(1), rev: 4 }]);
-  assert.deepEqual([...confirms()[0].querySelectorAll('button')].map((b) => b.disabled), [true, true]);
+  assert.deepEqual([...modals(m)[0].querySelectorAll('.inv-step-modal-actions button')].map((b) => b.disabled), [true, true]);
+  key(m, modalAct(m, 'cancel'), 'Escape');
+  assert.equal(modals(m).length, 1, 'Escape blocked while revert is in flight');
   const reads = calls(m).length;
   gate.resolve({ ok: true, rev: 10, reverted: 2, skipped: 0 });
   await tick();
-  assert.deepEqual([confirms().length, calls(m).length, m.toasts.length], [0, reads + 1, 0], 'taken back: the list says it, nothing more');
+  assert.deepEqual([modals(m).length, calls(m).length, m.toasts.length], [0, reads + 1, 0], 'taken back: the list says it, nothing more');
   assert.equal(m.bridge.of('boardRevert').length, 1);
 });
 
@@ -243,13 +249,13 @@ test('Take back outcomes: partly, nothing left, and a refusal each say their sen
     await openHistory(m);
     take(m, 4).click();
     const reads = calls(m).length;
-    m.q('[data-board-team-history="confirm"]').click();
+    modalAct(m, 'confirm').click();
     await tick();
     assert.equal(m.toasts.length, 1, JSON.stringify(answer));
     if (text) assert.equal(m.toasts[0].message, text);
     assert.equal(String(m.toasts[0].message).includes('HOST WORDS'), false, 'the host words never reach the page');
     assert.equal(m.toasts[0].tone, tone);
-    assert.deepEqual([m.qa('.team-set-confirm').length, calls(m).length], [0, reads + 1]);
+    assert.deepEqual([modals(m).length, calls(m).length], [0, reads + 1]);
   }
 });
 
@@ -299,13 +305,13 @@ test('Reading: an answer for a board no longer shown is dropped, an unchanged an
   m.bridge.push('onBoard', { kind: 'applied', team_id: TEAM, project_id: PROJECT, board_id: boardId(2), applied: null });
   m.timers.fire(600);
   await tick();
-  assert.deepEqual([rows(m).length, m.qa('.team-set-confirm').length, m.doc.activeElement.getAttribute('data-board-team-history')], [3, 1, 'confirm']);
-  assert.equal(take(m, 4).closest('li').nextElementSibling.querySelector('.team-set-confirm') !== null, true);
+  assert.deepEqual([rows(m).length, modals(m).length, m.doc.activeElement.getAttribute('data-step-modal-action')], [3, 1, 'cancel']);
   m.bridge.answers.boardHistory = listOf(change(6, MAYA, at(15, 11, 30), 'change', { 'card.add': 1 }), change(5, DOT, at(15, 11, 0), 'change', { 'card.remove': 3 }));
   m.bridge.push('onBoard', { kind: 'applied', team_id: TEAM, project_id: PROJECT, board_id: boardId(2), applied: null });
   m.timers.fire(600);
   await tick();
-  assert.equal(m.qa('.team-set-confirm').length, 0, 'the row no longer exists: no confirm for it');
+  assert.equal(modals(m).length, 0, 'the row no longer exists: modal auto-closed');
+  assert.equal(m.doc.activeElement, take(m, 6), 'focus moves to a neighbor Take back button');
 });
 
 test('hostile input: every fixture as a member name and as a deleted board name is text, bounded and isolated, and makes no element', async (t) => {
@@ -377,8 +383,9 @@ test('deleted boards: an admin gets the closed toggle with the count; writers an
   assert.deepEqual([toggle.tagName, toggle.getAttribute('aria-expanded'), toggle.textContent.trim(), block.querySelector('ul')], ['BUTTON', 'false', '3 deleted boards', null]);
   assert.equal(toggle.querySelectorAll(':scope > .inv-disclosure-chevron').length, 1, 'one shared chevron, a direct child of the toggle');
   assert.equal(toggle.querySelector('svg'), null, 'no private SVG chevron');
-  assert.equal(block.nextElementSibling, m.q('[data-board-team-foot]'), 'just before the team foot line');
-  assert.equal(m.q('[data-board-list]').lastElementChild, m.q('[data-board-team-foot]'));
+  assert.equal(block.parentElement.className, 'board-list__deleted-slot', 'inside the scrolling deleted slot');
+  assert.equal(m.q('[data-board-list]').lastElementChild.tagName, 'FOOTER');
+  assert.equal(m.q('[data-board-list]').lastElementChild.lastElementChild, m.q('[data-board-team-foot]'));
   toggle.click();
   assert.equal(toggle.isConnected, false, 'the block is drawn again');
   const open = m.q('[data-board-team-deleted="toggle"]');
@@ -435,7 +442,7 @@ test('deleted boards: Restore sends boardRestore once, says so, reads again; a r
   m.q(`[data-board-deleted-id="${boardId(12)}"] button`).focus();
   m.q(`[data-board-deleted-id="${boardId(12)}"] button`).click();
   await tick();
-  assert.deepEqual([m.q('[data-board-team-deleted]'), m.doc.activeElement.getAttribute('data-board-action')], [null, 'new'], 'the block is gone: the New board button');
+  assert.deepEqual([m.q('[data-board-team-deleted]'), m.doc.activeElement.getAttribute('data-board-action') || m.doc.activeElement.getAttribute('data-wb-action')], [null, 'view:new-board'], 'the block is gone: the New board button');
   const before = m.bridge.of('boardTrash').length;
   for (let i = 0; i < 10; i += 1) m.bridge.push('onBoard', { kind: 'list_changed', team_id: TEAM, project_id: PROJECT });
   assert.equal(m.timers.pending(300), 1);
@@ -542,9 +549,11 @@ test('leaving: a collapsed column, an own project, a left team and dispose each 
   assert.deepEqual([left.m.q('[data-board-team-deleted]'), historyAside(left.m), left.m.timers.pending(600), left.m.timers.pending(300)], [null, null, 0, 0]);
   const gone = await open('admin');
   await openHistory(gone.m);
+  take(gone.m, 4).click();
+  assert.equal(modals(gone.m).length, 1);
   gone.m.bridge.push('onBoard', { kind: 'list_changed', team_id: TEAM, project_id: PROJECT });
   gone.m.bridge.push('onBoard', { kind: 'applied', team_id: TEAM, project_id: PROJECT, board_id: boardId(1), applied: null });
   assert.deepEqual([gone.m.timers.pending(300), gone.m.timers.pending(600)], [1, 1]);
   gone.m.page.dispose();
-  assert.deepEqual([historyAside(gone.m), gone.m.q('[data-board-team-deleted]'), gone.m.timers.pending(300), gone.m.timers.pending(600), gone.m.subs.size], [null, null, 0, 0, 0]);
+  assert.deepEqual([historyAside(gone.m), modals(gone.m).length, gone.m.q('[data-board-team-deleted]'), gone.m.timers.pending(300), gone.m.timers.pending(600), gone.m.subs.size], [null, 0, null, 0, 0, 0]);
 });

@@ -43,17 +43,29 @@ function partition(container) {
 }
 
 function createChatProposalStore(store) {
+  // Per-session unresolved count cache ({ count, revision }), invalidated when
+  // coordination_revision changes externally or a session disappears, so
+  // countUnresolvedAcrossProfile() avoids re-reading every session JSON from disk.
+  const unresolvedBySession = new Map();
+
   function read(sessionId) {
     const session = readRecord(store, sessionId);
-    if (!session) return { ok: false, reason: 'not_found' };
+    if (!session) {
+      unresolvedBySession.delete(String(sessionId || '').trim());
+      return { ok: false, reason: 'not_found' };
+    }
+    const id = String(sessionId || '').trim();
     const stored = session.chat_proposals;
     const frozen = isCoordinationContainerFrozen(stored);
     const container = normalizeChatProposals(frozen ? undefined : stored);
+    const records = frozen ? [] : partition(container).records;
+    const coordinationRevision = normalizeCoordinationRevision(session.coordination_revision);
+    unresolvedBySession.set(id, { count: records.filter(isUnresolved).length, revision: coordinationRevision });
     return {
       ok: true,
       session_incarnation: String(session.session_incarnation || ''),
-      coordination_revision: normalizeCoordinationRevision(session.coordination_revision),
-      records: frozen ? [] : partition(container).records,
+      coordination_revision: coordinationRevision,
+      records,
       launch_grants: frozen ? [] : partitionLaunchGrants(container.launch_grants).grants,
       coordination_receipts: partitionReceipts(session.coordination_receipts).records,
       frozen,
@@ -148,6 +160,7 @@ function createChatProposalStore(store) {
     };
     const failure = persist(id, previous, update, currentRevision);
     if (failure) return failure;
+    unresolvedBySession.set(id, { count: normalized.filter(isUnresolved).length, revision: nextRevision });
     return { ok: true, records: normalized, ...grantFields, ...receiptFields, coordination_revision: nextRevision };
   }
 
@@ -156,10 +169,23 @@ function createChatProposalStore(store) {
     let ids = [];
     if (typeof store?.getSessionIds === 'function') ids = store.getSessionIds();
     else if (typeof store?.listSessions === 'function') ids = store.listSessions().map((summary) => summary.id);
+    const idSet = new Set(ids);
+    for (const cachedId of unresolvedBySession.keys()) {
+      if (!idSet.has(cachedId)) unresolvedBySession.delete(cachedId);
+    }
     let count = 0;
     for (const id of ids) {
-      const result = read(id);
-      if (result.ok) count += result.records.filter(isUnresolved).length;
+      const summary = typeof store?.peekSessionSummary === 'function' ? store.peekSessionSummary(id) : null;
+      const summaryRev = Number.isSafeInteger(summary?.coordination_revision) ? summary.coordination_revision : null;
+      const cached = unresolvedBySession.get(id);
+      if (!cached || (summaryRev !== null && cached.revision !== summaryRev)) {
+        if (summaryRev === 0) {
+          unresolvedBySession.set(id, { count: 0, revision: 0 });
+        } else {
+          read(id);
+        }
+      }
+      count += unresolvedBySession.get(id)?.count || 0;
     }
     return count;
   }

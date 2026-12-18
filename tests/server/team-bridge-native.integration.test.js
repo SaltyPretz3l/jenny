@@ -39,6 +39,7 @@ function builtBinary() {
 }
 
 const { binaryPath, skip } = builtBinary();
+if (process.env.JENNY_REQUIRE_TEAM_BRIDGE === '1' && skip) throw new Error(skip);
 const OPTIONS = { skip, timeout: 60_000 };
 
 const seedOf = (byte) => Uint8Array.from({ length: 32 }, (_, i) => (byte * 7 + i) & 0xff);

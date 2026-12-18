@@ -409,3 +409,139 @@ test('a clicked anchor keeps its tooltip away until the pointer leaves it (audit
   document.getElementById('scroller').dispatchEvent(new Event('scroll'));
   assert.equal(tooltipVisible(document), false, 'a scroll drops the unpinned tooltip');
 });
+
+test('child mouseenter/mouseleave inside a button never resets the timer or flickers an open tooltip (F3, F6)', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const dom = new JSDOM(
+    '<button id="btn" title="Copy"><span class="wrap"><span class="inner"><svg><g><path id="deep" /></g></svg></span></span></button>'
+  );
+  const { document, MouseEvent } = dom.window;
+  const btn = document.getElementById('btn');
+  const deep = document.getElementById('deep');
+  t.after(() => {
+    Tooltip.hide({ force: true });
+    dom.window.close();
+  });
+  Tooltip.initTooltipHandlers(document);
+
+  /* Deep SVG path (> 4 hops) finds the button and arms the 400 ms timer. */
+  deep.dispatchEvent(new MouseEvent('mouseenter'));
+  t.mock.timers.tick(250);
+  /* Moving onto/off a child node must not reset the pending timer. */
+  deep.dispatchEvent(new MouseEvent('mouseleave'));
+  btn.querySelector('.inner').dispatchEvent(new MouseEvent('mouseenter'));
+  t.mock.timers.tick(200);
+  assert.equal(tooltipVisible(document), true, 'tooltip appeared without timer reset');
+  assert.equal(document.getElementById('inv-tooltip-singleton').textContent, 'Copy');
+
+  /* Leaving a child while still inside the button must not hide the tooltip. */
+  deep.dispatchEvent(new MouseEvent('mouseleave'));
+  assert.equal(tooltipVisible(document), true, 'still inside button');
+
+  /* Leaving the button itself hides it. */
+  btn.dispatchEvent(new MouseEvent('mouseleave'));
+  assert.equal(tooltipVisible(document), false);
+});
+
+test('toolbar hover warm-up switches immediately within 350 ms and resets after cooling down (F5, D3 A)', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const dom = new JSDOM('<button id="a" title="Session">A</button><button id="b" title="Artifacts">B</button><button id="c" title="Changes">C</button>');
+  const { document, MouseEvent } = dom.window;
+  const a = document.getElementById('a');
+  const b = document.getElementById('b');
+  const c = document.getElementById('c');
+  t.after(() => {
+    Tooltip.hide({ force: true });
+    dom.window.close();
+  });
+  Tooltip.initTooltipHandlers(document);
+
+  /* First hover waits the full 400 ms. */
+  a.dispatchEvent(new MouseEvent('mouseenter'));
+  t.mock.timers.tick(300);
+  assert.equal(tooltipVisible(document), false);
+  t.mock.timers.tick(150);
+  assert.equal(tooltipVisible(document), true);
+  assert.equal(document.getElementById('inv-tooltip-singleton').textContent, 'Session');
+
+  /* Moving to a neighbouring icon within 350 ms shows immediately. */
+  a.dispatchEvent(new MouseEvent('mouseleave'));
+  t.mock.timers.tick(100);
+  b.dispatchEvent(new MouseEvent('mouseenter'));
+  assert.equal(tooltipVisible(document), true);
+  assert.equal(document.getElementById('inv-tooltip-singleton').textContent, 'Artifacts');
+
+  /* After > 350 ms idle, the next hover waits the full 400 ms again. */
+  b.dispatchEvent(new MouseEvent('mouseleave'));
+  t.mock.timers.tick(400);
+  c.dispatchEvent(new MouseEvent('mouseenter'));
+  assert.equal(tooltipVisible(document), false);
+  t.mock.timers.tick(400);
+  assert.equal(tooltipVisible(document), true);
+  assert.equal(document.getElementById('inv-tooltip-singleton').textContent, 'Changes');
+});
+
+test('pinned tooltip repositions on scroll, unpins when scrolled off-screen, and stops Escape propagation (F4, F9)', (t) => {
+  const dom = new JSDOM('<div id="scroller"><button id="help" class="inv-tooltip-pin" data-tooltip="Help text">?</button></div>');
+  const { document, MouseEvent, KeyboardEvent, Event } = dom.window;
+  Object.defineProperty(dom.window, 'innerWidth', { value: 800, configurable: true });
+  Object.defineProperty(dom.window, 'innerHeight', { value: 600, configurable: true });
+  const scroller = document.getElementById('scroller');
+  const help = document.getElementById('help');
+  let top = 200;
+  help.getBoundingClientRect = () => ({ top, bottom: top + 20, left: 100, right: 120, width: 20, height: 20 });
+  t.after(() => {
+    Tooltip.unpin();
+    Tooltip.hide({ force: true });
+    dom.window.close();
+  });
+  Tooltip.initTooltipHandlers(document);
+
+  help.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  assert.equal(Tooltip.isPinned(), true);
+  const tip = document.getElementById('inv-tooltip-singleton');
+  const initialTop = tip.style.top;
+
+  /* Scrolling within the viewport moves the pinned tooltip with its anchor. */
+  top = 320;
+  scroller.dispatchEvent(new Event('scroll'));
+  assert.equal(Tooltip.isPinned(), true);
+  assert.notEqual(tip.style.top, initialTop);
+
+  /* Escape unpins and stops propagation so an enclosing modal stays open. */
+  let bubbled = false;
+  document.body.addEventListener('keydown', () => { bubbled = true; });
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(Tooltip.isPinned(), false);
+  assert.equal(bubbled, false, 'Escape should not reach modal listeners while unpinning');
+
+  /* Re-pin and scroll the anchor completely off-screen: tooltip unpins cleanly. */
+  top = 200;
+  help.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  assert.equal(Tooltip.isPinned(), true);
+  top = -40;
+  scroller.dispatchEvent(new Event('scroll'));
+  assert.equal(Tooltip.isPinned(), false);
+  assert.equal(tooltipVisible(document), false);
+});
+
+test('window resize and blur dismiss unpinned tooltips (F4)', (t) => {
+  const dom = new JSDOM('<button id="anchor" data-tooltip="Info">Info</button>');
+  const { document, Event } = dom.window;
+  const anchor = document.getElementById('anchor');
+  t.after(() => {
+    Tooltip.hide({ force: true });
+    dom.window.close();
+  });
+  Tooltip.initTooltipHandlers(document);
+
+  Tooltip.show(anchor, 'Info');
+  assert.equal(tooltipVisible(document), true);
+  dom.window.dispatchEvent(new Event('resize'));
+  assert.equal(tooltipVisible(document), false, 'resize hides unpinned tooltip');
+
+  Tooltip.show(anchor, 'Info');
+  assert.equal(tooltipVisible(document), true);
+  dom.window.dispatchEvent(new Event('blur'));
+  assert.equal(tooltipVisible(document), false, 'blur hides unpinned tooltip');
+});

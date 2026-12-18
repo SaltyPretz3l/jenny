@@ -400,6 +400,7 @@ class BackendService extends EventEmitter {
     this._abortActiveStreams(CANCEL_REASON_DISPOSE, { clear: true });
     this._clearPendingToolApprovals();
     try { this.detachParkedApprovals?.(); } catch (_) { /* best effort */ }
+    try { this.subagentControl?.dispose?.(); } catch (_) { /* best effort */ }
     try { this.sessionRuntime?.workLeases?.close?.(); } catch (_) { /* best effort */ }
     this.mcpDiscoveryService?.dispose?.();
     this._disposeSidecarClient();

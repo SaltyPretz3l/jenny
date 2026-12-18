@@ -46,6 +46,7 @@ function toResult(outcome) {
     metadata: {
       result_kind: 'computer', status, step_summary: stepSummary(outcome),
       ...(status === 'refused' && REFUSAL_REASONS.has(outcome?.refusal) ? { refusal_reason: outcome.refusal } : {}),
+      ...(status === 'budget' && Number.isInteger(outcome?.stepLimit) ? { step_limit: outcome.stepLimit } : {}),
       ...(outcome?.humanWaitMs > 0 ? { human_wait_ms: outcome.humanWaitMs } : {}),
     },
     ...(image?.buffer ? { previewImage: { buffer: image.buffer, width: image.width, height: image.height, mime_type: 'image/png' } } : {}),
@@ -75,6 +76,7 @@ module.exports = {
         sessionId: live.sessionId, turnId: live.turnId, callId: context.callId,
         abortSignal: context.abortSignal, authorize: context.authorize,
         suspendTurnClocks: context.suspendTurnClocks,
+        ...(context.restoredTurn === true ? { restoredTurn: true, priorComputerSteps: context.priorComputerSteps } : {}),
       });
       return toResult(outcome);
     } catch (_error) {

@@ -132,6 +132,10 @@ def _reset_zombie_reader_count_for_tests() -> None:
 _ENGINE_ACTIVITY_FRESH_SECONDS = 30.0
 _ENGINE_LIVENESS_RECHECK_SECONDS = 30.0
 _ENGINE_SILENCE_CEILING_SECONDS = 1800.0
+# Bounded fallback ceiling when multiple generations share one managed server
+# and only process-wide engine telemetry is available (prevents killing a
+# healthy second slot mid-prefill/tool-compose while still bounding wedged slots).
+_ENGINE_CONCURRENT_SILENCE_CEILING_SECONDS = 300.0
 
 
 @dataclass(frozen=True)
@@ -145,11 +149,12 @@ class _StreamFailure:
 
 
 class _StreamReader:
-    def __init__(self, stream: Any) -> None:
+    def __init__(self, stream: Any, *, request_id: str | None = None) -> None:
         self.queue: queue.Queue[StreamChunk | _StreamTerminal | _StreamFailure] = queue.Queue(
             maxsize=_STREAM_READER_QUEUE_MAXSIZE
         )
         self._stream = stream
+        self._request_id = str(request_id or "").strip() or None
         # Closes the provider transport (cancels the stream-scoped handle);
         # generator.close() cannot interrupt a thread inside next(stream).
         self.abort_transport: Callable[[], None] | None = None
@@ -182,7 +187,7 @@ class _StreamReader:
             if self._generation_ended:
                 return
             self._generation_ended = True
-        _engine_liveness.end_generation()
+        _engine_liveness.end_generation(request_id=self._request_id)
 
     def _put(self, item: StreamChunk | _StreamTerminal | _StreamFailure) -> None:
         while not self._stop.is_set():
@@ -375,6 +380,7 @@ def _stream_generate_with_tools(
         stream_reader = _spawn_stream_reader(stream)
     except _StreamReaderCapacityExceeded:
         return _phases._reject_for_reader_capacity(state, stream)
+    stream_reader._request_id = str(getattr(runtime, "request_id", "") or "").strip() or None
     cleanup_reason = "provider_exit"
     from sidecar.ai.routing.inference_performance import GenerationStatus
     prefill_status = GenerationStatus(runtime, state.thinking_id)
@@ -412,10 +418,20 @@ def _stream_generate_with_tools(
                 if now < next_watchdog_at:
                     continue
                 silent_for = now - silence_started
-                engine_age = _phases._fresh_engine_activity_age(silent_for)
+                engine_age = _phases._fresh_engine_activity_age(
+                    silent_for,
+                    request_id=str(getattr(runtime, "request_id", "") or ""),
+                    silence_started=silence_started,
+                    base_window=base_window,
+                )
                 if engine_age is not None:
                     liveness_deferrals += 1
-                    next_watchdog_at = now + _ENGINE_LIVENESS_RECHECK_SECONDS
+                    recheck = (
+                        min(_ENGINE_LIVENESS_RECHECK_SECONDS, max(base_window, 0.05))
+                        if _engine_liveness.active_generation_count() > 1
+                        else _ENGINE_LIVENESS_RECHECK_SECONDS
+                    )
+                    next_watchdog_at = now + recheck
                     _phases._log_stall_deferred(silent_for, engine_age, liveness_deferrals)
                     continue
                 stall_reason, synthetic = _phases._record_stall(
@@ -469,6 +485,8 @@ def _stream_generate_with_tools(
     finally:
         with suppress(Exception):  # Cleanup must preserve the original provider failure.
             prefill_status.finish(cleanup_reason)
+        with suppress(Exception):
+            _engine_liveness.clear_request_activity(str(getattr(runtime, "request_id", "") or ""))
         # Retire or quarantine the producer before the wrapper detaches its child.
         # A terminal producer is finishing on its own: join before aborting it.
         if cleanup_reason == "provider_terminal":

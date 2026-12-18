@@ -29,6 +29,7 @@ from sidecar.ai.tools.builtins.file_state import (
     is_binary_extension,
     open_regular_file,
 )
+from sidecar.ai.tools.builtins.filesystem_common import SensitiveWalkFilter, is_sensitive_read
 from sidecar.ai.tools.builtins.grep_search import _iter_candidate_files
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.workspace import WorkspaceGuard
@@ -83,11 +84,12 @@ def is_supported_path(path: Path) -> bool:
 
 
 def iter_supported_files(guard: WorkspaceGuard) -> Iterator[Path]:
-    """Walk a root without following links, applying containment and ignore rules."""
+    """Walk a root without following links, enforcing containment, ignore and sensitive rules."""
     root = guard.root
     if root is None:
         return
-    for path in _iter_candidate_files(root, guard, None):
+    sensitive = SensitiveWalkFilter(root, external=True)
+    for path in sensitive.only_allowed(_iter_candidate_files(root, guard, None)):
         if is_supported_path(path):
             yield path
 
@@ -249,6 +251,8 @@ def extract_document(path: Path, guard: WorkspaceGuard) -> ExtractResult:
     resolved = _contained_file(path, guard)
     if isinstance(resolved, ExtractResult):
         return resolved
+    if is_sensitive_read(resolved, guard.root, external=True):
+        return _skipped("sensitive_path")
     try:
         result = _extract_contained(resolved, suffix, guard)
         if suffix == PDF_EXTENSION and result.extraction is None and (

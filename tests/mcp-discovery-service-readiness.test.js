@@ -126,3 +126,100 @@ test('an edit made while the question is open asks again: one answer never runs 
   assert.deepEqual(asked, ['ok.js', 'other.js']);
   assert.deepEqual(inspected, ['other.js']);
 });
+
+test('JB-089: readiness probe asks confirmStdio with the exact doctor launch command and honors decline or mid-dialog edit', async () => {
+  const directory = userData();
+  const row = process.platform === 'win32'
+    ? { ...REA_ROW, command: 'C:\\Program Files\\nodejs\\npx.cmd' }
+    : REA_ROW;
+  writeConfig(directory, [approvedServer(row)]);
+
+  // Missing confirmStdio fails closed.
+  let probes = 0;
+  const unconfirmed = new McpDiscoveryService({ userDataPath: directory,
+    readinessProbe: async () => { probes += 1; return { healthy: true, tools: 1, prompts: 0, checkedAt: '', reason: '' }; } });
+  const deniedDefault = await unconfirmed.checkReadiness({ name: 'rea' });
+  assert.equal(deniedDefault.ok, false);
+  assert.equal(deniedDefault.error.code, 'stdio_not_confirmed');
+  assert.equal(deniedDefault.confirmation_declined, true);
+  assert.equal(probes, 0);
+
+  // JB-099: Test on rea asks ONCE with both the inspect command and the exact resolved readiness launch command.
+  const questions = [];
+  const inspection = { ok: true, tools_digest: 'a'.repeat(64), tool_count: 10 };
+  const service = new McpDiscoveryService({
+    userDataPath: directory,
+    confirmStdio: async (question) => {
+      questions.push(question);
+      return true;
+    },
+    readinessProbe: async () => { probes += 1; return { healthy: true, tools: 10, prompts: 1, checkedAt: '', reason: '' }; },
+    backendService: { currentStatus: {}, sidecarClient: { connected: true, request: async () => inspection } },
+  });
+  assert.equal(await service.testServer({ name: 'rea' }), inspection);
+  assert.equal(probes, 1, 'Test runs the readiness probe after the single combined confirmation');
+  assert.equal(questions.length, 1);
+  assert.equal(questions[0].command, row.command);
+  assert.deepEqual(questions[0].args, row.args);
+  assert.deepEqual(questions[0].env, row.env);
+  if (process.platform === 'win32') {
+    assert.equal(questions[0].readinessCommand, 'C:\\Program Files\\nodejs\\node.exe');
+    assert.equal(questions[0].readinessArgs[0], 'C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npx-cli.js');
+    assert.deepEqual(questions[0].readinessArgs.slice(1), [...row.args, 'doctor', '--json']);
+  } else {
+    assert.equal(questions[0].readinessCommand, row.command);
+    assert.deepEqual(questions[0].readinessArgs, [...row.args, 'doctor', '--json']);
+  }
+
+  // Standalone checkReadiness still confirms the exact doctor launch command and honors decline.
+  probes = 0;
+  const standaloneQuestions = [];
+  const standaloneService = new McpDiscoveryService({
+    userDataPath: directory,
+    confirmStdio: async (question) => { standaloneQuestions.push(question); return false; },
+    readinessProbe: async () => { probes += 1; return { healthy: true, tools: 10, prompts: 1, checkedAt: '', reason: '' }; },
+  });
+  const declinedStandalone = await standaloneService.checkReadiness({ name: 'rea' });
+  assert.equal(declinedStandalone.error.code, 'stdio_not_confirmed');
+  assert.equal(probes, 0);
+  assert.equal(standaloneQuestions.length, 1);
+  if (process.platform === 'win32') {
+    assert.equal(standaloneQuestions[0].command, 'C:\\Program Files\\nodejs\\node.exe');
+    assert.equal(standaloneQuestions[0].args[0], 'C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npx-cli.js');
+    assert.deepEqual(standaloneQuestions[0].args.slice(1), [...row.args, 'doctor', '--json']);
+  } else {
+    assert.equal(standaloneQuestions[0].command, row.command);
+    assert.deepEqual(standaloneQuestions[0].args, [...row.args, 'doctor', '--json']);
+  }
+  assert.deepEqual(standaloneQuestions[0].env, row.env);
+
+  // Editing the row while the readiness confirm dialog is open refuses to launch the edited command.
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const editService = new McpDiscoveryService({
+    userDataPath: directory,
+    confirmStdio: async () => { await gate; return true; },
+    readinessProbe: async () => { probes += 1; return { healthy: true, tools: 1, prompts: 0, checkedAt: '', reason: '' }; },
+  });
+  const pending = editService.checkReadiness({ name: 'rea' });
+  await new Promise(setImmediate);
+  await editService.updateServer({ name: 'rea', server: { ...row, args: ['-y', 'rea-agents@6.4.2', 'mcp'] } });
+  release();
+  const afterEdit = await pending;
+  assert.equal(afterEdit.error.code, 'stdio_not_confirmed');
+  assert.equal(probes, 0);
+
+  // Stale trust.configuration_digest is refused before even prompting.
+  let staleAsked = 0;
+  const drifted = { ...approvedServer(row), trust: { ...approvedServer(row).trust, configuration_digest: '0'.repeat(64) } };
+  const staleService = new McpDiscoveryService({
+    userDataPath: directory,
+    configStore: { configPath: path.join(directory, 'mcp-servers.json'),
+      getState: () => ({ document: { mcp_servers: [drifted], mcp_sse_enabled: false } }) },
+    confirmStdio: async () => { staleAsked += 1; return true; },
+    readinessProbe: async () => { probes += 1; return { healthy: true, tools: 1, prompts: 0, checkedAt: '', reason: '' }; },
+  });
+  assert.equal((await staleService.checkReadiness({ name: 'rea' })).error.code, 'readiness_unconsented');
+  assert.equal(staleAsked, 0);
+  assert.equal(probes, 0);
+});

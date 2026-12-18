@@ -15,64 +15,98 @@ helpers in `sidecar/ai/tools/` and the personality sanitizer at
 ### What gets sanitized, in order
 
 `sanitize_tool_output()` is the canonical entry point for tool result text
-heading back into the model. The pipeline runs each pass on the previous
-pass's output:
+heading back into the model (wrapping `sanitize_tool_output_no_truncate()` plus
+`truncate_text()`). The pipeline runs each pass on the previous pass's output:
 
 1. `_normalize_whitespace_and_control()` — replaces unpaired UTF-16
    surrogates with `U+FFFD`, strips ANSI escape sequences, removes the
    ASCII control band (`U+0000`–`U+001F` minus `\t \n`, plus `U+007F`),
    and normalizes `\r\n?` to `\n`.
 2. `strip_invisible_chars()` — removes zero-width and direction-control
-   codepoints (`U+200B`–`U+200F`, `U+2060`, `U+FEFF`, `U+00AD`) so
+   codepoints (`U+00AD`, `U+200B`–`U+200F`, `U+2060`, `U+FEFF`) so
    homoglyph and zero-width bypass patterns cannot smuggle directives.
-3. `strip_special_tokens()` — replaces ChatML / Llama 3 / Phi / Qwen /
-   Gemma role and channel tokens (`<|im_start|>`, `<|tool_call|>`,
-   `<end_of_turn>`, `[INST]`, etc.) with the `[TOKEN_REDACTED]` placeholder.
-4. `neutralize_prompt_injection()` — applies the rewrite families in
-   `PROMPT_INJECTION_PATTERNS` (hidden HTML comments, data exfiltration
-   shapes, `ignore_previous`, `reveal_system_prompt`, `bypass_rules`,
-   `[SYSTEM]/[USER]/[ASSISTANT]` role markers, etc.). Matches are
-   replaced with `[FILTERED_INSTRUCTION]` and the family list is logged
-   under event `ai.tools.sanitization.prompt_injection_neutralized`
-   along with a SHA-256 prefix and length so operators can audit
-   repeated attempts without persisting hostile text.
-5. `neutralize_prompt_markers()` (from `prompt_marker_guard.py`) —
+3. Gated NFKC normalization + `strip_special_tokens()` + `neutralize_prompt_injection()` —
+   `_normalize_prompt_text()` computes an NFKC-normalized form to catch
+   width-variant and homoglyph bypasses. When `has_control_tokens()` or any
+   pattern in `PROMPT_INJECTION_PATTERNS` matches the NFKC text,
+   `strip_special_tokens()` replaces ChatML / Llama 3 / Phi / Qwen / Gemma
+   role and channel tokens (`<|im_start|>`, `<|tool_call|>`,
+   `<end_of_turn>`, `[INST]`, etc.) with `[TOKEN_REDACTED]`, and
+   `neutralize_prompt_injection()` replaces `PROMPT_INJECTION_PATTERNS`
+   matches (hidden HTML comments, data exfiltration shapes,
+   `ignore_previous`, `reveal_system_prompt`, `bypass_rules`,
+   `[SYSTEM]/[USER]/[ASSISTANT]` role markers, etc.) with
+   `[FILTERED_INSTRUCTION]` and logs
+   `ai.tools.sanitization.prompt_injection_neutralized` with the family
+   list, length, and 16-char SHA-256 prefix without persisting hostile text.
+   When neither control tokens nor prompt-injection patterns match, the
+   NFKC form is retained only if it exposes a wire prompt marker or secret
+   (`_width_variant_matters()`); otherwise the pre-NFKC cleaned text is
+   kept so ordinary characters such as `…` and `²` in source files remain
+   intact for subsequent edits.
+4. `neutralize_prompt_markers()` (from `prompt_marker_guard.py`) —
    escapes wire-level markers that look like ordinary text:
    the `<!-- CACHE_BOUNDARY -->` marker used by
    `sidecar/ai/context/prompt_cache.py` and the Llama
    `<<SYS>>` / `<</SYS>>` role separators. These are escaped, not
    deleted, so the data remains diagnosable in logs and to the model.
-6. `redact_obvious_secrets()` — redacts common credential shapes
-   (`sk-…`, `ghp_…`, `AKIA…`, `xox[baprs]-…`, `Bearer …`, generic
-   `api_key=…`/`token=…`/`password=…`, JWT triplets) to `[REDACTED]`.
-7. `_redact_inline_data_uris()` — replaces large base64 `data:` URIs
-   with a `[INLINE_DATA_URI_STRIPPED]` placeholder that records mime
-   type and approximate byte size.
-8. `_truncate()` — caps the output at `max_chars` (default 4000) with
-   a `[truncated]` suffix.
+5. `redact_obvious_secrets()` (from `sidecar/ai/tools/secret_redaction.py`) —
+   replaces credentials with `[REDACTED]` using two tiers:
+   - *Unconditional shapes*: provider key prefixes (`sk-…`,
+     `ghp_…`/`gho_…`/`ghs_…`/`ghr_…`/`ghu_…`, `github_pat_…`, `AKIA…`,
+     `xox[baprs]-…`), PEM private-key blocks, URL `user:password@` userinfo
+     (excluding doc forms such as `user:pass@`), AWS
+     `X-Amz-Signature`/`Credential`/`Security-Token` parameters, and JWT
+     triplets.
+   - *Keyword/named shapes* (`api_key`, `authorization`, `token`, `secret`,
+     `password`, `passwd`, `dsn`, `signature`/`sig`, and `Bearer …`):
+     redacted only when the value looks like a literal credential rather
+     than ordinary code (identifiers/attribute chains, placeholders such as
+     `${VAR}` or `<your-token>`, short numbers, and language keywords are
+     left untouched, and separators never cross a newline so reading and
+     editing source or YAML does not write `[REDACTED]` back into code).
+6. `_redact_inline_data_uris()` — replaces base64 `data:` URIs with at
+   least 256 base64 characters with a `[INLINE_DATA_URI_STRIPPED]`
+   placeholder that records the mime type and approximate byte size.
+7. `truncate_text()` — caps the output at `max_chars` (default 4000) with
+   a `" [truncated]"` suffix (when `max_chars` is shorter than the suffix,
+   it returns the leading `max_chars` slice of `" [truncated]"`).
 
-`wrap_untrusted_tool_output()` then wraps the cleaned body in
+`wrap_untrusted_tool_output()` escapes any embedded `<untrusted_tool_output>`
+or `</untrusted_tool_output>` tags in the cleaned body and wraps it in
 `<untrusted_tool_output>…</untrusted_tool_output>` boundary tags so the model
 sees an explicit trust boundary.
 
 ### Pre-dispatch argument scanning
 
-`scan_tool_arguments()` runs the same normalization plus injection-pattern and
-secret detection over model-supplied tool arguments **before** the tool is
-dispatched. The scan does not mutate the arguments themselves; it returns a
+`scan_tool_arguments()` runs normalization plus injection-pattern and secret
+detection over model-supplied tool arguments **before** dispatch (invoked at
+policy filtering in `sidecar/ai/tools/policy.py`, approval evaluation in
+`sidecar/ai/routing/tool_execution_approval.py`, and tool execution in
+`sidecar/ai/routing/tool_execution.py`, with a bounded per-arguments LRU
+cache). The scan does not mutate the arguments themselves; it returns a
 `ToolArgumentScanResult(matched, pattern_families, sanitized_preview)` and
-emits `ai.tools.sanitization.tool_arguments_flagged` so the call can be
-escalated through the approval pipeline.
+emits `ai.tools.sanitization.tool_arguments_flagged` with pattern families,
+content length, and a 16-char SHA-256 prefix. **This pass is log-only audit
+telemetry:** callers discard its return value and do not block or
+force-escalate tool calls based on it.
 
 ### Assistant output sanitization
 
-`sanitize_assistant_output()` is the parallel pipeline applied to assistant
-text before it is persisted or shown. It cuts the output at the first leaked
-control token, strips `### Tool Call / Analysis / Reasoning / Internal /
-Response` post-response analysis blocks, removes leaked
-`function_response\n{…}` wrapper scaffolding (logged under
-`ai.tools.sanitization.wrapper_scaffolding_stripped`), and finishes with
-secret redaction and truncation.
+`sanitize_assistant_output()` and `sanitize_visible_reply()` run
+`_sanitize_assistant_body()` on assistant text before it is persisted or
+shown. That body pass normalizes whitespace/control characters, strips
+invisible characters and leaked visible thought sentinels
+(`_VISIBLE_THOUGHT_SENTINEL_RE`), cuts at the first leaked control token,
+strips `### Tool Call / Analysis / Reasoning / Internal / Response`
+post-response analysis blocks, drops payloads consisting solely of
+`<tool_call>`/`<function=...>` blocks, removes leaked
+`function_response\n{…}` JSON wrapper scaffolding (logged under
+`ai.tools.sanitization.wrapper_scaffolding_stripped`), and applies
+`redact_obvious_secrets()`. `sanitize_assistant_output()` then caps length
+with `truncate_text()`; `sanitize_visible_reply()` caps at a paragraph,
+sentence, or line boundary via `bound_visible_reply()` with a user-facing
+cut footer.
 
 ### Personality and workspace text
 
@@ -125,7 +159,8 @@ and a 16-char SHA-256 prefix.
 
 ### Related code
 
-- `sidecar/ai/tools/sanitization.py` — pipeline entry points, pattern lists, secret regexes.
+- `sidecar/ai/tools/sanitization.py` — pipeline entry points, pattern lists, argument scanning, and assistant-output sanitization.
+- `sidecar/ai/tools/secret_redaction.py` — unconditional and code-aware keyword credential redaction.
 - `sidecar/ai/tools/prompt_marker_guard.py` — wire-marker escape pass and threat-model docstring.
 - `sidecar/ai/context/prompt_cache.py` — `SYSTEM_PROMPT_DYNAMIC_BOUNDARY` (the marker the guard protects).
 - `sidecar/ai/personality/sanitization.py` — the same defenses for custom flavor and typed advanced personality context.
@@ -134,17 +169,34 @@ and a 16-char SHA-256 prefix.
 
 ## Sensitive files
 
-A project's credential files are kept away from the model (row 214). The names come from one list, `services/tools/sensitive-paths.json`, read by `sidecar/ai/tools/sensitive_paths.py` and `services/tools/sensitive-paths.js`: `.env` and `.env.*`, `.netrc`, `.npmrc`, `.pypirc`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.kdbx`, `id_rsa*`-style keys, and anything inside `.ssh`, `.aws`, `.kube`, `.docker` or `.gnupg`. A folder that merely has such a name as a file would (a `.env/` virtual environment) is not matched against the file names.
+A project's credential files are kept away from the model (row 214). The single source of truth is [`services/tools/sensitive-paths.json`](../services/tools/sensitive-paths.json), read by `sidecar/ai/tools/sensitive_paths.py` and `services/tools/sensitive-paths.js` (failing closed—treating every non-empty name as sensitive—if the list is missing, unreadable, or malformed). It defines four matching tiers:
 
-- `read_file`, the rich-file readers, `dataset_inspect`, `dataset_query` and `load_skill` refuse the file with `CMP-TOOL-0039` and the reason `sensitive_path`. The message names the workspace-relative path and tells the model to ask the user for the value it needs.
-- `grep_search` and `glob_files` leave the file out and say how many they left out (`sensitive_path`).
-- The check looks at the real path and at the path as asked for, case-blind, so `..`, `./`, upper case, a link to the file, a link named like the file and a link to a credentials folder do not get around it.
-- Context Jenny adds by herself follows the same rule: the open file and an `@`-mention of such a file are not sent (the mention is replaced by a line saying so), codebase context skips it, and an attachment or an imported file that is a link to one is refused (`services/backend/chat-stream-context-assembly.js`, `codebase-context-utils.js`, `services/attachment-service.js`, `services/workspace-import-scan.js`).
-- A `write_file` or `edit_file` on such a file is still allowed, with approval, but its contents are not shown or stored: the approval card, the Changes panel, the phone and team cards and the saved tool row say "Contents hidden (sensitive file)" with line counts, and the result sent back to the model has no hunks (`services/tools/sensitive-write-input.js`, `sidecar/ai/tools/builtins/edit_hints.py`). The approval digest is still over the real input.
+- **`directory_names`** (matched anywhere in the path): `.ssh`, `.aws`, `.kube`, `.docker`, `.gnupg`, `.codex`.
+- **`profile_directory_names`** (added for host/external paths such as attachments and external File access reads/walks, so a project's own `.config` folder is not blocked): `.config`.
+- **Core file names** (`exact_names` + `basename_globs`): `.env` and `.env*` (broad prefix match), `.netrc`, `.pgpass`, `.npmrc`, `.pypirc`, `credentials`, `cookies.sqlite`, `login data`, `.git-credentials`, `.htpasswd`, `.dockercfg`, `.s3cfg`, `kubeconfig`, `terraform.tfstate`, `id_rsa*`, `id_dsa*`, `id_ecdsa*`, `id_ed25519*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.kdbx`, `*.jks`, `*.keystore`, `*.ppk`, `*.ovpn`.
+- **`allowed_exact_names`** (row 214 S7): `.env.example`, `.env.sample`, and `.env.template` are let through when outside a sensitive directory.
+- **Broad file-name tier** (core names plus `broad_basename_globs`: `*credentials*`, `*secret*`, `auth.json`, `cookies`): applied to scripted change reviews and external File access/knowledge reads/walks, but not to ordinary in-project reads or attachments (so files such as `secret-santa.pdf` or `locales/en/auth.json` are not wrongly blocked).
+
+A folder that merely has a matching file name (such as a `.env/` virtual environment) is not matched against the file-name globs.
+
+- `read_file`, the rich-file readers, `dataset_inspect`, `dataset_query`, `load_skill`, `knowledge_view`, and `propose_change` (both `create` and `replace`) refuse the file with `CMP-TOOL-0039` and the reason `sensitive_path`. `git_diff` and `git_show` refuse explicit sensitive paths and strip sensitive file hunks from unfiltered patches (`[diff omitted: credentials or key file (sensitive_path)]`).
+- `grep_search`, `glob_files`, `knowledge_search`, and `SemanticCatalog` indexing/search leave sensitive files out (with search tools reporting `skipped_sensitive_files`).
+- The check looks at the real path and at the path as asked for, case-blind (with NFKC/case folding and Windows `:stream`/trailing dot/space stripping), so `..`, `./`, upper case, a link to the file, a link named like the file and a link to a credentials folder do not get around it.
+- Context Jenny adds by herself follows the same rule (including links inside the project): the open file and an `@`-mention of such a file are not sent (the mention is replaced by a line saying so), codebase context skips it, and an attachment or an imported file that is a link to one is refused (`services/backend/chat-stream-context-assembly.js`, `codebase-context-utils.js`, `services/attachment-service.js`, `services/workspace-import-scan.js`).
+- A `write_file` or `edit_file` on such a file is **not** force-carded; it follows the normal run-mode and approval rules (for example Ask prompts on a card, while Auto, Full auto, or a matching saved allow rule can run it without a card). Whenever displayed or stored, its contents are masked rather than shown or persisted: the approval card, parked approval cards, the Changes panel, Remote Control (live, parked, and history) and Team cards, rebuilt tool rows/diffs, the saved tool row, and oversized (> 64 KiB) IPC tool-input previews/spills (`sidecar/runtime/ipc_payloads.py`) replace content fields with `[contents hidden: sensitive file]` / "Contents hidden (sensitive file)" and line counts only, and the result sent back to the model has no hunks (`services/tools/sensitive-write-input.js`, `services/backend/chat-stream-exact-approval.js`, `sidecar/ai/tools/builtins/edit_hints.py`). The approval digest (`exact_approval.sha256`) and parked-row metadata (`sensitive_write`) still bind to the real input so Allow works from Desktop, the parked list, and Remote Control without ever sending contents.
 - The command sandbox does not receive these files (row 214 S4): the isolated copy and the synced workspace both leave them out, a synced write-back never overwrites one the project already has (a `.env` a command creates where the project has none is written back like any new file), and the command's result says how many were left out. The project's `.env` variables that Jenny passes to a command are unaffected. `JENNY_ENABLE_SANDBOX_OMIT_SENSITIVE=0` copies them as before (`services/execution/desktop-workspace-snapshot.js`, `sandbox-mirror-sync.js`).
-- `JENNY_ENABLE_SENSITIVE_PATH_GUARD=0` turns it off (flag `sensitive_path_guard`, default on); behaviour is then what it was before.
+- `JENNY_ENABLE_SENSITIVE_PATH_GUARD=0` (flag `sensitive_path_guard`, default on) disables the guard for **in-workspace** reads, walks, git diffs/shows, context assembly, and write/IPC masking (`sidecar/ai/tools/builtins/filesystem_common.py`, `services/tools/sensitive-write-input.js`). **Reads and walks outside the bound project root** (`external=True`, via File access rules, knowledge folders, and semantic catalog) **remain guarded** even when `JENNY_ENABLE_SENSITIVE_PATH_GUARD=0` is set.
 
-Limits: this is a guard on Jenny's own read tools, not a sandbox. A command run on this computer (`run_command`, `python_execute`) can still read the file, and `list_dir` still shows its name. `.env.example` and similar files match the names and are refused too. A hard link to a credentials file under another name is not detected.
+Limits: this is a guard on Jenny's own read tools, not a sandbox. A command run on this computer (`run_command`, `python_execute`) can still read the file, and `list_dir` still shows its name. A hard link to a credentials file under another name is not detected.
+
+## File access rules (outside the project)
+
+Row 252. By default, every file read, listing, or search outside the chat's bound project folder fails closed with `CMP-TOOL-0054` ("Outside the project folder."). On desktop only, the owner may grant read-only access to specific external files or folders per project in **Settings > Permissions > File access** (`services/tools/file-access-rules.js`).
+
+- **Ownership and scope:** Rules are stored separately from `tool-permissions.json` (schema v1, up to 200 rules) and can be created only through desktop Settings—never by a model, permission import, Remote Control, or hosted/Team hosts. Each rule is bound to one project (`project_id`) and the project folder's root identity (`root_id`); rebinding the project folder marks existing rules `folder_changed` and inactive until added again.
+- **What rules allow:** A `file` rule permits `read_file` on that single regular file. A `folder` rule permits `read_file`, `list_dir`, `glob_files`, and `grep_search` inside that folder, matching by whole path components (`D:\Ref` never covers `D:\Reference`). External access is strictly read-only (nothing outside the project is ever written) and text-only (images, PDFs, office documents, and online-only cloud files such as OneDrive placeholders are refused).
+- **What rules deny:** `inspectExternalTarget()` / `protectedTarget()` refuses relative paths, Windows UNC and device paths (`\\server\share`, `\\?\`, `\\.\`), paths inside the project root, whole drives or filesystem roots, the home directory and its ancestors, OS application-data roots (`AppData`, `AppData/Roaming`, `AppData/Local`, `AppData/LocalLow`, `Library/Application Support`), anything overlapping Jenny's `userData` directory, symlinks or junctions anywhere along the target path (re-checked from disk on every read; links leading out of an allowed folder are also refused), and targets matching sensitive names or profile directories.
+- **Combination with the sensitive-path guard:** External rules and external reads/walks (`external=True` in `sidecar/ai/tools/builtins/filesystem_common.py`) always enforce the **broad** sensitive basename tier (`*credentials*`, `*secret*`, plus core names) and **`profile_directory_names`** (`.config` plus `.ssh`, `.aws`, `.kube`, `.docker`, `.gnupg`). That external guard stays active even when `JENNY_ENABLE_SENSITIVE_PATH_GUARD=0` is set for in-workspace reads.
 
 ## Where commands run, and the rules that follow it
 
@@ -156,7 +208,7 @@ A new profile starts with the sandbox on when Docker answers and the sandbox bec
 
 ## Python Runtime Threat Model
 
-Last reviewed: 2026-11-02
+Last reviewed: 2026-12-17
 
 This document is the ground-truth threat model for the
 `python_execute` tool (`sidecar/ai/tools/builtins/python_runtime/`).
@@ -168,14 +220,37 @@ as out of scope for this layer.
 
 Trust boundary: **the sandbox is a defence-in-depth layer**, not a
 primary security perimeter. The primary perimeter is model output
-classification plus the user-approval gate: every `python_execute` call, and every
-`run_temp_script` call with `language: "python"`, asks for approval. Neither a saved
-allow (AUTO) policy rule nor a one-send auto-run grant skips that prompt
-(`approval_if_needed` in `sidecar/ai/routing/tool_execution.py`); only a call the user
-already approved, resumed after that approval, runs without a new one. A policy deny
-still refuses the call. The sandbox is the last line of
-defence if the model slips past classification *and* the user
-approves a call whose payload turns out to be hostile.
+classification plus the user-approval gate (`sidecar/ai/routing/tool_execution_approval.py`,
+`sidecar/ai/routing/auto_approval_scope.py`):
+
+- **Default (Ask, no project folder, `strict_auto_run`, or `paranoid`):** every
+  `python_execute` call and every `run_temp_script` call with `language: "python"`
+  asks for approval, even if a saved `auto` policy rule exists; only an already
+  approved call (or a chat-scoped Python grant where eligible) skips a new prompt.
+  A policy `deny` always refuses the call.
+- **Auto exception (`auto_runs_without_card` in `sidecar/ai/routing/auto_approval_scope.py`):**
+  in **Auto** (`approval_mode == "auto_run"`, non-`paranoid` safety mode, and with
+  the `strict_auto_run` feature flag off — `strict_auto_run` defaults to `false`,
+  set `JENNY_ENABLE_STRICT_AUTO_RUN=1` to force cards in Auto):
+  - `python_execute`, and `run_temp_script` with `language: "python"`, run without
+    a card when the turn has a bound project folder and (for `run_temp_script`) `cwd`
+    is omitted or resolves inside that bound root.
+  - `delete_file` runs without a card only for a non-recursive delete of a regular
+    file (never a directory or link) that this turn's workspace mutation journal
+    created or edited and whose on-disk signature still matches what the turn last
+    wrote (so the turn's change set can restore it, alongside `.jenny/trash`).
+  - Everything else (no bound project folder, a directory or link, a path outside
+    the folder, a file the turn did not write or that changed externally, an
+    unreadable journal, `strict_auto_run`, or `paranoid` safety mode) keeps its
+    approval card.
+- **Full auto (`services/backend/full-auto-gate.js`):** in the primary Jenny chat
+  when Full auto is armed (in `normal` or `strict` safety mode, for turns that
+  captured `auto_run`), every approval card except `exit_plan_mode` and `computer`
+  is approved without showing a card (deny rules, port refusals, duplicate checks,
+  and `paranoid` safety mode still apply).
+
+The sandbox is the last line of defence if the model slips past classification
+and runs a hostile payload under Auto/Full auto or an approved card.
 
 ### Layers in play
 
@@ -188,9 +263,11 @@ approves a call whose payload turns out to be hostile.
    root with `CMP-TOOL-0002` ("tools workspace root is not configured", the
    `WorkspaceGuard.require_root` shape) before anything launches (security
    review item 11, 2026-11-02).
-2. **Interpreter bootstrap** — `interpreter.py` ensures the venv
-   exists under `{userData}/python-runtime/.venv` and is owned
-   exclusively by Jenny. No user-writable `PYTHONPATH` injection.
+2. **Interpreter bootstrap** — `interpreter.py` ensures the managed runtime
+   exists under `{userData}/python-runtime/venv` (falling back to
+   `~/.companion/python-runtime/venv` if unconfigured) and is owned
+   exclusively by Jenny, always started with `-s` (no user site-packages)
+   and no user-writable `PYTHONPATH` injection.
 3. **Sandbox** — this document. Enforces resource limits and
    process-group containment on the child process.
 4. **Exec wrapper** — `_exec_wrapper.py` runs the user script inside
@@ -275,7 +352,7 @@ point.
 - One mistake guard, not a boundary (2026-12-06, after a model ran
   `taskkill /F /IM python.exe` and ended the sidecar): the policy pre-filter
   (`sidecar/ai/tools/builtins/self_kill_guard.py`, called from
-  `tools/policy.py`) refuses, before any card, a `python_execute`,
+  `sidecar/ai/tools/policy.py`) refuses, before any card, a `python_execute`,
   `run_temp_script`, `run_command`, `monitor` or `terminal_run` call whose
   text ends Jenny's processes by image name or wildcard (python, pythonw,
   electron, jenny), ends this process's parent, or ends Jenny's own PIDs. It
@@ -308,8 +385,10 @@ point.
   imported modules). Detection happens at the shell classifier for
   shell-facing decoders; equivalent payload forms inside
   `python_runtime` pass through.
-- Mitigation: every Python execution asks for approval, whatever the tool policy
-  or auto-run state (see the trust boundary above).
+- Mitigation: outside Auto's bound-project scope (or whenever `strict_auto_run`
+  or `paranoid` safety mode is active), Python execution asks for approval; in
+  Auto inside a bound project or Full auto, user opt-in to that run mode is the
+  gate (see the trust boundary above).
 
 #### AST / bytecode restriction
 
@@ -347,9 +426,11 @@ not a claim about this desktop helper.
 
 ### When to revisit
 
-- A new execution mode (e.g. a non-interactive batch mode that
-  skips approval) lands. The sandbox becomes the *primary*
-  perimeter and this document must be revised before that ships.
+- A new execution mode lands that widens Python execution beyond the
+  single-user local trust model (for example, exposing `python_execute` on
+  hosted/Team servers or adding an unattended batch mode without Auto/Full auto
+  opt-in). The sandbox would then become the *primary* perimeter and this
+  document must be revised before that ships.
 - A CVE surfaces in any of: the venv interpreter, matplotlib
   (rendering surface via `MPLCONFIGDIR`), or the tempfile path
   cleanup.

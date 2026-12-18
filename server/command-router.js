@@ -93,7 +93,7 @@ function receiptsReader(teamHost, approvals) {
 }
 
 function createCommandRouter({
-  backend, clients, leases, receipts, bootEpoch, eventStream, resolveAttachments, canAdmit = () => true,
+  backend, clients, leases, receipts, bootEpoch, eventStream, resolveAttachments, resolveStoredAttachments = null, canAdmit = () => true,
   canAdmitDeletion = () => true, authorize, teamCommands = null, approvals = null, threadStore = null, teamCollab = null,
 } = {}) {
   if (!isRecord(backend)) throw new TypeError('Command router requires backend.');
@@ -369,10 +369,12 @@ function createCommandRouter({
   const conversationGate = teamHost ? createConversationGate({ identity, backend, approvals }) : null;
   const redo = teamHost ? createRedoHandlers({ backend, conversationGate, allows, receipts, runReceipt, approvals,
     queue: mutationQueue, teamCommands, trustedAuthor, publish, bumpRevision, chatOptions: trustedChatOptions,
-    sessionBusy, canAdmit }) : null;
+    sessionBusy, canAdmit, resolveStoredAttachments }) : null;
   // Row 223 Phase 1: human messages and typing in a project conversation (team host only; no lease, no revision change).
   const messages = teamHost ? createConversationMessages({ backend, conversationGate, receipts, runReceipt, queue: mutationQueue,
-    trustedAuthor, publish, currentRevision, canAdmit, allows, audienceOf: (id) => eventStream.sessionScope?.audience?.(id) }) : null;
+    trustedAuthor, publish, currentRevision, bumpRevision, canAdmit, allows, audienceOf: (id) => eventStream.sessionScope?.audience?.(id),
+    turnQueue: () => turnQueue, submitTurn,
+    hasThreadReplies: (id, msgId) => (threadStore ? !threadStore.confirmedNoReplies(id, msgId) : false) }) : null;
   const lifecycle = teamHost && conversationLifecycleEnabled() ? createConversationLifecycle({ backend, conversationGate, receipts, // Phase 7
     runReceipt, queue: mutationQueue, trustedAuthor, publish, currentRevision, audit: (entry) => approvals?.append?.(entry) }) : null;
   // Row 223 C3: the shared Next up queue of a project conversation (team host only).

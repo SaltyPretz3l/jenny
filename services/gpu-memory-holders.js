@@ -88,7 +88,7 @@ public static class JennyGpuHolders {
                 int stride = Marshal.SizeOf(typeof(CounterItem));
                 for (uint i=0; i<count && i<4096; i++) {
                     CounterItem item = (CounterItem)Marshal.PtrToStructure(IntPtr.Add(buffer, checked((int)i*stride)), typeof(CounterItem));
-                    Match match = instance.Match(Marshal.PtrToStringUni(item.Name));
+                    Match match = instance.Match(Marshal.PtrToStringUni(item.Name) ?? "");
                     if (!match.Success || item.Data.Status > 1 || item.Data.Value <= 0) continue;
                     string card = match.Groups[2].Value.ToLowerInvariant() + "_" + match.Groups[3].Value.ToLowerInvariant() + "_" + match.Groups[4].Value;
                     string bus;

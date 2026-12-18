@@ -82,6 +82,23 @@ class _VLLMGenerationMixin(_JsonModeMixin, _VLLMCompletionMixin):
     # routing token (request_route.py) to a gateway on a loopback IP literal.
     _SENDS_ROUTE_TOKEN: bool = False
 
+    def _prepare_prefill(self, payload: dict[str, Any]) -> LlamaPrefillStream:
+        prefill = LlamaPrefillStream(self)
+        prefill.configure_request(payload)
+        return prefill
+
+    def _build_thinking_guard(
+        self, max_tokens: int, reasoning_parser: Any
+    ) -> ThinkingRepetitionGuard | None:
+        if not (self._reasoning_output_enabled() or reasoning_parser is not None):
+            return None
+        from sidecar.runtime.local_engine.request_context import thinking_action_loop_check
+
+        return ThinkingRepetitionGuard(
+            max_chars=resolve_thinking_budget_chars(self, max_tokens),
+            action_loop_check=thinking_action_loop_check(self),
+        )
+
     @_retry_json_mode_once
     def stream(  # BaseEngine transport contract.
         self,
@@ -204,8 +221,7 @@ class _VLLMGenerationMixin(_JsonModeMixin, _VLLMCompletionMixin):
             messages=messages,
             response_format=response_format,
         )
-        prefill = LlamaPrefillStream(self)
-        prefill.configure_request(payload)
+        prefill = self._prepare_prefill(payload)
         normalizer = ProviderStreamNormalizer(provider="vllm")
         content_parts: list[str] = []
         thinking_parts: list[str] = []
@@ -218,12 +234,7 @@ class _VLLMGenerationMixin(_JsonModeMixin, _VLLMCompletionMixin):
         try:
             started_at = time.monotonic()
             reasoning_parser = self._create_request_reasoning_parser()
-            needs_guard = self._reasoning_output_enabled() or reasoning_parser is not None
-            thinking_guard = (
-                ThinkingRepetitionGuard(max_chars=resolve_thinking_budget_chars(self, max_tokens))
-                if needs_guard
-                else None
-            )
+            thinking_guard = self._build_thinking_guard(max_tokens, reasoning_parser)
             request_timeout = clamp_timeout_to_deadline(
                 _STREAM_TIMEOUT_SECONDS,
                 wall_clock_deadline,
@@ -317,6 +328,20 @@ class _VLLMGenerationMixin(_JsonModeMixin, _VLLMCompletionMixin):
             finalizer.finish_reason = finish_reason
             finalizer.finalize(cancel_handle=cancel_handle)
             yield StreamingEvent(kind="done", finish_reason=finish_reason)
+            guard_reason = (
+                str(
+                    getattr(thinking_guard, "first_trip_reason", "")
+                    or getattr(thinking_guard, "stop_reason", "")
+                    or ""
+                )
+                if thinking_budget_aborted and thinking_guard is not None
+                else ""
+            )
+            repetition_onset = (
+                getattr(thinking_guard, "repetition_onset_offset_chars", None)
+                if thinking_budget_aborted and thinking_guard is not None
+                else None
+            )
             return GenerationResult(
                 content="".join(content_parts).strip(),
                 tool_calls=tuple(tool_calls),
@@ -325,6 +350,8 @@ class _VLLMGenerationMixin(_JsonModeMixin, _VLLMCompletionMixin):
                 thinking_text="".join(thinking_parts).strip(),
                 tool_call_truncated=tool_call_truncated,
                 tool_call_rejected_reason=rejection_reason,
+                thinking_guard_reason=guard_reason,
+                thinking_repetition_onset_chars=repetition_onset,
             )
         except Exception as error:
             _raise_if_cancelled(cancel_handle)

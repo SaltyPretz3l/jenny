@@ -55,7 +55,7 @@ function world(t, { files = {}, leaveOut = false, linked = true, base } = {}) {
   fs.mkdirSync(root);
   for (const [name, text] of Object.entries(files)) write(root, name, text);
   const seed = (entries = base ?? baseOn(root, Object.keys(files).filter((name) => !name.startsWith('.')))) =>
-    links.set(TEAM, P, { folderPath: root, folder: 'site', leaveOut }, entries);
+    links.set(TEAM, P, { folderPath: root, folder: 'site', leaveOut, hostMark: '' }, entries);
   if (linked) assert.equal(seed(), true);
   return { userDataPath, clock, links, root, seed, baseFile: path.join(userDataPath, 'team', TEAM, `project-link-${P}.json`) };
 }
@@ -224,7 +224,7 @@ test('C5: changes after the link time under the folder count by distinct path; o
   write(w.root, 'a.txt', 'a changed here too');
   write(w.root, 'fresh.txt', 'new here');
   const changes = [
-    change('site/a.txt', { by: 'member_x', at: at(1) }),
+    change('SITE/a.txt', { by: 'member_x', at: 1 }),
     change('site/a.txt', { by: 'member_y', at: at(2) }),
     change('site/mine.txt', { by: 'member_me', source: 'upload', at: at(3) }),
     change('other/c.txt', { by: 'member_x', at: at(4) }),
@@ -234,6 +234,8 @@ test('C5: changes after the link time under the folder count by distinct path; o
     change('site/f.txt', { by: 'member_v', at: link.updated_at }), // not after the link: the history is read no further
     change('site/g.txt', { by: 'member_v', at: at(9) }),
   ];
+  w.links.set(TEAM, P, { folderPath: w.root, folder: 'site', leaveOut: link.leave_out,
+    hostMark: changes[7].snapshot_id }, w.links.readBase(TEAM, P));
   const manager = fakeManager({ changes });
   const answer = await statusOf(w, manager).check(P);
   assert.deepEqual(manager.sent[0], ['team.project.changes.list', { project_id: P, scope: 'project' }]);
@@ -333,7 +335,10 @@ const teamEntry = (name, text) => ({ index: 0, path: `site/${name}`, size: Buffe
 
 // The team's listing as the answer of `team.project.download.manifest`; `put` and `sendAdds` are the update's own test seams.
 function updater(t, w, { listing, put, sendAdds = async () => ({}), caps = null }) {
-  const manager = { snapshot: () => ({}), command: async (op) => (op === 'team.project.download.manifest' ? listing : { ok: false }) };
+  const manager = { snapshot: () => ({}), command: async (op) => {
+    if (op === 'team.project.changes.list') return { ok: true, changes: [{ snapshot_id: 'snap_01ARZ3NDEKTSV4RRFFQ69G5FAV' }] };
+    return op === 'team.project.download.manifest' ? listing : { ok: false };
+  } };
   return transfersOf(t, w, { manager, importCaps: () => caps, randomToken: () => 'a'.repeat(32),
     updateOptions: { put, sendAdds, plan: (root, options) => planImport(root, { ...options, git: noGit }) } });
 }
@@ -377,6 +382,7 @@ test('C3: a failed update and a cancelled one write the base and leave the time,
   const finishing = await outcome(async () => ({ ok: true }), landed, [1, 1]);
   await finishing.settled();
   const done = w.links.get(TEAM, P);
+  assert.equal(createProjectLinks({ userDataPath: w.userDataPath }).get(TEAM, P).host_mark, 'snap_01ARZ3NDEKTSV4RRFFQ69G5FAV');
   assert.deepEqual([done.updated_at, done.last, done.git], [w.clock.ms, { added: 1, replaced: 1 }, { branch: 'main', commit: HEX }]);
   assert.equal(w.links.readBase(TEAM, P).get('a.txt').sha256, sha('new a'));
 });
@@ -385,6 +391,7 @@ test('C3: an update that finds nothing to send moves the time and keeps last and
   const w = world(t, { files: { 'a.txt': 'same' } });
   const git = { branch: 'main', commit: HEX };
   w.links.set(TEAM, P, { folderPath: w.root, folder: 'site', leaveOut: false, last: { added: 3, replaced: 0 }, git }, baseOn(w.root, ['a.txt']));
+  assert.equal((await statusOf(w, fakeManager()).check(P)).team_known, false, 'a legacy link has no comparable host mark');
   w.clock.ms = 90_000;
   const { one } = updater(t, w, { listing: page([teamEntry('a.txt', 'same')]), put: async () => ({ ok: true }) });
   const plan = await one.call('updatePlan', { project_id: P });
@@ -392,6 +399,22 @@ test('C3: an update that finds nothing to send moves the time and keeps last and
   const link = w.links.get(TEAM, P);
   assert.deepEqual([link.updated_at, link.last, link.git], [90_000, { added: 3, replaced: 0 }, git]);
   assert.equal(w.links.readBase(TEAM, P).get('a.txt').size, 4, 'the base holds the size it read');
+});
+
+test('JB-080: transient historyHead failure during a no-op updatePlan preserves existing host_mark', async (t) => {
+  const w = world(t, { files: { 'a.txt': 'same' } });
+  const existingMark = 'snap_01ARZ3NDEKTSV4RRFFQ69G5FAV';
+  w.links.set(TEAM, P, {
+    folderPath: w.root, folder: 'site', leaveOut: false, hostMark: existingMark,
+  }, baseOn(w.root, ['a.txt']));
+  const { one } = updater(t, w, {
+    listing: page([teamEntry('a.txt', 'same')]),
+    put: async () => ({ ok: true }),
+    changes: async () => { throw new Error('transient network error'); },
+  });
+  const plan = await one.call('updatePlan', { project_id: P });
+  assert.equal(plan.ok, true);
+  assert.equal(w.links.get(TEAM, P).host_mark, existingMark);
 });
 
 test('C3: projectLink answers last and git when it has them', async (t) => {

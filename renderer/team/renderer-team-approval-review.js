@@ -1,6 +1,6 @@
 /* Team tab: what row 223 Phase 5 adds to the approval card in the dock (the team approvals policy spec section 3).
  *
- * Pure builders and one card editor; no state and no host call. The card is the chat's own (renderer-team-project-box.js `cardHtml`);
+ * Pure builders, one card editor, and `createAskModal` (ephemeral form state for `Ask {name} to review`, delegating host sends). The card is the chat's own (renderer-team-project-box.js `cardHtml`);
  * `decorate` edits its nodes once the box has built them:
  *   - Deny… (D1 A): the Deny button opens `guidanceHtml` in the place of the actions, a note for Jenny sent with the deny;
  *   - the thread link reads Discuss in thread;
@@ -91,9 +91,9 @@
         hint: guidanceHint(count(text)), dataset: { 'review-field': 'guidance', ...data } })
       + '<p class="tool-approval-parked-note" id="' + escapeHtml(reasonId('guidance', a)) + '" data-review-note="guidance-blank" dir="auto"' + (blank ? '' : ' hidden') + '>' + (blank ? escapeHtml(blankWhy()) : '') + '</p>'
       + '<div class="tool-approval-actions">'
-      + button('guidance-send', jt('team.review.guidanceSend', 'Deny and tell Jenny'), blank ? blankWhy() : sendTitle(), { plain: true, className: 'tool-deny-btn', disabled: busy || blank,
+      + button('guidance-send', jt('team.review.guidanceSend', 'Deny and tell Jenny'), blank ? blankWhy() : sendTitle(), { className: 'tool-deny-btn', disabled: busy || blank,
         attrs: blank ? { 'aria-describedby': reasonId('guidance', a) } : {} })
-      + button('guidance-plain', jt('team.review.guidancePlain', 'Deny without a note'), jt('team.review.guidancePlainTitle', 'Deny this change without telling Jenny anything. The turn ends.'), { plain: true, className: 'tool-deny-btn', disabled: busy })
+      + button('guidance-plain', jt('team.review.guidancePlain', 'Deny without a note'), jt('team.review.guidancePlainTitle', 'Deny this change without telling Jenny anything. The turn ends.'), { className: 'tool-deny-btn', disabled: busy })
       + button('guidance-cancel', jt('team.projects.cancel', 'Cancel'), jt('team.review.guidanceCancelTitle', 'Go back to the card’s buttons'), { variant: 'ghost', disabled: busy })
       + '</div></div>';
   }
@@ -112,22 +112,113 @@
   }
 
   const askHint = (n) => jt('team.review.askHint', 'Optional. {n} of 200 characters.', { n });
-  /** The ask form that takes the ask line's place once a teammate is picked: `f` is { approvalId, name, note, tag, busy }. */
-  function askFormHtml(f) {
+  const askFormHtml = () => '';
+  /** Modal spec for the ask form once a teammate is picked: `f` is { approvalId, memberId?, name, note, tag, busy, error? }. */
+  function askFormSpec(f) {
     const id = String(f.approvalId || '');
+    const safe = id.replace(/[^A-Za-z0-9_-]/g, '') || 'ask';
     const data = { 'approval-id': id };
     const params = { name: f.name };
-    return '<div class="team-approval-ask" role="group" data-approval-ask data-approval-id="' + escapeHtml(id) + '" aria-label="' + escapeHtml(jt('team.review.askGroup', 'Ask {name} to review', params)) + '">'
-      + '<p class="team-approval-ask__lead" dir="auto">' + escapeHtml(jt('team.review.askLead', 'Ask {name} to review this change. They are told in the Team tab, with your note.', params)) + '</p>'
-      + textField({ maxLength: NOTE_MAX, value: f.note, disabled: f.busy, label: jt('team.review.askNote', 'Note for {name}', params), hint: askHint(count(f.note)), dataset: { 'review-field': 'note', ...data } })
-      + checkbox({ checked: f.tag, disabled: f.busy, label: jt('team.review.askTag', 'Show “Review requested from {name}” on this card', params), dataset: { 'review-field': 'tag', ...data } })
-      + '<div class="team-page__acts">'
-      + actionButton({ label: jt('team.review.askSend', 'Ask {name}', params), variant: 'primary', size: 'sm', disabled: f.busy, title: jt('team.review.askSendTitle', 'Ask {name} to review this change', params),
-        dataset: { 'conv-act': 'ask-send', ...data } })
-      + actionButton({ label: jt('team.projects.cancel', 'Cancel'), size: 'sm', disabled: f.busy, title: jt('team.review.askCancelTitle', 'Close this form without asking'), dataset: { 'conv-act': 'ask-cancel', ...data } })
-      + '</div></div>';
+    const bodyHtml = '<div class="team-modal-form team-approval-ask" data-approval-ask data-approval-id="' + escapeHtml(id) + '">'
+      + textField({ id: 'teamAskNote-' + safe, maxLength: NOTE_MAX, value: f.note, disabled: f.busy, label: jt('team.review.askNote', 'Note for {name}', params), hint: askHint(count(f.note)), dataset: { 'review-field': 'note', ...data } })
+      + checkbox({ id: 'teamAskTag-' + safe, checked: f.tag, disabled: f.busy, label: jt('team.review.askTag', 'Show “Review requested from {name}” on this card', params), dataset: { 'review-field': 'tag', ...data } })
+      + (f.error ? '<p class="team-set-note" role="status" dir="auto">' + escapeHtml(f.error) + '</p>' : '') + '</div>';
+    return {
+      key: 'ask:' + id + ':' + String(f.memberId || f.name || ''),
+      title: jt('team.review.askGroup', 'Ask {name} to review', params),
+      summary: jt('team.review.askLead', 'Ask {name} to review this change. They are told in the Team tab, with your note.', params),
+      bodyHtml,
+      actions: [
+        { id: 'cancel', label: jt('team.projects.cancel', 'Cancel'), variant: 'secondary', disabled: f.busy },
+        { id: 'send', label: jt('team.review.askSend', 'Ask {name}', params), variant: 'primary', disabled: f.busy },
+      ],
+      initialFocus: 'field',
+      submitAction: 'send',
+      canClose: () => !f.busy,
+    };
   }
-  const syncAsk = (formEl, note) => { const hint = formEl.querySelector('.inv-text-field-hint'); if (hint) hint.textContent = askHint(count(note)); };
+  const syncAsk = (formEl, note) => { const hint = formEl && formEl.querySelector('.inv-text-field-hint'); if (hint) hint.textContent = askHint(count(note)); };
+
+  /** Controller for the `Ask {name} to review` modal over a shared `createModalHost`. Returns `{ open, drop, sync, isActive, matches }`. */
+  function createAskModal({ modal, isDisposed, canAsk, snapshot, root, nameOf, send, askButton }) {
+    let form = null;
+    let sig = '';
+    function alive(id) {
+      if (!canAsk()) return false;
+      const snap = snapshot();
+      const found = [...((snap && snap.pending_approvals) || []), ...((snap && snap.parked_approvals) || [])].find((a) => a && a.approval_id === id);
+      if (!found || found.state === 'ready_waiting_gpu' || (found.decision && found.decision.verdict)) return false;
+      const region = root.querySelector('[data-conv-region="live"]');
+      return !region || [...region.querySelectorAll('.approval-gap-row[data-tool-call-id]')].some((r) => r.getAttribute('data-tool-call-id') === id);
+    }
+    function drop() {
+      form = null;
+      sig = '';
+    }
+    function onField(current, el) {
+      if (form !== current || !el || !el.dataset) return;
+      if (el.dataset.reviewField === 'tag') {
+        current.tag = el.checked;
+        el.closest('.inv-checkbox')?.classList.toggle('inv-checkbox--on', el.checked);
+        return;
+      }
+      if (el.dataset.reviewField !== 'note') return;
+      if (count(el.value) > NOTE_MAX) el.value = [...el.value].slice(0, NOTE_MAX).join('');
+      current.note = el.value;
+      syncAsk(el.closest('[data-approval-ask]'), current.note);
+    }
+    async function submit() {
+      const current = form;
+      if (!current || current.busy) return;
+      if (!alive(current.approvalId)) {
+        drop();
+        modal.close({ restore: false, reason: 'close' });
+        return;
+      }
+      const note = current.note.trim();
+      current.busy = true;
+      current.error = '';
+      sync();
+      let failed = '';
+      const sent = await send(current.memberId, current.approvalId, { ...(note ? { note } : {}), tag_approval: current.tag }, (msg) => { failed = msg; });
+      if (isDisposed()) return;
+      current.busy = false;
+      current.error = failed;
+      if (form !== current) return;
+      if (sent) { drop(); modal.sync(null); } else if (!sync()) modal.sync(null);
+    }
+    function sync() {
+      if (isDisposed() || !form) return false;
+      if (!alive(form.approvalId)) { drop(); return false; }
+      const current = form;
+      const name = nameOf(current.memberId);
+      const nextSig = [current.approvalId, current.memberId, current.busy, current.error, name].join('\0');
+      const key = 'ask:' + current.approvalId + ':' + current.memberId;
+      if (modal.isOpen() && modal.key() === key && sig === nextSig) return true;
+      sig = nextSig;
+      const handleField = (event) => onField(current, event.target);
+      modal.sync({
+        ...askFormSpec({ ...current, name }),
+        onAction: (action) => { if (action === 'send') void submit(); },
+        onInput: handleField,
+        onChange: handleField,
+        onClose: () => { if (form === current) drop(); },
+        restoreFocus: () => askButton(current.approvalId) || root.querySelector('.approval-dock button:not([disabled])') || root,
+      });
+      return true;
+    }
+    return {
+      open(memberId, approvalId) {
+        form = { approvalId, memberId, note: '', tag: true, busy: false, error: '' };
+        sig = '';
+        if (!sync()) modal.sync(null);
+      },
+      drop,
+      sync,
+      isActive: () => Boolean(form),
+      matches: (approvalId) => Boolean(form && form.approvalId === approvalId),
+    };
+  }
 
   // ------------------------------------------------------------ editing the card's nodes
 
@@ -277,7 +368,7 @@
     const resume = actionButton({ id: 'resume', label: jt('team.review.resume', 'Resume now'), size: 'sm', disabled: Boolean(why || s.busy), ariaBusy: Boolean(s.busy), attrs: described,
       title: why || jt('team.review.resumeTitle', 'Check for a team GPU now and carry on if one can run this chat'), dataset: { 'approval-id': String(a.approval_id || '') } });
     // The Allow can still be withdrawn: a stale or mistaken Allow is denied here (the turn ends, nothing runs).
-    const deny = actionButton({ id: 'deny', label: jt('team.review.gpuDeny', 'Deny'), size: 'sm', plain: true, className: 'tool-deny-btn', disabled: Boolean(why || s.busy),
+    const deny = actionButton({ id: 'deny', label: jt('team.review.gpuDeny', 'Deny'), size: 'sm', className: 'tool-deny-btn', disabled: Boolean(why || s.busy),
       attrs: described, title: why || jt('team.review.gpuDenyTitle', 'Withdraw this Allow and end the turn. Nothing runs.'), dataset: { 'approval-id': String(a.approval_id || '') } });
     const holder = make(doc, 'div', 'team-approval-gpu', '', { 'data-review-state': 'gpu' });
     const line = make(doc, 'p', '');
@@ -291,7 +382,7 @@
     if (why) holder.append(note(block, 'reader', why, whyId)); // the reason is on the card, beside the greyed buttons
     const actions = block.querySelector('.tool-approval-actions');
     if (actions) actions.replaceWith(holder);
-    for (const el of block.querySelectorAll('.team-conv-ask, .team-approval-ask')) el.remove();
+    for (const el of block.querySelectorAll('.team-conv-ask')) el.remove();
     if (reader) return;
     who(block, jt('team.review.gpuWho', 'Asked {asked} by {name}’s turn · allowed {allowed} by {by}. Kept until {until}.', { asked: stamp('time', a.parked_at),
       name: s.prompter || nameOf(s, a.prompter_member_id), allowed: stamp('time', a.decision && a.decision.at), by: youOr(s, by), until: stamp('date', a.expires_at) }));
@@ -304,7 +395,7 @@
       { time: s.changed.at || '' });
     const actions = block.querySelector('.tool-approval-actions');
     if (actions) actions.replaceWith(make(block.ownerDocument, 'p', 'tool-approval-parked-note', body, { 'data-review-state': 'changed' }));
-    for (const el of block.querySelectorAll('.team-conv-ask, .team-approval-ask, .tool-approval-facts')) el.remove();
+    for (const el of block.querySelectorAll('.team-conv-ask, .tool-approval-facts')) el.remove();
     if (a.parked_at) who(block, jt('team.review.changedWho', '{name}’s turn asked at {time}.', { name: s.prompter || nameOf(s, a.prompter_member_id), time: stamp('time', a.parked_at) }));
   }
 
@@ -347,5 +438,5 @@
     return true;
   }
 
-  return { GUIDANCE_MAX, NOTE_MAX, WRITE_TOOLS, lockOf, askState, guidanceHtml, syncGuidance, askFormHtml, syncAsk, decorate, fieldOf, restoreField, stamp, count };
+  return { GUIDANCE_MAX, NOTE_MAX, WRITE_TOOLS, lockOf, askState, guidanceHtml, syncGuidance, askFormHtml, askFormSpec, createAskModal, syncAsk, decorate, fieldOf, restoreField, stamp, count };
 });

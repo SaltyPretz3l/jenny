@@ -39,7 +39,7 @@ test('the shared fixture covers every entry of every list', () => {
   const names = new Set(FIXTURE.basenames.map((entry) => entry.name.toLowerCase()));
   const directories = new Set(FIXTURE.directories.map((entry) => entry.directory.toLowerCase()));
   for (const name of [...LIST.directory_names, ...LIST.profile_directory_names]) assert.ok(directories.has(name), name);
-  for (const name of LIST.exact_names) assert.ok(names.has(name), name);
+  for (const name of [...LIST.exact_names, ...LIST.allowed_exact_names]) assert.ok(names.has(name), name);
   for (const glob of [...LIST.basename_globs, ...LIST.broad_basename_globs]) {
     const pattern = new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`, 's');
     assert.ok([...names].some((name) => pattern.test(name)), glob);
@@ -130,12 +130,13 @@ test('a list that is not an array of lower-case names fails closed', () => {
   assertFailsClosed(matcherFor({ ...LIST, broad_basename_globs: ['[s]ecret'] }));
 });
 
-test('a list with an empty required list fails closed; the two optional lists may be empty', () => {
+test('a list with an empty required list fails closed; the optional lists may be empty', () => {
   for (const key of ['directory_names', 'exact_names', 'basename_globs']) assertFailsClosed(matcherFor({ ...LIST, [key]: [] }));
-  const matcher = matcherFor({ ...LIST, profile_directory_names: [], broad_basename_globs: [] });
+  const matcher = matcherFor({ ...LIST, profile_directory_names: [], broad_basename_globs: [], allowed_exact_names: [] });
   assert.equal(matcher.isSensitiveBasename('notes.txt'), false);
   assert.equal(matcher.isSensitiveBasenameBroad('my-secret.txt'), false);
   assert.equal(matcher.isSensitiveBasenameBroad('.env'), true);
+  assert.equal(matcher.isSensitiveBasename('.env.example'), true);
   assert.equal(matcher.isSensitiveProfileDirectoryName('.config'), false);
   assert.equal(matcher.isSensitiveProfileDirectoryName('.ssh'), true);
 });

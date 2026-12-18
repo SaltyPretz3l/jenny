@@ -33,9 +33,6 @@
   const RAIL_ROW_PX = 22;
   const KEY_PERSIST_DEBOUNCE_MS = 250;
   const RAIL_TEXTAREA_SELECTOR = '#homeScratchpadInput';
-  const ASK_REGION_SELECTOR = '.home-info-strip__ask';
-  const ASK_FIELD_SELECTOR = '[data-home-ask-input="1"]';
-  const ASK_SEND_SELECTOR = '.home-ask__send';
 
   function noop() {}
 
@@ -65,7 +62,6 @@
     const homeDashboardRail = dom.homeDashboardRail || null;
     const homeRailResizer = dom.homeRailResizer || null;
     const homeRailGrip = dom.homeRailGrip || null;
-    const homeInfoStrip = dom.homeInfoStrip || null;
     // Owner document of the wrapper first — this module never reads an ambient
     // `document`, so it works under any JSDOM harness.
     const documentRef = (homeDaybook && homeDaybook.ownerDocument)
@@ -78,9 +74,6 @@
       ? deps.getHomeConfig
       : function defaultGetHomeConfig() { return null; };
     const onConfigApplied = typeof deps.onConfigApplied === 'function' ? deps.onConfigApplied : noop;
-    // Handed the pill's text on Enter; returns true when it consumed it (the
-    // manager reuses the scratchpad's append-below-draft + navigate helper).
-    const onAsk = typeof deps.onAsk === 'function' ? deps.onAsk : null;
     const appendClientLog = typeof deps.appendClientLog === 'function' ? deps.appendClientLog : noop;
     const setTimeoutImpl = deps.setTimeoutImpl
       || function defaultSetTimeout(fn, ms) { return setTimeout(fn, ms); };
@@ -283,163 +276,6 @@
       schedulePersistWidth();
     }
 
-    /* Hero ask line (delegated off the info strip, which survives the strip's
-     * 30s chrome repaint):
-     *   Enter             - open a new chat (an untouched empty one is
-     *                       reused), prefill the composer and SEND.
-     *   Shift+Enter       - insert a newline; the field autosizes.
-     *   Ctrl/Cmd+Enter    - the same new chat, but prefill only.
-     *   IME composition   - every key belongs to the input method: an Enter
-     *                       that commits a candidate never submits.
-     *   empty Enter       - navigate + focus only, nothing written.
-     *   Escape            - blur. It NEVER destroys typed text.
-     *   click the send    - the same path as Enter, so there is exactly one
-     *                       submit path rather than a keyboard-only feature.
-     * The field clears only once onAsk reports success: a rejected create or an
-     * unreachable send must leave the user's text exactly where they typed it.
-     */
-    let askInFlight = false;
-
-    function askRegionOf(node) {
-      return node?.closest?.(ASK_REGION_SELECTOR) || null;
-    }
-
-    /* Auto-grow the field to its content and flag whether it holds any: reset
-     * the height so the box collapses to the rows="1" floor, then take the
-     * measured scrollHeight. The stylesheet's max-height is the 4-line ceiling,
-     * past which the field scrolls internally. The filled flag is what swaps
-     * the hint out for the send button, so EVERY value change - typed or
-     * programmatic - has to come through here. */
-    function refreshAskField(target) {
-      if (!target) {
-        return;
-      }
-      if (target.style) {
-        target.style.height = 'auto';
-        const measured = Number(target.scrollHeight);
-        if (Number.isFinite(measured) && measured > 0) {
-          target.style.height = `${measured}px`;
-        }
-      }
-      const region = askRegionOf(target);
-      if (!region?.dataset) {
-        return;
-      }
-      if (String(target.value || '').length > 0) {
-        region.dataset.askFilled = '1';
-      } else {
-        delete region.dataset.askFilled;
-      }
-    }
-
-    /* One flag, three consumers: the latch below, the CSS busy state, and the
-     * field itself. readOnly (not disabled) keeps the text visible and the
-     * caret where it was, so a failed send hands the question straight back. */
-    function setAskBusy(region, target, busy) {
-      askInFlight = busy === true;
-      if (target) {
-        target.readOnly = askInFlight;
-      }
-      if (!region?.dataset) {
-        return;
-      }
-      if (askInFlight) {
-        region.dataset.askBusy = '1';
-      } else {
-        delete region.dataset.askBusy;
-      }
-    }
-
-    function clearIfUnchanged(target, text) {
-      if (!fence.isDisposed() && String(target.value || '') === text) {
-        target.value = '';
-        // Shrink back to one row: no input event fires for a programmatic write.
-        refreshAskField(target);
-      }
-    }
-
-    /* The ONE submit path. The in-flight latch is set BEFORE onAsk runs and
-     * cleared on every exit - resolve, reject, AND a synchronous throw - so a
-     * second Enter (or a send click) during the two IPC round-trips inside
-     * startAsk cannot create a second session (F1). */
-    function submitAsk(target, options) {
-      if (!onAsk || !target || askInFlight) {
-        return;
-      }
-      const region = askRegionOf(target);
-      const text = String(target.value || '');
-      setAskBusy(region, target, true);
-      let outcome;
-      try {
-        outcome = onAsk(text, options);
-      } catch (_error) {
-        setAskBusy(region, target, false);
-        return;
-      }
-      if (outcome && typeof outcome.then === 'function') {
-        outcome.then(
-          fence.guard((settled) => {
-            setAskBusy(region, target, false);
-            if (settled !== false) clearIfUnchanged(target, text);
-          }),
-          fence.guard(() => { setAskBusy(region, target, false); })
-        );
-        return;
-      }
-      setAskBusy(region, target, false);
-      if (outcome !== false) {
-        clearIfUnchanged(target, text);
-      }
-    }
-
-    function handleAskKeydown(event) {
-      const target = event?.target;
-      if (target?.dataset?.homeAskInput !== '1') {
-        return;
-      }
-      // Same guard as the chat composer (renderer-enter-keydown-utils.js):
-      // Chromium can report the commit keystroke with isComposing already
-      // false, so keyCode 229 is checked too.
-      if (event.isComposing === true || event.keyCode === 229) {
-        return;
-      }
-      const key = String(event.key || '');
-      if (key === 'Escape') {
-        // Blur only: Escape never touches the draft.
-        target.blur?.();
-        return;
-      }
-      if (key !== 'Enter') {
-        return;
-      }
-      if (event.shiftKey === true) {
-        // Let the textarea insert the newline itself; the `input` listener
-        // below autosizes once the character actually exists (a keydown fires
-        // before it does).
-        return;
-      }
-      event.preventDefault?.();
-      submitAsk(target, { send: !(event.ctrlKey === true || event.metaKey === true) });
-    }
-
-    function handleAskInput(event) {
-      const target = event?.target;
-      if (target?.dataset?.homeAskInput !== '1') {
-        return;
-      }
-      refreshAskField(target);
-    }
-
-    function handleAskClick(event) {
-      const trigger = event?.target?.closest?.(ASK_SEND_SELECTOR);
-      if (!trigger) {
-        return;
-      }
-      event.preventDefault?.();
-      const field = askRegionOf(trigger)?.querySelector?.(ASK_FIELD_SELECTOR) || null;
-      submitAsk(field, { send: true });
-    }
-
     // Re-reads the persisted width off live config; called from the manager's
     // paint so an echoed config (or another window's write) lands visually.
     function syncFromConfig() {
@@ -453,8 +289,6 @@
 
     function dispose() {
       fence.dispose();
-      const askTarget = homeInfoStrip?.querySelector?.(ASK_FIELD_SELECTOR) || null;
-      setAskBusy(askRegionOf(askTarget), askTarget, false);
       cancelPersistTimer();
       if (dragState) {
         const finished = dragState;
@@ -472,17 +306,11 @@
       homeRailResizer?.removeEventListener?.('pointerdown', handleResizerPointerDown);
       homeRailResizer?.removeEventListener?.('keydown', handleResizerKeydown);
       homeRailGrip?.removeEventListener?.('pointerdown', handleGripPointerDown);
-      homeInfoStrip?.removeEventListener?.('keydown', handleAskKeydown);
-      homeInfoStrip?.removeEventListener?.('input', handleAskInput);
-      homeInfoStrip?.removeEventListener?.('click', handleAskClick);
     }
 
     homeRailResizer?.addEventListener?.('pointerdown', handleResizerPointerDown);
     homeRailResizer?.addEventListener?.('keydown', handleResizerKeydown);
     homeRailGrip?.addEventListener?.('pointerdown', handleGripPointerDown);
-    homeInfoStrip?.addEventListener?.('keydown', handleAskKeydown);
-    homeInfoStrip?.addEventListener?.('input', handleAskInput);
-    homeInfoStrip?.addEventListener?.('click', handleAskClick);
     applyWidth(railWidth);
 
     return {

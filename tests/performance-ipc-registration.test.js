@@ -222,38 +222,67 @@ test('row 187 W2: a ready managed llama-server is the sampled runtime when NInfe
   f.service.dispose();
 });
 
-test('row 187 W2: with the counter off a ready llama-server is not sampled; turning the counter on starts it', async () => {
+test('row 187 Q1: with both counter and warnings off a ready llama-server is not sampled; turning either on starts it', async () => {
   const f = fakeWiring();
+  await f.service.updateSettings({ schema_version: 1, show_counter: false, gpu_warnings_enabled: false });
   f.setLlama({ state: 'ready', pid: 41 });
   await tick(); await tick();
-  assert.deepEqual(f.lookups, [], 'counter off (warnings on by default): no identity, no sampler, no lookup');
+  assert.deepEqual(f.lookups, [], 'both settings off: no identity, no sampler, no lookup');
   assert.deepEqual(f.samples, []);
-  await f.service.updateSettings({ schema_version: 1, show_counter: true });
+  await f.service.updateSettings({ schema_version: 1, gpu_warnings_enabled: true });
   await tick(); await tick();
-  assert.deepEqual(f.lookups, [41], 'the counter change re-reads the runtime');
+  assert.deepEqual(f.lookups, [41], 'turning GPU warnings on resolves the ready llama-server');
   assert.deepEqual(f.samples.at(-1), { pid: 41, createdAt: 'ticks-41' });
-  await f.service.updateSettings({ schema_version: 1, show_counter: false });
+  await f.service.updateSettings({ schema_version: 1, gpu_warnings_enabled: false });
   await tick();
   const before = f.samples.length;
   await tick(); await tick();
-  assert.equal(f.samples.length, before, 'counter off again: the llama-server identity is dropped');
+  assert.equal(f.samples.length, before, 'both settings off again: the llama-server identity is dropped');
+  await f.service.updateSettings({ schema_version: 1, show_counter: true });
+  await tick(); await tick();
+  assert.deepEqual(f.lookups, [41, 41], 'turning the counter on resolves it again');
+  assert.deepEqual(f.samples.at(-1), { pid: 41, createdAt: 'ticks-41' });
   f.service.dispose();
 });
 
-test('row 187 W2: the calibrated warnings stay NInfer\'s: a llama-server runtime reaches the tracker as none', async () => {
-  const seen = [];
-  const recording = { accept: (_sample, context) => { seen.push(context.runtimeIdentity); return {}; }, snapshot: () => ({}), dismiss: () => ({ ok: false }) };
-  const collector = { sample: async () => ({ state: 'fresh' }), dispose() {} };
+test('row 187 Q1: calibrated GPU warnings watch managed llama-server models with the counter off', async () => {
+  const GiB = 1024 ** 3;
+  const freshSample = {
+    schema_version: 2, sequence: 1, sampled_at: 1000, cadence_ms: 2000,
+    state: 'fresh', reason: null,
+    adapter: { luid: '0x0_0x1', physical_index: 0, dedicated_total_bytes: 32 * GiB, dedicated_used_bytes: 31.5 * GiB, dedicated_free_bytes: 0.5 * GiB, shared_used_bytes: 0 },
+    managed_process: { pid: 41, created_at: 'ticks-41', basename: 'llama-server.exe', dedicated_bytes: 30 * GiB, shared_bytes: 0, engine_percent: 85, engine_type: 'Compute_0' },
+    external_processes: [], other_process_count: 0, truncated: false,
+  };
+  const trackerSeen = [];
+  let warning = { warning_id: null, state: 'clear', since: null, evidence_codes: [], dismissed_until: null, last_confirmed_state: 'clear' };
+  const recording = {
+    accept: (_sample, context) => {
+      trackerSeen.push(context);
+      if (context.runtimeIdentity?.pid === 41 && context.active) {
+        warning = { warning_id: 'warn-llama-1', state: 'low_headroom', since: 1000, evidence_codes: ['low_headroom_latched'], dismissed_until: null, last_confirmed_state: 'low_headroom' };
+      }
+      return warning;
+    },
+    snapshot: () => warning,
+    dismiss: () => ({ ok: false }),
+  };
+  const collector = { sample: async () => freshSample, dispose() {} };
   const f = fakeWiring({ createCollector: () => collector, createTracker: () => recording });
-  await f.service.updateSettings({ schema_version: 1, show_counter: true });
+  // Counter stays off; warnings are on by default.
+  assert.deepEqual(f.service.getSnapshot({ schema_version: 1, session_id: 'sess_1' }).settings, {
+    schema_version: 1, show_counter: false, gpu_warnings_enabled: true,
+  });
+  f.backend.activeStreams.set('stream_1', {});
+  f.backend.emit('chat-stream', { type: 'started', sessionId: 'sess_1', streamId: 'stream_1' });
   f.setLlama({ state: 'ready', pid: 41 });
   await tick(); await tick(); await tick();
-  assert.ok(seen.length > 0, 'the llama-server identity was sampled');
-  assert.ok(seen.every((identity) => identity === null), 'the tracker never saw the llama-server runtime');
-  seen.length = 0;
+  assert.deepEqual(trackerSeen.at(-1), { runtimeIdentity: { pid: 41, createdAt: 'ticks-41' }, active: true }, 'tracker receives llama-server runtime identity');
+  assert.equal(f.service.getSnapshot({ schema_version: 1, session_id: 'sess_1' }).gpu.warning.state, 'low_headroom');
+  assert.ok(f.bridge.some(([channel, payload]) => channel === 'performance.onChanged' && payload.scope === 'gpu'), 'warning transition publishes immediately');
   f.setNinfer({ state: 'ready', pid: 77 });
   await tick(); await tick(); await tick();
-  assert.deepEqual(seen.at(-1), { pid: 77, createdAt: 'ticks-77' }, 'NInfer keeps its warnings');
+  assert.deepEqual(trackerSeen.at(-1), { runtimeIdentity: { pid: 77, createdAt: 'ticks-77' }, active: true }, 'NInfer still reaches the tracker');
   f.service.dispose();
 });
 

@@ -222,3 +222,47 @@ test('card_add: authorization runs before the store is asked and again in the qu
   const missing = bare.check({ params, deviceId: 'device_d' });
   assert.deepEqual([missing.error.reason, missing.error.retryable], ['team_board_unavailable', true]);
 });
+
+test('RC-01: pinning a selected excerpt keeps only the excerpt and never discloses unselected text across projects', async (t) => {
+  const s = await setup(t);
+  const UNSELECTED = 'UNSELECTED_SENTINEL_9481';
+  // Message in #team (readable by Bob who writes in Y, different membership from X) with Markdown + unselected trailing text.
+  s.h.state.chat.getMessage = (channelId, messageId) => {
+    const map = new Map([
+      ['chan_team/m_pub', { id: 'm_pub', channel_id: 'chan_team', text: '**Public summary** for `snake_case_id` (2 * 3).\n```js\nconst my_var = 1;\n```\n\n' + UNSELECTED, deleted: null, thread_root_id: null }],
+    ]);
+    return { ok: true, message: map.get(`${channelId}/${messageId}`) ?? null };
+  };
+  s.row(s.sX, { id: 'msg_sel', role: 'user', content: 'Visible project note.\n\n' + UNSELECTED });
+
+  // Bob pins ONLY the selected rendered Markdown excerpt (including snake_case, multiplication, and code block) from #team into project Y's board.
+  const wanted = 'Public summary for snake_case_id (2 * 3). const my_var = 1;';
+  const cross = await s.h.ok(s.pin('bob', s.Y, { kind: 'message', channel_id: 'chan_team', message_id: 'm_pub' }, { excerpt: wanted }), 'cross-project excerpt');
+  const noteCard = (await s.cards(s.Y)).find((card) => card.id === cross.card_id);
+  assert.equal(noteCard.kind, 'note');
+  assert.equal(noteCard.data.text, wanted);
+  assert.equal(noteCard.data.text.includes(UNSELECTED), false, 'unselected sentinel never appears on destination board');
+
+  // Alice pins ONLY the selected excerpt from a Project Chat row into project X's board.
+  const chatPin = await s.h.ok(s.pin('alice', s.X, s.fromChat(s.sX, 'msg_sel'), { excerpt: 'Visible project note.' }), 'chat excerpt');
+  const chatCard = (await s.cards(s.X)).find((card) => card.id === chatPin.card_id);
+  assert.equal(chatCard.kind, 'chat');
+  assert.equal(chatCard.data.excerpt, 'Visible project note.');
+  assert.equal(chatCard.data.excerpt.includes(UNSELECTED), false, 'unselected sentinel never appears on chat card');
+
+  // Forged excerpt not present in source is refused fail-closed (never falls back to full message).
+  const beforeY = await s.rev(s.Y);
+  const forgedMsg = await s.pin('bob', s.Y, { kind: 'message', channel_id: 'chan_team', message_id: 'm_pub' }, { excerpt: 'Fabricated text not in message' });
+  assert.equal(forgedMsg.ok, false);
+  assert.equal(forgedMsg.error?.reason, 'team_board_excerpt_mismatch');
+  assert.equal(await s.rev(s.Y), beforeY);
+
+  const beforeX = await s.rev(s.X);
+  const forgedChat = await s.pin('alice', s.X, s.fromChat(s.sX, 'msg_sel'), { excerpt: 'Fabricated chat excerpt' });
+  assert.equal(forgedChat.ok, false);
+  assert.equal(forgedChat.error?.reason, 'team_board_excerpt_mismatch');
+  assert.equal(await s.rev(s.X), beforeX);
+
+  assert.equal(s.h.logText().includes(UNSELECTED), false, 'sentinel never reaches logs');
+  assert.equal(s.h.logText().includes('Public summary'), false, 'excerpt never reaches logs');
+});

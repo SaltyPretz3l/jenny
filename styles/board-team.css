@@ -3,29 +3,7 @@
  * to board-team*.js, board-list-view.js and board-proposals-view.js. No side accent bars, no new boxes, nothing that moves, so
  * nothing here needs a reduced-motion rule. Directions are logical; the pointers and held-note labels sit at board coordinates. */
 
-/* ---------------------------------------------------------------- the project button (the list's heading) */
-
-.board-list__project:has(> .board-list__project-button) {
-  padding: 0;
-}
-
-.board-list__project-button {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: var(--space-2);
-  align-items: center;
-  width: 100%;
-  margin: 0;
-  padding: var(--space-1) var(--space-4) var(--space-4);
-  color: inherit;
-  font: inherit;
-  text-align: start;
-}
-
-.board-list__project-name {
-  color: var(--text-primary);
-  overflow-wrap: anywhere;
-}
+/* ---------------------------------------------------------------- the team line in the project button (base button rules live in board-list.css) */
 
 .board-list__project-team {
   grid-column: 1;
@@ -36,17 +14,6 @@
 
 .board-list__project-team[hidden] {
   display: none;
-}
-
-.board-list__chevron {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-}
-
-/* The host-can-read line sits right under the count line, not at the foot of the column again. */
-.board-list__foot--team {
-  margin-block-start: 0;
-  padding-block-start: 0;
 }
 
 /* ---------------------------------------------------------------- the conversation column */
@@ -157,7 +124,7 @@
 .board-team-cursor span {
   margin-block-start: 12px;
   padding: 1px 6px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-xs);
   background: var(--board-team-hue);
   color: var(--bg-base);
   font-size: var(--font-size-caption);
@@ -274,21 +241,9 @@
   font-size: var(--font-size-caption);
 }
 
-.board-team-history__log > .board-team-history__confirm {
-  display: block;
-  padding-block: 0 var(--space-5);
-}
-
-.board-team-history__confirm .team-set-confirm {
-  margin-top: var(--space-1);
-  padding-top: var(--space-4);
-}
-
-.board-team-history__confirm .team-set-confirm p {
-  margin: 0 0 var(--space-4);
-  color: var(--text-primary);
-  font-size: var(--font-size-footnote);
-  line-height: 1.5;
+/* Collapse the empty modal body when team-settings.css has not been loaded alongside board-team.css. */
+.team-modal .inv-step-modal-body:empty {
+  display: none;
 }
 
 /* The deleted boards, under the boards list: one quiet line, and when it is open what the host still keeps. */

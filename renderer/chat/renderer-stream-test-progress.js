@@ -1,10 +1,10 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./renderer-tool-test-summary'));
+    module.exports = factory(require('./renderer-tool-test-summary'), require('../inventory/action-button'));
     return;
   }
-  root.rendererStreamTestProgress = factory(root.rendererToolTestSummary);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (summary) {
+  root.rendererStreamTestProgress = factory(root.rendererToolTestSummary, root.inventoryActionButton);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (summary, actionButton) {
   'use strict';
   /* Live progress of a running test command (row 96): tool_test_progress events
      paint a bar, a counts line, the per-file grid and the failures under the
@@ -372,5 +372,214 @@
     return { apply, applyBackgroundJobs, watchBackgroundJobs, settle, settleStream, dispose };
   }
 
-  return { createToolTestProgress };
+  /* Inline Stop control for long-running foreground commands (row 259):
+     watches backgroundJobs.onChanged for promoted foreground:true jobs (>= 4 s)
+     and patches an inventoryActionButton Stop control onto the matching live
+     tool row header without touching the row-model render cache. */
+  function createForegroundCommandStop(options = {}) {
+    const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t)
+      || globalThis.jennyI18nFallback
+      || function (k, d, p) {
+        return p ? String(d).replace(/\{(\w+)\}/g, (m, n) => (Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m)) : d;
+      };
+    const getChatTimeline = typeof options.getChatTimeline === 'function' ? options.getChatTimeline : () => null;
+    const renderButton = typeof options.actionButton === 'function' ? options.actionButton : (actionButton || globalThis.inventoryActionButton);
+    const SLOT_ATTR = 'data-fg-stop-slot';
+    const JOB_ATTR = 'data-fg-stop-job';
+    const active = new Map();
+    let bridgeRef = null;
+    let isVisibleSession = () => true;
+    let stopWatching = null;
+    let observer = null;
+    let observedTimeline = null;
+    let pendingFrame = null;
+    let painting = false;
+    let disposed = false;
+
+    function cancelScheduledPaint() {
+      if (!pendingFrame) return;
+      const { id, cancel } = pendingFrame;
+      pendingFrame = null;
+      cancel(id);
+    }
+
+    function disconnectObserver() { if (observer) { observer.disconnect(); observer = null; } observedTimeline = null; }
+
+    function findLiveToolRows(timeline, callId) {
+      if (!timeline || typeof timeline.querySelectorAll !== 'function' || !callId) return [];
+      const selector = SAFE_ID.test(callId)
+        ? `.tool-call-row--minimal[data-tool-call-id="${callId}"], .tool-call-block[data-call-id="${callId}"]`
+        : '.tool-call-row--minimal[data-tool-call-id], .tool-call-block[data-call-id]';
+      return [...timeline.querySelectorAll(selector)].filter((row) => {
+        const id = row.getAttribute('data-tool-call-id') || row.getAttribute('data-call-id');
+        if (id !== callId) return false;
+        const status = row.getAttribute('data-tool-status') || row.getAttribute('data-status') || '';
+        return !status || LIVE_STATUSES.has(status);
+      });
+    }
+
+    function removeSlotForCall(callId) {
+      const timeline = getChatTimeline();
+      if (!timeline || typeof timeline.querySelectorAll !== 'function') return;
+      for (const slot of timeline.querySelectorAll(`[${SLOT_ATTR}]`)) {
+        if (!callId || slot.getAttribute(SLOT_ATTR) === callId) slot.remove();
+      }
+    }
+
+    function mountOnRow(row, entry) {
+      const host = row.querySelector(':scope > .tool-call-row-header .tool-call-status-cluster')
+        || row.querySelector(':scope > .tool-call-header')
+        || null;
+      if (!host || typeof renderButton !== 'function') return;
+      let slot = host.querySelector(`[${SLOT_ATTR}]`);
+      if (!slot) {
+        slot = row.ownerDocument.createElement('span');
+        slot.className = 'tool-call-fg-stop-slot';
+        slot.setAttribute(SLOT_ATTR, entry.callId);
+        host.appendChild(slot);
+      }
+      const nextState = `${entry.jobId}:${entry.stopping ? '1' : '0'}`;
+      if (slot.getAttribute('data-fg-stop-state') === nextState) return;
+      slot.setAttribute('data-fg-stop-state', nextState);
+      const stopping = entry.stopping === true;
+      slot.innerHTML = renderButton({
+        plain: true,
+        className: 'session-rail-job-stop tool-call-fg-stop',
+        label: stopping ? jt('backgroundTasks.status.stopping', 'Stopping…') : jt('chat.backgroundJobs.stop', 'Stop'),
+        ariaLabel: jt('chat.backgroundJobs.stopAriaLabel', 'Stop background job: {command}', { command: entry.command }),
+        title: jt('chat.backgroundJobs.stopTitle', 'Stop this background job'),
+        disabled: stopping,
+        dataset: { 'fg-stop-job': entry.jobId },
+      });
+      const btn = slot.querySelector(`[${JOB_ATTR}]`);
+      if (btn && !stopping) {
+        btn.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (disposed || !bridgeRef || typeof bridgeRef.kill !== 'function') return;
+          const live = active.get(entry.callId);
+          if (!live || live.stopping) return;
+          live.stopping = true;
+          paintAll();
+          Promise.resolve(bridgeRef.kill(live.jobId)).then((result) => {
+            if (!disposed && result && result.ok === false && active.has(entry.callId)) {
+              active.get(entry.callId).stopping = false;
+              paintAll();
+            }
+          }, () => {
+            if (!disposed && active.has(entry.callId)) {
+              active.get(entry.callId).stopping = false;
+              paintAll();
+            }
+          });
+        });
+      }
+    }
+
+    function paintAll() {
+      const timeline = getChatTimeline();
+      if (!timeline || painting) return;
+      painting = true;
+      try {
+        const activeIds = new Set();
+        for (const entry of active.values()) {
+          if (!isVisibleSession(entry.sessionId)) continue;
+          activeIds.add(entry.callId);
+          for (const row of findLiveToolRows(timeline, entry.callId)) mountOnRow(row, entry);
+        }
+        if (typeof timeline.querySelectorAll === 'function') {
+          for (const slot of timeline.querySelectorAll(`[${SLOT_ATTR}]`)) {
+            if (!activeIds.has(slot.getAttribute(SLOT_ATTR))) slot.remove();
+          }
+        }
+      } finally {
+        painting = false;
+      }
+    }
+
+    function schedulePaint() {
+      if (disposed || pendingFrame) return;
+      const view = getChatTimeline()?.ownerDocument?.defaultView;
+      if (view && typeof view.requestAnimationFrame === 'function') {
+        const entry = {
+          id: null,
+          cancel: (fid) => { if (typeof view.cancelAnimationFrame === 'function') view.cancelAnimationFrame(fid); },
+        };
+        pendingFrame = entry;
+        entry.id = view.requestAnimationFrame(() => {
+          if (pendingFrame !== entry) return;
+          pendingFrame = null;
+          if (!disposed && active.size) paintAll();
+        });
+        return;
+      }
+      if (active.size) paintAll();
+    }
+
+    function ensureObserver() {
+      const timeline = getChatTimeline();
+      const ObserverCtor = timeline?.ownerDocument?.defaultView?.MutationObserver || globalThis.MutationObserver;
+      if (!timeline || typeof ObserverCtor !== 'function') return;
+      if (observer && observedTimeline === timeline) return;
+      disconnectObserver();
+      observedTimeline = timeline;
+      observer = new ObserverCtor(() => {
+        if (!disposed && !painting && active.size) schedulePaint();
+      });
+      observer.observe(timeline, { childList: true, subtree: true });
+    }
+
+    function applySnapshot(snapshot) {
+      if (disposed) return false;
+      const next = new Map();
+      for (const job of (Array.isArray(snapshot?.jobs) ? snapshot.jobs : [])) {
+        if (!job || job.foreground !== true) continue;
+        const state = String(job.state || '');
+        if (state !== 'running' && state !== 'killing') continue;
+        const jobId = normalizeId(job.jobId);
+        const callId = normalizeId(job.toolCallId);
+        const sessionId = normalizeId(job.sessionId);
+        if (jobId && callId && sessionId) {
+          next.set(callId, { jobId, callId, sessionId, command: String(job.command || '').trim() || jt('chat.backgroundJobs.backgroundJob', 'background job'), stopping: state === 'killing' || job.stopRequested === true });
+        }
+      }
+      for (const callId of [...active.keys()]) if (!next.has(callId)) removeSlotForCall(callId);
+      active.clear();
+      next.forEach((entry, callId) => active.set(callId, entry));
+      if (!active.size) { cancelScheduledPaint(); disconnectObserver(); return false; }
+      ensureObserver();
+      paintAll();
+      return true;
+    }
+
+    function watchBackgroundJobs(bridge, visibleFn) {
+      if (disposed || stopWatching || typeof bridge?.onChanged !== 'function') return false;
+      bridgeRef = bridge;
+      if (typeof visibleFn === 'function') isVisibleSession = visibleFn;
+      const onSnapshot = (snapshot) => {
+        try { applySnapshot(snapshot); } catch (_error) { /* ephemeral UI only */ }
+      };
+      const stop = bridge.onChanged(onSnapshot);
+      stopWatching = typeof stop === 'function' ? stop : () => {};
+      Promise.resolve().then(() => bridge.getState?.()).then((snapshot) => {
+        if (snapshot && !disposed) onSnapshot(snapshot);
+      }, () => {});
+      return true;
+    }
+
+    function dispose() {
+      disposed = true;
+      try { stopWatching?.(); } catch (_error) { /* ignore */ }
+      stopWatching = null;
+      cancelScheduledPaint();
+      disconnectObserver();
+      removeSlotForCall('');
+      active.clear();
+      bridgeRef = null;
+    }
+
+    return { applySnapshot, watchBackgroundJobs, dispose };
+  }
+
+  return { createToolTestProgress, createForegroundCommandStop };
 });

@@ -10,7 +10,11 @@ from sidecar.ai.error_codes import CMP_TOOL_DISABLED, CMP_TOOL_EXECUTION_FAILED
 from sidecar.ai.host_policy import HOST_EXECUTION_POLICY_VERSION
 from sidecar.ai.mcp.exceptions import MCPError
 from sidecar.ai.routing.auto_checkpoint import inject_restore_point
-from sidecar.ai.routing.tool_authority import admit_scoped_tool_call, is_electron_handoff_completion
+from sidecar.ai.routing.tool_authority import (
+    admit_scoped_tool_call,
+    bind_active_tool_call_id,
+    is_electron_handoff_completion,
+)
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 
 _PROCESS_BACKED_BUILTINS = frozenset({
@@ -272,10 +276,11 @@ def dispatch_tool_call(  # noqa: PLR0913
     inject_restore_point(tool_arguments, call=call, descriptor=descriptor)
     if getattr(request_context, "execution_context", None) is None:
         _dispatch_ready(on_dispatch_ready)
-        return kernel._mcp_client.execute_tool(
-            call.tool_id, tool_arguments, timeout_seconds=timeout_seconds,
-            cancel_handle=cancel_handle, **dispatch_kwargs,
-        )
+        with bind_active_tool_call_id(str(call.call_id or "")):
+            return kernel._mcp_client.execute_tool(
+                call.tool_id, tool_arguments, timeout_seconds=timeout_seconds,
+                cancel_handle=cancel_handle, **dispatch_kwargs,
+            )
     lease = _acquire_builtin_resource(
         runtime=runtime, call=call, arguments=admission_arguments,
         timeout_seconds=timeout_seconds,
@@ -290,10 +295,11 @@ def dispatch_tool_call(  # noqa: PLR0913
         )
         raise
     try:
-        result = kernel._mcp_client.execute_tool(
-            call.tool_id, tool_arguments, timeout_seconds=timeout_seconds,
-            cancel_handle=cancel_handle, **dispatch_kwargs,
-        )
+        with bind_active_tool_call_id(str(call.call_id or "")):
+            result = kernel._mcp_client.execute_tool(
+                call.tool_id, tool_arguments, timeout_seconds=timeout_seconds,
+                cancel_handle=cancel_handle, **dispatch_kwargs,
+            )
     except BaseException as error:
         cancelled = bool(getattr(cancel_handle, "cancelled", False))
         # A cancel that raced the server's error reply keeps that reply as its

@@ -40,6 +40,14 @@ READ_ONLY_COMMAND_REFUSAL = (
     "inside the project). This command can change files or run programs, so it needs Ask "
     "or Auto mode."
 )
+READ_ONLY_SENSITIVE_PATH_REFUSAL = (
+    "Only read-only commands on non-sensitive workspace files run in this mode. "
+    "This command references a sensitive path, so it needs Ask or Auto mode."
+)
+READ_ONLY_OUTSIDE_ROOT_REFUSAL = (
+    "Only read-only commands inside the project run in this mode. "
+    "This command references a path outside the workspace, so it needs Ask or Auto mode."
+)
 
 
 def is_candidate(config: Any, descriptor: Any) -> bool:
@@ -81,15 +89,23 @@ def candidate_classification(
     )
 
 
+def read_only_command_verdict_and_reason(
+    kernel: Any, call: Any, descriptor: Any, runtime: Any
+) -> tuple[CommandVerdict | None, str | None]:
+    """Return ``(verdict, reason)`` for a candidate, applying disguised-text escalation."""
+    context = getattr(getattr(runtime, "request_context", None), "execution_context", None)
+    classification = candidate_classification(kernel, call, descriptor, context)
+    if _is_disguised(classification):
+        return CommandVerdict.NEEDS_APPROVAL, getattr(classification, "reason", None)
+    return getattr(classification, "verdict", None), getattr(classification, "reason", None)
+
+
 def read_only_command_verdict(
     kernel: Any, call: Any, descriptor: Any, runtime: Any
 ) -> CommandVerdict | None:
     """:func:`candidate_classification`'s verdict for the runtime's request root."""
-    context = getattr(getattr(runtime, "request_context", None), "execution_context", None)
-    classification = candidate_classification(kernel, call, descriptor, context)
-    if _is_disguised(classification):
-        return CommandVerdict.NEEDS_APPROVAL
-    return getattr(classification, "verdict", None)
+    verdict, _reason = read_only_command_verdict_and_reason(kernel, call, descriptor, runtime)
+    return verdict
 
 
 def is_allowed_verdict(verdict: CommandVerdict | None) -> bool:
@@ -103,9 +119,18 @@ def read_only_grant(kernel: Any, call: Any, descriptor: Any, runtime: Any) -> st
     return None
 
 
-def read_only_command_refusal(verdict: CommandVerdict | None) -> str | None:
+def read_only_command_refusal(
+    verdict: CommandVerdict | None, *, reason: str | None = None
+) -> str | None:
     """The read-only-mode refusal for a candidate the classifier sent to approval."""
-    return READ_ONLY_COMMAND_REFUSAL if verdict is CommandVerdict.NEEDS_APPROVAL else None
+    if verdict is not CommandVerdict.NEEDS_APPROVAL:
+        return None
+    normalized_reason = str(reason or "").lower()
+    if "sensitive path" in normalized_reason:
+        return READ_ONLY_SENSITIVE_PATH_REFUSAL
+    if "outside the workspace" in normalized_reason:
+        return READ_ONLY_OUTSIDE_ROOT_REFUSAL
+    return READ_ONLY_COMMAND_REFUSAL
 
 
 def approval_grant_applies(policy_decision: Any, *, paranoid: bool) -> bool:
@@ -132,6 +157,8 @@ def approval_grant_applies(policy_decision: Any, *, paranoid: bool) -> bool:
 __all__ = [
     "READ_ONLY_COMMAND_GRANT",
     "READ_ONLY_COMMAND_REFUSAL",
+    "READ_ONLY_OUTSIDE_ROOT_REFUSAL",
+    "READ_ONLY_SENSITIVE_PATH_REFUSAL",
     "approval_grant_applies",
     "candidate_classification",
     "is_allowed_verdict",
@@ -139,5 +166,6 @@ __all__ = [
     "is_read_only_command",
     "read_only_command_refusal",
     "read_only_command_verdict",
+    "read_only_command_verdict_and_reason",
     "read_only_grant",
 ]

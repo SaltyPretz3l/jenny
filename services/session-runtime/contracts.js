@@ -356,6 +356,7 @@ module.exports = {
   MAX_WORK_RECORD_BYTES,
   PROMPT_PREVIEW_CHARS,
   RUNTIME_STORE_SCHEMA_VERSION,
+  SUMMARY_KEYS,
   cloneJson,
   createIndexDocument,
   hasExactKeys,

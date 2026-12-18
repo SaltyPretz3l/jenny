@@ -30,8 +30,11 @@
   const FIRST_SHOWN = 20;
   const MAX_HELD = 500;
   const NEWEST = Number.MAX_SAFE_INTEGER; // a before_seq no entry reaches: the tail
+  const SLOT = '\u2063';
+  let activitySeq = 0;
 
   function inv() { return globalThis.inventory || {}; }
+  const panelMenus = () => globalThis.rendererTeamPanelMenus || (typeof require === 'function' ? (() => { try { return require('./renderer-team-panel-menus'); } catch (_e) { return null; } })() : null);
   const tag = () => globalThis.jennyI18n?.tag?.() || undefined;
   const number = (n) => Number(n || 0).toLocaleString(tag());
   // "118 MB", "4.2 KB": the size in the page's own words.
@@ -105,9 +108,25 @@
     }
   }
 
-  function createActivity({ teamId, projectId, call, nameOf, conversationTitle, timeText, errorText, onChange }) {
+  function sentenceHtml(entry, who, where) {
+    const plain = sentence(entry, who, where);
+    const sid = entry && typeof entry.session_id === 'string' ? entry.session_id : '';
+    const title = sid ? column.clean(where(sid)) : '';
+    if (!sid || !title || typeof inv().actionButton !== 'function') return escapeHtml(plain);
+    const templated = sentence(entry, who, () => SLOT);
+    const parts = escapeHtml(templated).split(SLOT);
+    if (parts.length !== 2) return escapeHtml(plain);
+    const link = inv().actionButton({ plain: true, className: 'team-brain__src team-activity__link', label: title,
+      title: jt('team.activity.openChat', 'Open {conversation}', { conversation: title }),
+      dataset: { 'project-action': 'activity-open', 'session-id': sid } });
+    return parts[0] + link + parts[1];
+  }
+
+  function createActivity({ teamId, projectId, call, nameOf, conversationTitle, timeText, errorText, onChange, open = null, onOpenConversation = null }) {
     const ids = { team_id: teamId, project_id: projectId };
-    let entries = []; // newest first: { entry, text }
+    const activityId = String(++activitySeq);
+    let boundDoc = null;
+    let entries = []; // newest first: { entry, text, html }
     let olderFrom = 0; // the before_seq that reads the page before the oldest held; 0: none left
     let all = false;
     let reading = false;
@@ -117,8 +136,23 @@
     let epoch = 0;
 
     const page = (beforeSeq) => call('projectAudit', { ...ids, before_seq: beforeSeq, limit: PAGE });
-    const said = (list) => list.map((entry) => ({ entry, text: sentence(entry, nameOf, conversationTitle) }));
+    const said = (list) => list.map((entry) => ({ entry, text: sentence(entry, nameOf, conversationTitle), html: sentenceHtml(entry, nameOf, conversationTitle) }));
     const keep = (list) => { entries = list.slice(0, MAX_HELD); if (list.length > MAX_HELD) olderFrom = 0; };
+
+    function openConversation(sessionId, sourceEl) {
+      if (!sessionId || typeof sessionId !== 'string') return;
+      if (typeof onOpenConversation === 'function') { onOpenConversation(sessionId); return; }
+      if (typeof open === 'function') { open({ kind: 'conversation', teamId, sessionId }); return; }
+      const notify = globalThis.rendererTeamNotify;
+      if (notify && typeof notify.request === 'function') { notify.request({ kind: 'conversation', teamId, sessionId }); return; }
+      if (sourceEl && typeof sourceEl.dispatchEvent === 'function') {
+        try {
+          const win = (sourceEl.ownerDocument && sourceEl.ownerDocument.defaultView) || globalThis;
+          const EventCtor = win.CustomEvent || CustomEvent;
+          sourceEl.dispatchEvent(new EventCtor('team:open-conversation', { bubbles: true, detail: { teamId, projectId, sessionId } }));
+        } catch (_e) { /* fail soft when no navigation listener is present */ }
+      }
+    }
 
     async function load() {
       const run = ++epoch;
@@ -155,25 +189,77 @@
     }
 
     function html() {
+      bindDoc();
       const shown = all ? entries : entries.slice(0, FIRST_SHOWN);
-      const lines = shown.map((item) => '<li><time>' + escapeHtml(timeText(item.entry.at)) + '</time><span dir="auto">' + escapeHtml(item.text) + '</span></li>').join('');
+      const lines = shown.map((item) => '<li><time>' + escapeHtml(timeText(item.entry.at)) + '</time><span dir="auto">' + item.html + '</span></li>').join('');
       const more = !all && entries.length > FIRST_SHOWN ? 'show' : (all && olderFrom ? 'older' : '');
       const label = more === 'older' ? jt('team.activity.earlier', 'Show earlier activity') : jt('team.activity.showAll', 'Show all activity');
       const after = more ? '<div class="team-set-after">' + inv().actionButton({ label, variant: 'ghost', size: 'sm', title: label, disabled: reading, dataset: { 'project-action': 'activity-more' } }) + '</div>' : '';
       const empty = !entries.length && loaded && !error ? '<p class="team-page__fact">' + escapeHtml(jt('team.activity.none', 'Nothing has happened in this project yet.')) + '</p>' : '';
-      return '<section data-team-project-section="activity"><h4 class="team-sec-quiet">' + escapeHtml(jt('team.activity.heading', 'Activity')) + '</h4>' + empty
+      return '<section data-team-project-section="activity" data-activity-id="' + activityId + '"><h4 class="team-sec-quiet">' + escapeHtml(jt('team.activity.heading', 'Activity')) + '</h4>' + empty
         + (lines ? '<ul class="team-set-log">' + lines + '</ul>' : '') + after + (error ? '<p class="team-set-note" role="status">' + escapeHtml(error) + '</p>' : '') + '</section>';
     }
 
     function onClick(target) {
-      if (target.dataset.projectAction !== 'activity-more') return false;
+      const action = target && target.dataset ? target.dataset.projectAction : '';
+      if (action === 'activity-open') {
+        const sid = target.dataset.sessionId;
+        if (sid) openConversation(sid, target);
+        return true;
+      }
+      if (action !== 'activity-more') return false;
       if (!all) { all = true; onChange(); } else void older();
       return true;
     }
 
+    function onContextMenu(event) {
+      if (disposed || !event || event.defaultPrevented) return false;
+      const pm = panelMenus();
+      const target = event.target;
+      if (!pm || !target || typeof target.closest !== 'function' || pm.isEditable(target)) return false;
+      const sec = target.closest('[data-activity-id="' + activityId + '"]');
+      if (!sec) return false;
+      const li = target.closest('li');
+      if (!li || !sec.contains(li)) return false;
+      const list = li.parentNode;
+      const idx = list && list.children ? Array.prototype.indexOf.call(list.children, li) : -1;
+      const shown = all ? entries : entries.slice(0, FIRST_SHOWN);
+      const found = idx >= 0 && idx < shown.length ? shown[idx] : null;
+      const span = li.querySelector('span');
+      const text = (found ? found.text : (span ? span.textContent : li.textContent) || '').trim();
+      const sid = (found && found.entry && typeof found.entry.session_id === 'string' && found.entry.session_id) || '';
+      const doc = target.ownerDocument || globalThis.document;
+      const items = [];
+      if (text) items.push({ value: 'copy-entry', label: jt('team.activity.copyEntry', 'Copy entry'), action: () => { void pm.copyText(text, doc); } });
+      if (sid) items.push({ value: 'open-conversation', label: jt('team.activity.openConversation', 'Open conversation'), action: () => openConversation(sid, li) });
+      if (!items.length) return false;
+      return pm.openMenu(event, items, { ariaLabel: jt('team.activity.menuLabel', 'Activity actions'), restoreFocusTo: li, stopPropagation: true });
+    }
+
+    function bindDoc() {
+      const doc = globalThis.document;
+      if (boundDoc === doc || disposed) return;
+      if (boundDoc && typeof boundDoc.removeEventListener === 'function') boundDoc.removeEventListener('contextmenu', onContextMenu);
+      boundDoc = doc && typeof doc.addEventListener === 'function' ? doc : null;
+      if (boundDoc) boundDoc.addEventListener('contextmenu', onContextMenu);
+    }
+
+    bindDoc();
     // The first read starts after the page holds this section (its first redraw would otherwise make another).
     void Promise.resolve().then(() => { if (!disposed) void load(); });
-    return { html, latest: () => (loaded && !error ? (entries.length ? entries[0].entry.at : 0) : null), onClick, refresh: load, dispose() { disposed = true; entries = []; } };
+    return {
+      html,
+      latest: () => (loaded && !error ? (entries.length ? entries[0].entry.at : 0) : null),
+      onClick,
+      onContextMenu,
+      refresh: load,
+      dispose() {
+        disposed = true;
+        if (boundDoc && typeof boundDoc.removeEventListener === 'function') boundDoc.removeEventListener('contextmenu', onContextMenu);
+        boundDoc = null;
+        entries = [];
+      },
+    };
   }
 
   return { createActivity, sizeText };

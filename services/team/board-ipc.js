@@ -43,6 +43,9 @@ const pinSource = (value) => (exactly(value, ['kind', 'channel_id', 'message_id'
   ? channelKind(value.channel_id) !== null && isMessageId(value.message_id)
   : exactly(value, ['kind', 'session_id', 'message_id']) && value.kind === 'conversation' && isSessionId(value.session_id)
     && typeof value.message_id === 'string' && CONVERSATION_MESSAGE_ID.test(value.message_id));
+const EXCERPT_MAX = 4000;
+const pinExcerpt = (value) => typeof value === 'string' && value.length >= 1 && value.length <= EXCERPT_MAX
+  && (typeof value.isWellFormed !== 'function' || value.isWellFormed());
 const coordinate = (value) => Number.isFinite(value) && Math.abs(value) <= COORDINATE_MAX;
 const selected = (value) => Array.isArray(value) && value.length <= SELECTED_MAX && value.every(cardId);
 const proposalId = (value) => typeof value === 'string' && value.length >= 1 && value.length <= PROPOSAL_ID_MAX && !CONTROL.test(value);
@@ -81,7 +84,7 @@ const BOARD_METHODS = Object.freeze({
   boardAssetAdd: { fields: { ...BOARD, bytes } },
   boardAssetRead: { fields: { ...BOARD, asset: ids.isAssetId } },
   boardImport: { fields: { ...PROJECT, board: isPlain } },
-  boardCardAdd: { fields: { ...BOARD, source: pinSource } },
+  boardCardAdd: { fields: { ...BOARD, source: pinSource, excerpt: pinExcerpt }, optional: ['excerpt'] },
 });
 
 // The host operation each method sends; null is the open board's client (its snapshot, its queue, its close) or

@@ -18,6 +18,8 @@
   var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
 
   var escape = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
+  var logViewModule = (typeof globalThis !== 'undefined' && globalThis.rendererSettingsChangedLog)
+    || (typeof require === 'function' ? require('./renderer-settings-changed-log.js') : null);
   var COPIED_MS = 2000;
 
   function reasonOf(error) {
@@ -30,22 +32,49 @@
     var host = d.host;
     var actionButton = d.inventory.actionButton;
     var statusRow = d.inventory.statusRow;
+    var rawSegmented = d.inventory.segmentedControl;
+    var segmentedControl = typeof rawSegmented === 'function' ? rawSegmented : (rawSegmented && rawSegmented.segmentedControl);
+    var initSegmented = (rawSegmented && rawSegmented.initSegmentedHandlers) || (segmentedControl && segmentedControl.initSegmentedHandlers);
+    var buildRecentHtml = (d.logView && d.logView.buildRecentChangesHtml)
+      || (logViewModule && logViewModule.buildRecentChangesHtml)
+      || null;
+    var hasRecentView = typeof d.getRecentModel === 'function' && typeof segmentedControl === 'function' && typeof buildRecentHtml === 'function';
     var setTimer = d.setTimer || function (fn, ms) { return globalThis.setTimeout(fn, ms); };
     var clearTimer = d.clearTimer || function (id) { globalThis.clearTimeout(id); };
 
+    var activeView = 'defaults';
+    var uninstallSegmented = null;
     var summaryMessage = '';
     var resetMessage = '';
+    var logMessage = '';
     var copied = false;
     var copyTimer = null;
     var resetOpen = false;
     var resetRunning = false;
     var revertRunning = false;
+    var clearOpen = false;
+    var clearRunning = false;
+    var putBackRunning = false;
     var lastHtml = null;
     var disposed = false;
+
+    function switchHtml() {
+      if (!hasRecentView) return '';
+      return '<div class="settings-changed-switch" data-changed-switch>' + segmentedControl({
+        id: 'changesViewSwitch',
+        ariaLabel: jt('settings.changed.viewSwitchAria', 'What to show'),
+        value: activeView,
+        options: [
+          { value: 'defaults', label: jt('settings.changed.tabDefaults', 'Different from default') },
+          { value: 'recent', label: jt('settings.changed.tabRecent', 'Recent changes') },
+        ],
+      }) + '</div>';
+    }
 
     host.innerHTML = '<div class="settings-card-header"><h3 data-changed-heading tabindex="-1">'
       + escape(jt('settings.changed.title', 'Changed settings')) + '</h3></div>'
       + '<p class="settings-copy">' + escape(jt('settings.changed.description', 'Every setting that is not the way Jenny ships it. Click a name to go to it.')) + '</p>'
+      + switchHtml()
       + '<div class="settings-changed-body" data-changed-body></div>';
     var heading = host.querySelector('[data-changed-heading]');
     var body = host.querySelector('[data-changed-body]');
@@ -182,19 +211,41 @@
 
     // ── render ──────────────────────────────────────────────────────────
 
+    function escapeAttr(value) {
+      return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    }
+
     function focusSelector(active) {
       if (!active || !body.contains(active)) return '';
+      var putback = active.getAttribute('data-changed-putback');
+      if (putback) return '[data-changed-putback="' + escapeAttr(putback) + '"]';
       var action = active.getAttribute('data-action');
-      if (action) return '[data-action="' + action + '"]';
+      if (action) return '[data-action="' + escapeAttr(action) + '"]';
       var jump = active.getAttribute('data-changed-jump');
-      return jump ? '[data-changed-jump="' + jump.replace(/"/g, '\\"') + '"]' : '';
+      return jump ? '[data-changed-jump="' + escapeAttr(jump) + '"]' : '';
     }
 
     function render() {
       if (disposed) return;
-      var model = d.getModel();
-      if (model.resettable === 0) resetOpen = false;
-      var html = bodyHtml(model, d.getLimitsStatus());
+      var html;
+      if (activeView === 'recent' && hasRecentView) {
+        var recentModel = d.getRecentModel();
+        if (recentModel.count === 0) clearOpen = false;
+        html = buildRecentHtml({
+          model: recentModel,
+          status: typeof d.getLogStatus === 'function' ? d.getLogStatus() : 'ok',
+          actionButton: actionButton,
+          statusRow: statusRow,
+          busy: putBackRunning || resetRunning || revertRunning || clearRunning,
+          clearOpen: clearOpen,
+          clearRunning: clearRunning,
+          message: logMessage,
+        });
+      } else {
+        var model = d.getModel();
+        if (model.resettable === 0) resetOpen = false;
+        html = bodyHtml(model, d.getLimitsStatus());
+      }
       if (html === lastHtml) return;
       var keep = focusSelector(host.ownerDocument.activeElement);
       lastHtml = html;
@@ -305,9 +356,86 @@
       focusAction('changed-reset');
     }
 
+    function setView(next) {
+      if (!hasRecentView || (next !== 'defaults' && next !== 'recent') || next === activeView) return;
+      activeView = next;
+      resetOpen = false;
+      clearOpen = false;
+      logMessage = '';
+      if (typeof d.onViewChange === 'function') d.onViewChange(activeView);
+      render();
+    }
+
+    function closeClearStrip() {
+      clearOpen = false;
+      render();
+      focusAction('changed-log-clear');
+    }
+
+    function onPutBackClick(button) {
+      if (button.disabled || putBackRunning || resetRunning || revertRunning || clearRunning || typeof d.putBack !== 'function') return;
+      var id = button.getAttribute('data-changed-putback');
+      var entries = (d.getRecentModel().entries) || [];
+      var entry = entries.find(function (item) { return item.id === id; });
+      if (!entry || !entry.canPutBack) return;
+      putBackRunning = true;
+      logMessage = '';
+      render();
+      var attempt;
+      try { attempt = Promise.resolve(d.putBack(entry)); } catch (error) { attempt = Promise.reject(error); }
+      attempt.then(function () {
+        putBackRunning = false;
+        if (disposed) return;
+        succeeded();
+        render();
+        focusEl(host.querySelector('[data-changed-log-id] [data-changed-jump]') || heading);
+      }, function (error) {
+        putBackRunning = false;
+        if (disposed) return;
+        logMessage = jt('settings.changed.putBackFailed', "Couldn't put back {label}: {message}", { label: entry.label, message: reasonOf(error) });
+        render();
+      });
+    }
+
+    function runClearLog() {
+      if (clearRunning || typeof d.clearLog !== 'function') return;
+      clearRunning = true;
+      logMessage = '';
+      render();
+      var attempt;
+      try { attempt = Promise.resolve(d.clearLog()); } catch (error) { attempt = Promise.reject(error); }
+      attempt.then(function () {
+        clearRunning = false;
+        if (disposed) return;
+        clearOpen = false;
+        succeeded();
+        render();
+        focusEl(heading);
+      }, function (error) {
+        clearRunning = false;
+        if (disposed) return;
+        clearOpen = false;
+        logMessage = jt('settings.changed.clearFailed', "Couldn't clear recent changes: {message}", { message: reasonOf(error) });
+        render();
+        focusAction('changed-log-clear');
+      });
+    }
+
+    function onSegmentedChange(event) {
+      var detail = event && event.detail;
+      if (!detail || detail.id !== 'changesViewSwitch') return;
+      setView(detail.value);
+    }
+
     function onClick(event) {
       var target = event.target;
       if (!target || typeof target.closest !== 'function') return;
+      var putback = target.closest('[data-changed-putback]');
+      if (putback && host.contains(putback)) {
+        event.stopPropagation();
+        onPutBackClick(putback);
+        return;
+      }
       var back = target.closest('[data-setting-revert]');
       if (back && host.contains(back)) {
         event.stopPropagation();
@@ -324,7 +452,18 @@
       var action = button.getAttribute('data-action');
       if (action === 'changed-copy') onCopyClick();
       else if (action === 'changed-retry') d.retryLimits();
-      else if (action === 'changed-reset') {
+      else if (action === 'changed-log-retry') { if (typeof d.retryLog === 'function') d.retryLog(); }
+      else if (action === 'changed-log-clear') {
+        if (clearOpen || clearRunning) return;
+        clearOpen = true;
+        logMessage = '';
+        render();
+        focusAction('changed-log-clear-cancel');
+      } else if (action === 'changed-log-clear-cancel') {
+        if (!clearRunning) closeClearStrip();
+      } else if (action === 'changed-log-clear-confirm') {
+        runClearLog();
+      } else if (action === 'changed-reset') {
         if (resetOpen || resetRunning) return;
         resetOpen = true;
         resetMessage = '';
@@ -338,26 +477,38 @@
     }
 
     function onKeydown(event) {
-      if (event.key !== 'Escape' || resetRunning || !resetOpen) return;
+      if (event.key !== 'Escape') return;
       var target = event.target;
       if (!target || typeof target.closest !== 'function' || !target.closest('.projects-confirm')) return;
-      event.stopPropagation();
-      closeStrip();
+      if (activeView === 'recent' && clearOpen && !clearRunning) {
+        event.stopPropagation();
+        closeClearStrip();
+      } else if (activeView === 'defaults' && resetOpen && !resetRunning) {
+        event.stopPropagation();
+        closeStrip();
+      }
     }
 
+    if (hasRecentView && typeof initSegmented === 'function' && host.ownerDocument && !host.ownerDocument.__invSegmentedHandlersInstalled) {
+      uninstallSegmented = initSegmented(host) || null;
+    }
     host.addEventListener('click', onClick);
     host.addEventListener('keydown', onKeydown);
+    host.addEventListener('inv-segmented-change', onSegmentedChange);
 
     function dispose() {
       if (disposed) return;
       disposed = true;
+      if (typeof uninstallSegmented === 'function') uninstallSegmented();
+      uninstallSegmented = null;
       host.removeEventListener('click', onClick);
       host.removeEventListener('keydown', onKeydown);
+      host.removeEventListener('inv-segmented-change', onSegmentedChange);
       if (copyTimer !== null) clearTimer(copyTimer);
       copyTimer = null;
     }
 
-    return { render: render, dispose: dispose };
+    return { render: render, dispose: dispose, getView: function () { return activeView; } };
   }
 
   return {

@@ -73,10 +73,6 @@
       setActiveView = noop,
       renderAll = noop,
       applyCompanionPayload = noop,
-      // The ask pill's seam: the shell's real New chat path. A Home ask then
-      // goes out through the composer's own send control, never a second
-      // send path.
-      handleCreateSession = null,
     } = deps.callbacks || {};
     // Owner document of the grid first: the hidden strip and every registry
     // widget are created here and inserted around/into that deps-provided host.
@@ -131,8 +127,8 @@
       applySchedulerPayload, applyCalendarPayload, applyCalendarChange, applyHomeConfigPayload, applyProactivePayload,
       seedDashboardState,
     } = stateUtils.createStateAppliers(state);
-    const { sendScratchpadToChat, startAskFromPill } = chatUtils.createChatHandoff({
-      state, documentRef, windowRef, handleCreateSession, appendClientLog, setActiveView, renderAll,
+    const { sendScratchpadToChat } = chatUtils.createChatHandoff({
+      documentRef, windowRef, setActiveView, renderAll,
     });
     const {
       isEditMode, buildEditToolbar, renderHiddenStrip, handleFocusHotkey, handleStripClick, handleGridClick,
@@ -142,7 +138,7 @@
     });
 
     // The hero's page-level controls (focus mode / edit layout) live in one
-    // popover menu beside the ask pill; the items reuse the strip delegation's
+    // popover menu in the info strip; the items reuse the strip delegation's
     // datasets, so this controller owns presentation only.
     const pageMenuController = pageMenuModule?.createPageMenuController?.({
       documentRef,
@@ -151,16 +147,14 @@
       actionButton: actionButton || undefined,
     }) || null;
 
-    // Owns the rail width, the scratchpad-height grip, and the hero ask pill's
-    // keys. Callbacks below are hoisted declarations, live before any pointer
-    // or key event can fire.
+    // Owns the rail width and the scratchpad-height grip. Callbacks below are
+    // hoisted declarations, live before any pointer or key event can fire.
     const daybookController = daybookModule?.createDaybookController?.({
       documentRef,
       shell,
-      dom: { homeDaybook, homeDashboardRail, homeRailResizer, homeRailGrip, homeInfoStrip },
+      dom: { homeDaybook, homeDashboardRail, homeRailResizer, homeRailGrip },
       getHomeConfig: () => state.homeConfig,
       onConfigApplied: (config) => { applyHomeConfigPayload(config); repaintIfHomeActive(); },
-      onAsk: (text, options) => startAskFromPill(text, options),
       appendClientLog,
       setTimeoutImpl,
       clearTimeoutImpl,
@@ -260,11 +254,10 @@
       if (!infoStripRenderer || !homeInfoStrip) return;
       guardPaintStep('home.dashboard_info_strip_failed', () => {
         infoStripRenderer.render(homeInfoStrip, { state });
-        // The page menu joins the ask pill INSIDE the built-once region,
-        // so the chrome repaint above never touches a live draft.
-        const askRegion = homeInfoStrip.querySelector?.('.home-info-strip__ask');
-        if (askRegion && pageMenuController) {
-          pageMenuController.ensure(askRegion);
+        // The page menu mounts as a built-once sibling of .home-info-strip__chrome,
+        // so the 30s chrome repaint never rebuilds or closes it.
+        if (pageMenuController) {
+          pageMenuController.ensure(homeInfoStrip);
           pageMenuController.sync();
         }
       });

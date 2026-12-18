@@ -192,7 +192,7 @@ const STORE = '../../renderer/team/renderer-team-store';
 const CHAT_STORE = '../../renderer/team/renderer-team-chat-store';
 const TAB = '../../renderer/team/renderer-team-tab';
 const MODEL_STORE = '../../renderer/team/renderer-team-model-store';
-const MODULES = ['strings', 'view', 'owner-view', 'pairing', 'gpu', 'network', 'lifecycle', 'models'].map((name) => `../../renderer/shell/renderer-settings-team-${name}`)
+const MODULES = ['strings', 'view', 'owner-view', 'pairing', 'gpu', 'network', 'lifecycle', 'models', 'modals'].map((name) => `../../renderer/shell/renderer-settings-team-${name}`)
   .concat(SECTION, STORE, CHAT_STORE, TAB, MODEL_STORE, '../../renderer/team/renderer-team-tab-gate',
     ...['channels', 'dm-picker', 'gpus', 'tab-view', 'message-row', 'pop', 'marks', 'receipts', 'pins', 'files', 'timeline', 'attach', 'notice', 'chat-writes', 'message-actions', 'composer', 'presence', 'thread-data', 'thread', 'link', 'search', 'notify', 'export', 'palette', 'server', 'start', 'overview'].map((name) => `../../renderer/team/renderer-team-${name}`));
 
@@ -225,6 +225,7 @@ function inventory() {
     toggleSwitch: require('../../renderer/inventory/toggle-switch').toggleSwitch,
     popover: require('../../renderer/inventory/popover'),
     progressBar: require('../../renderer/inventory/progress-bar'),
+    stepModal: require('../../renderer/inventory/step-modal'),
   };
 }
 
@@ -354,8 +355,12 @@ function harness({ host = NONE, teams = [], answers = {}, show = true, models = 
     select.dispatchEvent(new window.Event('change', { bubbles: true }));
   };
   const sent = (method) => calls.filter((call) => call.method === method);
+  const modal = (s) => {
+    const m = window.document.querySelector('[data-step-modal]');
+    return s ? (m ? m.querySelector(s) : null) : m;
+  };
   return {
-    window, container, calls, listeners, section, restore, type, choose, sent, stored, logged, copied,
+    window, container, calls, listeners, section, restore, type, choose, sent, stored, logged, copied, modal,
     store, chat, tab, teamView, opened, cleanups, ...page,
     // The Team view, with the same queries as the Settings page above.
     view: scope(teamView),

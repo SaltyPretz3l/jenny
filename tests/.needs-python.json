@@ -9,7 +9,7 @@
     "tests/cli/print-mode.test.js",
     "tests/managed-sidecar/managed-sidecar-mutation-refresh.test.js",
     "tests/managed-sidecar/managed-sidecar-workspace-recovery-config.test.js",
-    "tests/mcp-discovery-service.test.js",
+    "tests/mcp-discovery-service-python.test.js",
     "tests/server/stdio-decisions.test.js",
     "tests/server/stdio-persistence.test.js",
     "tests/server/team-pool-sidecar.test.js",

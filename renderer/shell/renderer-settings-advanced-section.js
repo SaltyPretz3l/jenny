@@ -327,6 +327,27 @@
       }
     }
 
+    function recordTuningChanges(doc, entries) {
+      if (Array.isArray(entries) && entries.length) {
+        try {
+          var api = globalThis.jennyShell && globalThis.jennyShell.settingsChangeLog;
+          if (api && typeof api.record === 'function') Promise.resolve(api.record(entries)).catch(function () {});
+        } catch (_error) { /* logging never blocks saving a limit */ }
+      }
+      try {
+        var EventCtor = (doc && doc.defaultView && doc.defaultView.CustomEvent) || globalThis.CustomEvent;
+        if (doc && typeof doc.dispatchEvent === 'function' && typeof EventCtor === 'function') {
+          doc.dispatchEvent(new EventCtor('jenny:settings-limits-changed'));
+        }
+      } catch (_error) { /* notification is best-effort */ }
+    }
+
+    function currentFieldValue(key) {
+      var field = lastState.fields.find(function (item) { return item.key === key; });
+      if (!field) return undefined;
+      return Object.prototype.hasOwnProperty.call(lastState.values, key) ? lastState.values[key] : field.default;
+    }
+
     /* One call site for every mutation so the in-flight guard, the failure
      * surfacing, and the re-render cannot drift apart between handlers.
      * While one change is applying (a sidecar refresh - seconds, not ms) every
@@ -334,7 +355,7 @@
      * that the post-apply re-render would silently revert; one that slips through
      * anyway (keyboard, programmatic) is not sent, and the page status already
      * says another change is still applying. */
-    async function submit(dom, invoke, fieldKey) {
+    async function submit(dom, invoke, fieldKey, onApplied) {
       if (inFlight) return;
       inFlight = true;
       statusOverride = null;
@@ -361,6 +382,10 @@
         var status = result && result.status;
         if (result && result.state) setState(result.state, dom, fieldKey);
         else await refresh(dom, fieldKey);
+        if (status === 'applied') {
+          var logged = typeof onApplied === 'function' ? onApplied() : [];
+          recordTuningChanges(doc, logged);
+        }
         if (status === 'applied' && result && result.reason === 'deferred') {
           statusOverride = { tone: 'success', text: jt('settings.advanced.savedForNextStart', 'Saved. The engine is not running right now, so this applies the next time it starts.') };
         }
@@ -413,15 +438,21 @@
       var target = dom || {};
       render(target);
 
-      function updateKey(key, value) {
+      function updateKey(key, value, who) {
         clearArm();
+        var before = currentFieldValue(key);
         submit(target, function () {
           var bridge = getBridge();
           if (!bridge || typeof bridge.update !== 'function') {
             return { status: 'rejected', reason: 'bridge_unavailable' };
           }
           return bridge.update({ key: key, value: value });
-        }, key);
+        }, key, function () {
+          var after = currentFieldValue(key);
+          return before !== undefined && after !== undefined && before !== after
+            ? [{ settingId: FIELD_ID_PREFIX + key, before: before, after: after, who: who || 'you' }]
+            : [];
+        });
       }
 
       registerSectionListener(target.advancedTuningFields, 'change', function (event) {
@@ -461,7 +492,7 @@
         }
         var button = closest('[data-setting-revert]');
         if (!button || !button.getAttribute('data-setting-revert').startsWith(FIELD_ID_PREFIX)) return;
-        updateKey(fieldKeyOf(button.getAttribute('data-setting-revert')), null);
+        updateKey(fieldKeyOf(button.getAttribute('data-setting-revert')), null, 'reset');
       });
 
       registerSectionListener(target.advancedTuningFields, 'limits-lines-updated', function () {
@@ -490,16 +521,23 @@
         }
         clearArm();
         var limitsSaved = true;
+        var resetBefore = lastState.fields
+          .filter(function (field) { return PAGE_TUNING_KEYS.indexOf(field.key) !== -1 && isModified(field); })
+          .map(function (field) { return { key: field.key, before: lastState.values[field.key], after: field.default }; });
         submit(target, async function () {
           if (typeof options.resetLimitsToDefaults === 'function') limitsSaved = (await options.resetLimitsToDefaults()) === true;
           // Only the keys this page shows: a stored value with no row here is not a reason to reset the engine.
-          if (!lastState.fields.some(function (field) { return PAGE_TUNING_KEYS.indexOf(field.key) !== -1 && isModified(field); })) return { status: 'applied' };
+          if (!resetBefore.length) return { status: 'applied' };
           var bridge = getBridge();
           if (!bridge || typeof bridge.reset !== 'function') {
             return { status: 'rejected', reason: 'bridge_unavailable' };
           }
           return bridge.reset();
-        }, '').then(function () {
+        }, '', function () {
+          return resetBefore
+            .filter(function (item) { return item.before !== item.after; })
+            .map(function (item) { return { settingId: FIELD_ID_PREFIX + item.key, before: item.before, after: item.after, who: 'reset' }; });
+        }).then(function () {
           // A refused limits half outranks the engine half's "saved" line; an engine failure keeps its own message.
           if (limitsSaved || (statusOverride && statusOverride.tone === 'danger')) return;
           statusOverride = { tone: 'danger', text: jt('runtime.limits.failed', "Limits weren't saved. They changed elsewhere or were refused; review and save again.") };

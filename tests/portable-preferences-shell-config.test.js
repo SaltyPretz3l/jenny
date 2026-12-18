@@ -61,6 +61,7 @@ function populatedLiveState() {
       customPrompt: 'Keep every decision.',
     },
     tools: Object.fromEntries(Object.entries(DEFAULT_TOOLS).map(([key, value]) => [key, !value])),
+    computerUseMaxStepsPerTurn: 80,
     webSearch: { provider: 'searxng', searxngUrl: 'https://search.example.org' },
     chatUi: { zoomPercent: 120, transcriptViewDefault: 'everything' },
     windowUi: {

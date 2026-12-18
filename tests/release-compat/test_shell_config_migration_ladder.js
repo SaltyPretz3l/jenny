@@ -166,8 +166,24 @@ function buildLadderFixtures() {
   };
 }
 
+// POSIX paths must be absolute and independent of the checkout. Freeze both IDs.
+const POSIX_ROOTS = [
+  ['D:/Work/demo', 'root_1d8849fe6594826d7aeb9b61', 'root_73097143c6f16403b37c448f'],
+  ['D:/Work/v20', 'root_4b8a8d98db764561ca37f83c', 'root_37633168c7877b000733bf46'],
+  ['D:/Work/v33', 'root_ca20718b3ca257db6e449013', 'root_68058bc4c5a45b050e28035a'],
+];
+
+function platformFixture(value) {
+  if (process.platform === 'win32') return value;
+  let json = JSON.stringify(value);
+  for (const [drivePath, windowsId, posixId] of POSIX_ROOTS) {
+    json = json.replaceAll(drivePath, drivePath.slice(2)).replaceAll(windowsId, posixId);
+  }
+  return JSON.parse(json);
+}
+
 function runLadder() {
-  const fixtures = buildLadderFixtures();
+  const fixtures = platformFixture(buildLadderFixtures());
   const results = {};
   for (const [label, raw] of Object.entries(fixtures)) {
     const normalized = normalizeState(raw);
@@ -199,5 +215,5 @@ test('shell-config migration ladder produces byte-identical upgrades for v1, v20
     }
   }
   const actual = JSON.parse(JSON.stringify(runLadder()));
-  assert.deepEqual(actual, expected);
+  assert.deepEqual(actual, platformFixture(expected));
 });

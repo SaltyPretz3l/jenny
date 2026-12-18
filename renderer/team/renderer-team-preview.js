@@ -80,7 +80,14 @@
   // ------------------------------------------------------------------- words
 
   function inv() { return globalThis.inventory || {}; }
-  function panes() { return globalThis.rendererTeamProjectFilePane || (typeof require === 'function' ? require('./renderer-team-project-file-pane') : null); }
+  function menuApi() { return (globalThis.inventory && globalThis.inventory.contextMenu) || globalThis.inventoryContextMenu || null; }
+  function lazy(global, file) { if (globalThis[global]) return globalThis[global]; try { return require(file); } catch (_error) { return null; } }
+  function panes() { return lazy('rendererTeamProjectFilePane', './renderer-team-project-file-pane'); }
+  function insertIntoComposer(doc, el, detail) {
+    const files = lazy('rendererTeamProjectFiles', './renderer-team-project-files');
+    if (files && typeof files.insertIntoComposer === 'function') return files.insertIntoComposer(doc, el, detail);
+    return false;
+  }
   // The column's files edit and upload as a Project Chat's Files tab does (Home's "Upload a file" opens this column):
   // the member's role in the project is read from the project store on every ask, and the host checks each write again.
   function projectWrites(teamId, projectId, online) {
@@ -125,6 +132,39 @@
     let covered = null; // the thread aside this column hides
     let copiedTimer = 0;
     let copiedEl = null;
+    let codeDetach = [];
+    let findHandle = null;
+
+    const codeActionsMod = lazy('rendererPanelCodeActions', '../features/renderer-panel-code-actions');
+    const codeFindMod = lazy('rendererPanelCodeFind', '../features/renderer-panel-code-find');
+    function copyRaw(text) {
+      const clipboard = win && win.jennyShell && win.jennyShell.clipboard;
+      if (!clipboard || typeof clipboard.writeText !== 'function') return Promise.reject(new Error('no clipboard'));
+      return Promise.resolve(clipboard.writeText(String(text))).then(() => { if (!disposed) say(jt('team.preview.copied', 'Copied')); });
+    }
+    const codeActions = codeActionsMod && typeof codeActionsMod.createPanelCodeActions === 'function' ? codeActionsMod.createPanelCodeActions({
+      documentRef: doc, jt, contextMenu: menuApi() || undefined, actionButton: inv().actionButton || globalThis.inventoryActionButton || undefined,
+      writeClipboard: copyRaw, showToast: (text) => { if (!disposed) say(text); },
+      insertIntoComposer: ({ text }) => insertIntoComposer(doc, el, { text, path: shown && shown.detail ? filesModule.shownName(shown.detail.attachment.name) : '', teamId }),
+    }) : null;
+    const codeFind = codeFindMod && typeof codeFindMod.createPanelCodeFind === 'function' ? codeFindMod.createPanelCodeFind({
+      documentRef: doc, windowRef: win || globalThis, jt,
+      textField: globalThis.inventoryTextField || inv().textField, actionButton: inv().actionButton || globalThis.inventoryActionButton,
+    }) : null;
+    function detachCode() { for (const fn of codeDetach) fn(); codeDetach = []; findHandle = null; }
+    function attachCode(bodyEl) {
+      detachCode();
+      if (!shown || shown.project || shown.state !== 'text' || !bodyEl || !bodyEl.parentElement) return;
+      const name = filesModule.shownName(shown.detail.attachment.name);
+      if (codeActions) {
+        codeDetach.push(codeActions.attach(bodyEl, { kind: 'file', getPath: () => name,
+          getLanguageId: (rowEl) => (rowEl || bodyEl).querySelector('[data-language-id]')?.getAttribute('data-language-id') || '' }));
+      }
+      if (codeFind && bodyEl.querySelector('[data-preview-line]')) {
+        findHandle = codeFind.attach(bodyEl, { rowSelector: '[data-preview-line]', textSelector: 'code' });
+        codeDetach.push(findHandle.detach);
+      }
+    }
 
     function build() {
       el = doc.createElement('aside');
@@ -207,6 +247,7 @@
 
     function drawBody() {
       const bodyEl = el.querySelector('.team-preview__body');
+      detachCode();
       const had = bodyEl.contains(doc.activeElement);
       bodyEl.innerHTML = bodyHtml();
       bodyEl.scrollTop = 0;
@@ -221,6 +262,7 @@
           if (code && typeof code.decorateCodeBlocks === 'function') code.decorateCodeBlocks(bodyEl);
         });
       }
+      attachCode(bodyEl);
       if (had && !bodyEl.contains(doc.activeElement)) bodyEl.focus({ preventScroll: true });
     }
 
@@ -307,7 +349,18 @@
     }
 
     function onKeydown(event) {
-      if (chatWrites.isCloseKey(event)) { event.preventDefault(); requestClose(); }
+      if (findHandle && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && String(event.key || '').toLowerCase() === 'f'
+        && !(event.target && event.target.closest && event.target.closest('.panel-code-find'))) {
+        event.preventDefault();
+        event.stopPropagation();
+        findHandle.open();
+        return;
+      }
+      if (chatWrites.isCloseKey(event)) {
+        event.preventDefault();
+        if (findHandle && el && el.querySelector('.panel-code-find')) { findHandle.close(); return; }
+        requestClose();
+      }
     }
 
     // ------------------------------------------------------------- a project's files (row 175 round 2)
@@ -333,6 +386,7 @@
       const path = typeof detail.path === 'string' ? detail.path : '';
       if (sameProject(detail)) { shown.project.pane.show(path, detail.line); return true; }
       const files = panes();
+      detachCode();
       dropProject();
       if (!el) build();
       cover();
@@ -370,6 +424,7 @@
         if (detail && detail.kind === 'project-files') return openProject(detail, opener);
         const a = detail && detail.attachment;
         if (disposed || !a || !ATT_ID.test(String(a.id)) || (detail.teamId && detail.teamId !== teamId)) return false;
+        detachCode();
         dropProject();
         if (!el) build();
         cover();
@@ -389,6 +444,7 @@
       close({ restore = true } = {}) {
         if (!shown) return;
         const { opener } = shown;
+        detachCode();
         dropProject();
         shown = null;
         token += 1;
@@ -406,6 +462,8 @@
       dispose() {
         if (disposed) return;
         api.close({ restore: false });
+        if (codeActions) codeActions.dispose();
+        if (codeFind) codeFind.dispose();
         disposed = true;
         if (el) {
           el.removeEventListener('click', onClick);

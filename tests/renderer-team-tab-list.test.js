@@ -360,9 +360,9 @@ test('search: a name the list holds is under Jump to at once, as the list\'s own
   const input = h.view.q('[data-team-region="search"] input');
   const type = (text) => { input.value = text; input.dispatchEvent(new h.window.Event('input', { bubbles: true })); };
   const rows = () => h.view.qa('.team-goto button');
-  // The search is in the list: asked for while the list is hidden, the list comes back and the field has the focus.
+  // Team-wide sidebar search (Ctrl+Shift+F, row 259 D4 A): asked for while the list is hidden, the list comes back and the field has the focus.
   hideButton(h).click();
-  h.view.q('[data-team-region="head"] [data-team-tab-action="search"]').click();
+  h.view.q('.team-composer__input').dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'F', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
   assert.deepEqual([shellOf(h).dataset.list, prefs.read(memberTeam().team_id).hidden, h.window.document.activeElement === input], [undefined, false, true]);
   type('tea');
   assert.equal(h.view.q('.team-goto .team-panel__label').textContent, 'Jump to');

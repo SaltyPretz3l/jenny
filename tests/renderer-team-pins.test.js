@@ -227,3 +227,47 @@ test('text from the host is text in the list: a channel name in the heading, a n
   assert.ok([...pop.querySelectorAll('.team-result__who')].some((el) => el.textContent === evil), 'it is shown as text');
   assert.match(pop.querySelector('.team-pop__head').textContent, /^Pinned in #team/);
 });
+
+test('C13: right-clicking a pinned item opens Go to message, Copy text, Copy link (non-DM), and Unpin', async (t) => {
+  const { h } = await open({ pins: { ok: true, pins: [message(1, { text: 'first pin', pinned: pinned(ME, Date.now() - 2 * MIN) }), message(3, { text: 'latest pin', pinned: pinned(DOT, Date.now() - MIN) })], trimmed: false } });
+  t.after(h.restore);
+  const copied = [];
+  h.window.jennyShell = { ...(h.window.jennyShell || {}), clipboard: { writeText: async (text) => { copied.push(text); } } };
+  const doc = h.window.document;
+  const menu = () => [...doc.querySelectorAll('.inv-context-menu .inv-context-menu-item')].map((el) => ({ value: el.getAttribute('data-value'), disabled: el.disabled, el }));
+  const rightClick = (el) => { const ev = new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 25, clientY: 35 }); el.dispatchEvent(ev); return ev; };
+
+  button(h).click();
+  await flush();
+  assert.equal(rightClick(rows(h)[0]).defaultPrevented, true);
+  assert.deepEqual(menu().map((i) => [i.value, i.disabled]), [['go-to-message', false], ['copy-text', false], ['copy-link', false], ['unpin', false]]);
+  menu().find((i) => i.value === 'copy-text').el.click();
+  await flush();
+  assert.equal(copied[0], 'latest pin');
+
+  rightClick(rows(h)[0]);
+  menu().find((i) => i.value === 'copy-link').el.click();
+  await flush();
+  assert.match(copied[1], new RegExp(`^jenny-team:${OTHER}/${CHAN}/3/${msgId(3)}$`));
+
+  rightClick(rows(h)[0]);
+  menu().find((i) => i.value === 'unpin').el.click();
+  await flush();
+  assert.equal(rows(h).length, 1, 'unpinned from context menu');
+
+  rightClick(rows(h)[0]);
+  menu().find((i) => i.value === 'go-to-message').el.click();
+  await flush();
+  assert.equal(list(h), null, 'Go to message closed the pins popover');
+  assert.equal(h.view.q(`.team-scroll .team-msg[data-message-id="${msgId(1)}"]`).dataset.jumped, 'true');
+
+  // Read-only member gets disabled Unpin with reason
+  const ro = await open({ role: 'read_only' });
+  t.after(ro.h.restore);
+  ro.h.view.q('[data-team-pins]').click();
+  await flush();
+  const roRow = ro.h.view.q('.team-pop--pins .team-pin');
+  roRow.dispatchEvent(new ro.h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 20, clientY: 20 }));
+  const roUnpin = ro.h.window.document.querySelector('.inv-context-menu [data-value="unpin"]');
+  assert.equal(roUnpin.disabled, true);
+});

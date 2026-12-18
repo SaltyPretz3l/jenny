@@ -75,7 +75,7 @@
   gap: var(--space-1);
   padding: var(--space-3);
   border: 1px solid var(--settings-shell-muted-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--settings-shell-muted-bg);
 }
 
@@ -94,7 +94,7 @@
 .data-lifecycle-result,
 .data-lifecycle-progress {
   border: 1px solid var(--settings-shell-panel-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--settings-shell-panel-bg);
   box-shadow: var(--settings-shell-panel-shadow);
 }
@@ -358,7 +358,7 @@
 .data-lifecycle-settings-counts span {
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--settings-shell-chip-border);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-xs);
   color: var(--settings-shell-chip-color);
   background: var(--settings-shell-chip-bg);
   font-size: var(--font-size-xs);
@@ -387,7 +387,7 @@
   max-height: min(42rem, 90vh);
   overflow: hidden;
   border: 1px solid var(--settings-shell-panel-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--settings-shell-panel-bg);
   box-shadow: var(--settings-shell-panel-shadow);
 }

@@ -118,6 +118,31 @@ function pathSegments(filePath) {
     .map((segment) => segment.toLowerCase());
 }
 
+const ATTACHMENT_CREDENTIAL_BASENAMES = new Set(['auth.json', 'cookies']);
+
+function isBrowserProfilePath(segments) {
+  if (segments.includes('appdata')) {
+    if (segments.includes('mozilla') && segments.includes('firefox')) return true;
+    if (segments.includes('opera software')) return true;
+    if (segments.includes('user data') && (
+      (segments.includes('google') && segments.includes('chrome'))
+      || (segments.includes('microsoft') && segments.includes('edge'))
+      || (segments.includes('bravesoftware') && segments.includes('brave-browser'))
+      || segments.includes('chromium')
+      || segments.includes('vivaldi')
+    )) return true;
+  }
+  if (segments.includes('library') && segments.includes('application support')) {
+    if (segments.includes('firefox') || segments.includes('mozilla')
+      || segments.includes('google') || segments.includes('chrome')
+      || segments.includes('microsoft edge') || segments.includes('bravesoftware')
+      || segments.includes('chromium') || segments.includes('vivaldi')
+      || segments.includes('com.operasoftware.opera')) return true;
+  }
+  if (segments.includes('.mozilla')) return true;
+  return false;
+}
+
 function isSensitiveAttachmentPath(filePath) {
   const absolutePath = path.resolve(String(filePath || ''));
   const segments = pathSegments(absolutePath);
@@ -130,31 +155,15 @@ function isSensitiveAttachmentPath(filePath) {
     return true;
   }
 
-  if (
-    segments.includes('appdata')
-    && segments.includes('mozilla')
-    && segments.includes('firefox')
-  ) {
-    return true;
-  }
-  if (
-    segments.includes('appdata')
-    && segments.includes('google')
-    && segments.includes('chrome')
-    && segments.includes('user data')
-  ) {
-    return true;
-  }
-  if (
-    segments.includes('library')
-    && segments.includes('application support')
-    && (segments.includes('firefox') || segments.includes('google') || segments.includes('chrome'))
-  ) {
+  if (isBrowserProfilePath(segments)) {
     return true;
   }
 
-  // The core tier only: the broad *secret* / *credentials* globs would refuse secret-santa.pdf.
-  return isSensitiveBasename(baseName);
+  // Core tier plus exact auth.json / cookies (JB-095): broad *secret* / *credentials*
+  // globs stay off here so legitimate attachments like secret-santa.pdf are accepted.
+  const foldedBase = baseName.normalize('NFKC').toUpperCase().toLowerCase();
+  return isSensitiveBasename(baseName) || ATTACHMENT_CREDENTIAL_BASENAMES.has(baseName)
+    || ATTACHMENT_CREDENTIAL_BASENAMES.has(foldedBase);
 }
 
 function createRejectedEntry(filePath, reason, extra = {}) {

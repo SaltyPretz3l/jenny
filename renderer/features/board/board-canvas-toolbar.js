@@ -306,11 +306,14 @@
 
       set('[data-board-tool="note"]', { disabled: !edit, title: edit ? jt('board.toolbar.noteTitle', 'Add a note') : readOnly });
       set('[data-board-tool="link"]', { disabled: !edit, title: edit ? jt('board.toolbar.linkTitle', 'Add a link to a web page') : readOnly });
-      tools.forEach((tool) => set(`[data-board-tool="kind-${tool.id}"]`, { disabled: !edit, title: edit ? tool.title : readOnly }));
+      // A team board has no undo, redo or file cards: the source says so (row 151 T7; row 259 C5).
+      const team = deps.context && typeof deps.context.getTeamSource === 'function' ? deps.context.getTeamSource() : null;
+      tools.forEach((tool) => {
+        const capWhy = team && tool.id === 'file' ? team.whyNot('resolveFile') : '';
+        set(`[data-board-tool="kind-${tool.id}"]`, { disabled: !edit || Boolean(capWhy), title: capWhy || (edit ? tool.title : readOnly) });
+      });
       const canUndo = edit && editor.canUndo();
       const canRedo = edit && editor.canRedo();
-      // A team board has no undo or redo: the source says so (row 151 T7).
-      const team = deps.context && typeof deps.context.getTeamSource === 'function' ? deps.context.getTeamSource() : null;
       const teamWhy = team ? team.whyNot('undo') : '';
       set('[data-board-tool="undo"]', { disabled: !canUndo, title: teamWhy || reason(canUndo, jt('board.undo.nothing', 'Nothing to undo.')) || jt('board.toolbar.undoTitle', 'Undo the last change') });
       set('[data-board-tool="redo"]', { disabled: !canRedo, title: teamWhy || reason(canRedo, jt('board.redo.nothing', 'Nothing to redo.')) || jt('board.toolbar.redoTitle', 'Redo the change you undid') });

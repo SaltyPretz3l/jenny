@@ -28,13 +28,19 @@ function registerChatUi(store) {
 function harness(options = {}) {
   const dom = new JSDOM(`<!doctype html><body><nav class="settings-nav">${buildSettingsNavMarkup(getSettingsGroups(), 'models')}</nav>`
     + '<section class="settings-card" data-settings-section="changes" id="changesSettingsSection"></section></body>');
-  const calls = { update: [], updateLimits: [], copied: [], revealed: [], opened: [] };
+  const calls = { update: [], updateLimits: [], copied: [], revealed: [], opened: [], logRecorded: [], logCleared: 0, logLists: 0 };
+  const logEntries = options.logEntries ? options.logEntries.slice() : [];
   const engine = { maxToolsPerTurn: 800, ollamaRequestTimeoutSeconds: 900 };
   const configured = { local: { runnable_turns: 2 }, cloud: { runnable_turns: 4 }, resources: { tests: 2 } };
   const shell = {
     engineTuning: {
       getState: () => Promise.resolve({ values: { ...engine }, fields: [{ key: 'maxToolsPerTurn', default: 500 }, { key: 'ollamaRequestTimeoutSeconds', default: 600 }] }),
-      update: (payload) => { calls.update.push(payload); delete engine[payload.key]; return Promise.resolve({ status: 'applied' }); },
+      update: (payload) => {
+        calls.update.push(payload);
+        if (payload.value === null) delete engine[payload.key];
+        else engine[payload.key] = payload.value;
+        return Promise.resolve({ status: 'applied' });
+      },
     },
     sessionRuntime: {
       // As the main process answers: the defaults come with the runs view only.
@@ -50,10 +56,25 @@ function harness(options = {}) {
         return Promise.resolve({ ok: true, configured_limits: configured });
       },
     },
+    settingsChangeLog: {
+      list: () => { calls.logLists += 1; return Promise.resolve({ ok: true, entries: logEntries.slice() }); },
+      record: (entry) => {
+        calls.logRecorded.push(entry);
+        const list = Array.isArray(entry) ? entry : [entry];
+        list.forEach((item, i) => logEntries.unshift({ id: 'rec-' + calls.logRecorded.length + '-' + i, at: new Date().toISOString(), ...item }));
+        return Promise.resolve({ ok: true, recorded: list.length });
+      },
+      clear: () => { calls.logCleared += 1; logEntries.length = 0; return Promise.resolve({ ok: true }); },
+    },
     updates: { getState: () => Promise.resolve({ currentVersion: '1.11.3' }) },
     clipboard: { writeText: (text) => { calls.copied.push(text); return Promise.resolve(); } },
   };
-  const win = { jennyShell: shell, inventoryActionButton: require('../renderer/inventory/action-button.js'), inventoryStatusRow: require('../renderer/inventory/status-row.js') };
+  const win = {
+    jennyShell: shell,
+    inventoryActionButton: require('../renderer/inventory/action-button.js'),
+    inventoryStatusRow: require('../renderer/inventory/status-row.js'),
+    inventorySegmentedControl: require('../renderer/inventory/segmented-control.js'),
+  };
   const store = { defaultRunMode: 'auto' };
   registerChatUi(store);
   const controller = createChangedSettingsController({
@@ -156,4 +177,49 @@ test('a re-read keeps the list and the number on screen, and reads already runni
   assert.equal(h.names().length, 3);
   await Promise.all([first, second]);
   assert.equal(h.calls.snapshots, shown + 1, 'one read for two asks');
+});
+
+test('row 202 S2: Recent changes loads lazily on tab switch, puts back a setting or limit, and clears', async (t) => {
+  const nowIso = new Date().toISOString();
+  const h = harness({
+    logEntries: [
+      { id: 'l1', at: nowIso, settingId: 'defaultRunModeSelect', before: 'plan', after: 'auto', who: 'you' },
+      { id: 'l2', at: nowIso, settingId: 'advancedTuningField-maxToolsPerTurn', before: 650, after: 800, who: 'you' },
+      { id: 'l3', at: nowIso, settingId: 'runtime_limit_local_runnable_turns', before: 1, after: 2, who: 'you' },
+    ],
+  });
+  t.after(() => h.controller.dispose());
+  await h.controller.refreshLimits();
+  assert.equal(h.calls.logLists, 0, 'change log is not fetched while on Different from default');
+
+  h.doc.querySelector('[data-inv-segmented="changesViewSwitch"] [data-value="recent"]').click();
+  await flush();
+  assert.equal(h.calls.logLists, 1);
+  assert.equal(h.doc.querySelectorAll('.settings-changed-row--log').length, 3);
+
+  // Put back restores the previous non-default value (plan) and records a put_back entry.
+  h.doc.querySelector('[data-changed-putback="l1"]').click();
+  await flush();
+  assert.equal(h.store.defaultRunMode, 'plan');
+  assert.deepEqual(h.calls.logRecorded[0], { settingId: 'defaultRunModeSelect', before: 'auto', after: 'plan', who: 'put_back' });
+
+  // Put back on an engine limit writes the previous non-default value (650) instead of deleting the override.
+  h.doc.querySelector('[data-changed-putback="l2"]').click();
+  await flush();
+  assert.deepEqual(h.calls.update, [{ key: 'maxToolsPerTurn', value: 650 }]);
+  assert.deepEqual(h.calls.logRecorded[1], { settingId: 'advancedTuningField-maxToolsPerTurn', before: 800, after: 650, who: 'put_back' });
+
+  // Put back on a runtime limit writes through sessionRuntime.updateLimits.
+  h.doc.querySelector('[data-changed-putback="l3"]').click();
+  await flush();
+  assert.equal(h.calls.updateLimits.length, 1);
+  assert.deepEqual(h.calls.updateLimits[0].patch, { local: { runnable_turns: 1 } });
+  assert.deepEqual(h.calls.logRecorded[2], { settingId: 'runtime_limit_local_runnable_turns', before: 2, after: 1, who: 'put_back' });
+
+  // Clear confirms and empties the log.
+  h.doc.querySelector('[data-action="changed-log-clear"]').click();
+  h.doc.querySelector('[data-action="changed-log-clear-confirm"]').click();
+  await flush();
+  assert.equal(h.calls.logCleared, 1);
+  assert.match(h.doc.body.textContent, /No changes recorded yet\./);
 });

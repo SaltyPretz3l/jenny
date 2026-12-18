@@ -39,8 +39,9 @@ const SETTLE_TIMEOUT_MS = 3000;
 const POLL_INTERVAL_MS = 500;
 const MAX_NAMED_HOLDERS = 3;
 // Context and compute buffers a llama-server needs beyond its files at the
-// smallest context Jenny launches; a draft model keeps its own context.
+// smallest context Jenny launches; extra concurrent slots add per-slot KV/state headroom.
 const LLAMA_FLOOR_MB = 1024;
+const LLAMA_EXTRA_SLOT_FLOOR_MB = 1024;
 const LLAMA_DRAFT_CONTEXT_MB = 1024;
 // Profile flags that keep layers or experts on the CPU (or pick devices).
 const CPU_PLACEMENT_FLAGS = new Set([
@@ -109,8 +110,12 @@ function estimateLlamaServerMb(options = {}, fsImpl = fs) {
   if (weights <= 0) return 0;
   const drafted = /draft/.test(argValue(args, ['--spec-type']));
   const drafter = drafted ? fileMb(argValue(args, ['-md', '--model-draft']), fsImpl) : 0;
+  const argSlots = Number(argValue(args, ['-np', '--parallel']));
+  const rawSlots = Number.isInteger(argSlots) && argSlots >= 1 ? argSlots : Number(options.slots);
+  const slots = Number.isInteger(rawSlots) && rawSlots >= 1 ? Math.min(rawSlots, 16) : 1;
+  const slotFloorMb = LLAMA_FLOOR_MB + (slots - 1) * LLAMA_EXTRA_SLOT_FLOOR_MB;
   return Math.ceil(weights + fileMb(options.projectorPath, fsImpl) + drafter
-    + LLAMA_FLOOR_MB + (drafted ? LLAMA_DRAFT_CONTEXT_MB : 0));
+    + slotFloorMb + (drafted ? LLAMA_DRAFT_CONTEXT_MB : 0));
 }
 
 /** What a NInfer launch holds once loaded, from its launch options. */

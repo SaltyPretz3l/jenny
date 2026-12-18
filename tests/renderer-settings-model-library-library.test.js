@@ -36,6 +36,7 @@ test('Running now unloads the local llama-server beside a cloud model and keeps 
     getStatus: () => invoke('llamaServer.getStatus'),
     stop: () => invoke('llamaServer.stop'),
   } });
+  h.windowRef.jennyShell.diagnostics = { getJennyStatus: async () => ({ runtime: current.status }) };
   h.controller.bind();
   await flush();
   const running = h.document.getElementById('modelRunningHost');

@@ -103,6 +103,7 @@
       role_forbidden: () => jt('board.team.refused.role', 'Your role in this project does not allow that.'),
       team_forbidden: () => jt('board.team.refused.role', 'Your role in this project does not allow that.'),
       team_message_not_found: () => jt('team.pinBoard.gone', 'That message is gone, so it cannot be pinned.'),
+      team_board_excerpt_mismatch: () => jt('team.pinBoard.excerptMismatch', 'The selected text could not be matched to that message.'),
       source_gone: () => jt('team.pinBoard.gone', 'That message is gone, so it cannot be pinned.'),
     };
     if (reason === 'team_board_refused' && answer && answer.board && answer.board.limit === 'cards') return jt('team.pinBoard.boardFull', 'That board is full. Pin to another one.');
@@ -146,14 +147,23 @@
 
     // ---------------------------------------------------------------- the menu entry
 
+    function cleanExcerpt(value) {
+      if (typeof value !== 'string') return '';
+      const trimmed = value.trim();
+      if (!trimmed) return '';
+      let end = Math.min(trimmed.length, 4000);
+      if (end < trimmed.length && trimmed.charCodeAt(end - 1) >= 0xd800 && trimmed.charCodeAt(end - 1) <= 0xdbff) end -= 1;
+      return trimmed.slice(0, end);
+    }
+
     // `choices`: the projects this message could be pinned into ({ id, name, role }); `source`: the message; `blocked`: the caller's reason, if any.
-    function menuItem({ choices, source, blocked = '', anchor = null, back = null }) {
+    function menuItem({ choices, source, excerpt = '', blocked = '', anchor = null, back = null }) {
       const all = (choices || []).filter(validProject);
       const writable = all.filter(canWrite);
       const noWriter = all.length === 1 ? jt('team.pinBoard.onlyWriters', 'Only writers can add to {project}’s boards.', { project: isolate(oneLine(all[0].name)) }) : jt('team.pinBoard.noProject', 'You have no project to pin to.');
       const why = !writable.length ? noWriter : blocked || (live.busy ? jt('team.pinBoard.busy', 'Wait for the last pin to finish.') : unavailableWhy());
       return { value: 'pin-board', label: jt('team.pinBoard.item', 'Pin to board…'), ...(why ? { disabled: true, description: why } : {}),
-        action: () => { void open({ projects: writable, source, anchor, back }); } };
+        action: () => { void open({ projects: writable, source, excerpt, anchor, back }); } };
     }
 
     // ---------------------------------------------------------------- the toast
@@ -295,7 +305,7 @@
       return true;
     }
 
-    async function open({ projects: list, source, anchor = null, back = null }) {
+    async function open({ projects: list, source, excerpt = '', anchor = null, back = null }) {
       const src = cleanSource(source);
       const choices = (list || []).filter((p) => validProject(p) && canWrite(p)).slice(0, PROJECTS_MAX);
       if (!src || !choices.length || live.busy || live.opening || live.disposed || !hostEl()) return false;
@@ -313,7 +323,7 @@
       el.setAttribute('role', 'listbox');
       el.setAttribute('aria-label', jt('team.pinBoard.heading', 'Pin to board'));
       el.tabIndex = -1;
-      const state = { el, projects: good, source: src, selected: 0, editing: null, anchor, back, off: null, focusProject: '' };
+      const state = { el, projects: good, source: src, excerpt: cleanExcerpt(excerpt), selected: 0, editing: null, anchor, back, off: null, focusProject: '' };
       el0.appendChild(el);
       draw(state);
       place(el, anchor);
@@ -404,7 +414,7 @@
           if (!row || typeof row.id !== 'string' || !BOARD_ID.test(row.id) || typeof row.name !== 'string') { learn(made); toast(sentenceOf(made, errorText)); return; }
           target = { id: row.id, name: oneLine(row.name) || oneLine(newName) };
         }
-        const answer = await ask('boardCardAdd', { project_id: project.id, board_id: target.id, source: state.source });
+        const answer = await ask('boardCardAdd', { project_id: project.id, board_id: target.id, source: state.source, ...(state.excerpt ? { excerpt: state.excerpt } : {}) });
         if (live.disposed) return;
         if (!answer || answer.ok !== true) { learn(answer); toast(sentenceOf(answer, errorText)); return; }
         const cardId = typeof answer.card_id === 'string' && CARD_ID.test(answer.card_id) ? answer.card_id : '';

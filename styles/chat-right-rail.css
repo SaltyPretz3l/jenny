@@ -75,7 +75,7 @@
   inset-inline-end: 0;
   min-inline-size: 14px;
   padding-inline: 3px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-xs);
   background: var(--bg-surface-2);
   color: var(--text-secondary);
   font-size: var(--font-size-caption);

@@ -318,7 +318,7 @@ def _decode_event_line(line: str) -> tuple[dict[str, Any] | None, bool]:
         return None, False
     try:
         event = json.loads(raw_data)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         return None, True
     if isinstance(event, dict):
         return event, False
@@ -471,7 +471,7 @@ def _decode_call_arguments(raw: Any) -> tuple[dict[str, Any], bool]:
         return raw, False
     try:
         arguments = json.loads(str(raw or "{}"))
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return {}, True
     if not isinstance(arguments, dict):
         return {}, True

@@ -380,13 +380,16 @@ test('cloud popover unloads only the owned llama-server and refuses stale or fai
   await flush();
   const unload = () => doc.querySelector('[data-health-pill-action="unload-llama"]');
   assert.match(unload().title, /local-gguf/);
-  server.reused = true;
-  unload().click();
-  await flush(16);
-  assert.equal(stops, 0);
-  assert.equal(unload(), null);
-  server.reused = false;
-  await h.controller.refresh({ silent: true });
+  for (const target of [runtime, server]) {
+    const prior = { ...target };
+    Object.assign(target, target === runtime ? { engine: 'llama-server' } : { reused: true });
+    unload().click();
+    await flush(16);
+    assert.equal(stops, 0);
+    assert.equal(unload(), null);
+    Object.assign(target, prior);
+    await h.controller.refresh({ silent: true });
+  }
   unload().click();
   await flush(16);
   assert.equal(stops, 1);

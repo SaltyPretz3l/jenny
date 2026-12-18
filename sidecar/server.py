@@ -207,6 +207,7 @@ def main() -> None:
     try:
         while True:
             shutdown_requested = False
+            message: dict[str, Any] | None = None
             try:
                 if multiplexer is not None:
                     message, initialized = lifecycle.next_request(multiplexer, initialized)
@@ -274,6 +275,10 @@ def main() -> None:
                             write_frame_body=write_message_body,
                             logger=logger,
                             message_reader_cls=BackgroundMessageReader,
+                        )
+                        from sidecar.ai.host_policy import container_host_policy_is_enforced
+                        multiplexer.host_policy_enforced = (
+                            container_host_policy_is_enforced(_BRAIN_CONTAINER)
                         )
                 if shutdown_requested:
                     ack_started_at = shutdown_request_started_at or perf_counter()

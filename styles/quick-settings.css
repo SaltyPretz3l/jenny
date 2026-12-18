@@ -47,7 +47,7 @@
   width: min(460px, 100%);
   max-height: min(78vh, 680px);
   border: 1px solid var(--settings-shell-panel-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--settings-shell-panel-bg, var(--surface-raised, var(--bg-primary)));
   box-shadow: var(--shadow-lg, 0 18px 48px rgba(0, 0, 0, 0.35));
   overflow: hidden;

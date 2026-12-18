@@ -21,7 +21,7 @@
   const COPIED_MS = 1500;
   const QR_SRC = 'renderer/team/renderer-team-qr.js';
 
-  const fresh = () => ({ held: null, dropped: '', revealing: '', timer: 0, vis: null, preview: null, previewTimer: 0, read: null, picture: null, copiedTimer: 0 });
+  const fresh = () => ({ held: null, modalOpen: false, dropped: '', revealing: '', timer: 0, vis: null, preview: null, previewTimer: 0, read: null, picture: null, copiedTimer: 0 });
   let st = fresh();
   let qrLoad = null;
 
@@ -43,11 +43,15 @@
   // made the code), or the record alone while the code is fetched again. The code goes when its pairing leaves 'open'.
   function current(host) {
     const record = (host && host.pairing) || null;
-    if (st.held && (!host || host.state !== 'running' || (record && record.pair_id === st.held.pairId && !OPEN.has(record.state)))) st.held = null;
+    if (st.held && (!host || host.state !== 'running' || (record && record.pair_id === st.held.pairId && !OPEN.has(record.state)))) {
+      st.held = null;
+      st.modalOpen = false;
+    }
     const held = st.held;
     const mine = held && record && record.pair_id === held.pairId ? record : null;
     const open = held ? (mine || { state: 'open', expires_at: held.expiresAt, refused: 0, network: held.network })
       : record && OPEN.has(record.state) && record.pair_id !== st.dropped ? record : null;
+    if (!open) st.modalOpen = false;
     return { held, open, ended: !held && !open && record ? record.state : '' };
   }
 
@@ -75,20 +79,43 @@
       + refused + '</div></div>';
   }
 
-  // The row "Someone on this network" with what follows it: the code block while a code is open, else how the last one ended.
+  // The row "Someone on this network" (fixed height): Show code + Cancel while open, else Show a code and any end note.
   // `team`: the hosted team; the row works only on the PC that runs it, while it runs.
   function pairRows(vm, team) {
     const here = Boolean(vm.hosting && vm.host && vm.host.team_id === team.team_id);
     const now = current(here ? vm.host : null);
     const control = now.open
-      ? view.button(vm, 'pair-cancel', jt('settings.team.pair.cancel', 'Cancel'))
+      ? '<div class="team-set-inline">' + view.button(vm, 'pair-show', jt('settings.team.pair.showAgain', 'Show code'))
+        + view.button(vm, 'pair-cancel', jt('settings.team.pair.cancel', 'Cancel')) + '</div>'
       : view.button(vm, 'pair-open', jt('settings.team.pair.open', 'Show a code'), { variant: 'primary', disabled: !here });
     const row = inv().settingsField({ id: 'teamPairRow', variant: 'row', label: jt('settings.team.pair.row', 'Someone on this network'),
       help: jt('settings.team.pair.help', 'Read them a code. It works once, for ten minutes.'),
       ...(here ? {} : { reason: jt('settings.team.pair.elsewhere', 'Only on the PC that runs the team.') }), controlHtml: control });
     const ended = now.ended === 'used' ? jt('settings.team.pair.used', 'The code was used. Admit them below when their key matches.')
       : now.ended === 'expired' ? jt('settings.team.pair.expired', 'The code ran out. Show a new one if they still need it.') : '';
-    return row + (now.held ? blockHtml(now) : view.note(ended));
+    return row + view.note(ended);
+  }
+
+  function modalSpec(vm, _data, ctx, m) {
+    if (!st.modalOpen || !vm.hosting || !vm.online || !vm.hosted || !vm.hosted.owner || !vm.host || vm.host.team_id !== vm.hosted.team.team_id) {
+      st.modalOpen = false;
+      return null;
+    }
+    const now = current(vm.host);
+    if (!st.modalOpen || !now.held || !now.open) return null;
+    return {
+      key: 'pair:' + now.held.pairId,
+      title: jt('settings.team.pair.codeLabel', 'Pairing code'),
+      bodyHtml: blockHtml(now),
+      actions: [
+        m.action('pair-cancel', jt('settings.team.pair.cancelPairing', 'Cancel pairing'), { variant: 'secondary', busyKey: 'pair-cancel' }),
+        { id: 'close', label: jt('common.close', 'Close'), variant: 'primary' },
+      ],
+      initialFocus: 'close',
+      onAction: (id) => { if (id === 'pair-cancel') { void cancel(ctx); return true; } },
+      onClose: () => { st.modalOpen = false; ctx.render(); },
+      restoreFocus: m.focusAny(['[data-team-action="pair-show"]', '[data-team-action="pair-open"]', '#teamGroup-invite']),
+    };
   }
 
   async function open(ctx) {
@@ -99,7 +126,10 @@
       const answer = await ctx.call('hostPairOpen', { role });
       if (!answer.ok) return { ...answer, error: { ...answer.error, host: true } };
       const p = answer.pairing || {};
-      if (s === st && CODE.test(p.code)) st.held = { pairId: p.pair_id, code: p.code, pattern: p.pattern, network: p.network, expiresAt: p.expires_at };
+      if (s === st && CODE.test(p.code)) {
+        st.held = { pairId: p.pair_id, code: p.code, pattern: p.pattern, network: p.network, expiresAt: p.expires_at };
+        st.modalOpen = true;
+      }
       return answer;
     });
   }
@@ -110,22 +140,33 @@
     if (!pairId) return;
     st.dropped = pairId;
     st.held = null;
+    st.modalOpen = false;
     await ctx.run('pair-cancel', 'invite', () => ctx.call('hostPairCancel', { pair_id: pairId }));
   }
 
-  // The page was drawn while a pairing is open and this page does not hold its code: ask the host for it, once.
+  // The user asked to show an already-open pairing whose code this page does not hold: fetch it from the host once.
   function reveal(pairId, ctx) {
     const s = st;
     st.revealing = pairId;
     void ctx.call('hostPairReveal', { pair_id: pairId }).then((answer) => {
+      if (s !== st) return;
+      st.revealing = '';
       const record = ctx.data().host && ctx.data().host.pairing;
-      if (s !== st || !answer.ok || !CODE.test(answer.code) || !record || record.pair_id !== pairId || !OPEN.has(record.state)) return;
+      if (!st.modalOpen || st.dropped === pairId || !answer || !answer.ok || !CODE.test(answer.code) || !record || record.pair_id !== pairId || !OPEN.has(record.state)) {
+        st.modalOpen = false;
+        return;
+      }
       st.held = { pairId, code: answer.code, pattern: answer.pattern, network: record.network, expiresAt: record.expires_at };
       ctx.render();
-    });
+    }, () => { if (s === st) { st.revealing = ''; st.modalOpen = false; } });
   }
 
   // ---------------------------------------------------------------- countdown
+
+  function leftEl(ctx) {
+    const mount = ctx.modalMount && ctx.modalMount();
+    return (mount && mount.querySelector('.team-pair__left')) || (ctx.body() && ctx.body().querySelector('.team-pair__left')) || null;
+  }
 
   function stopTick() {
     clearInterval(st.timer);
@@ -133,25 +174,25 @@
   }
 
   function tick(ctx) {
-    const left = ctx.body() && ctx.body().querySelector('.team-pair__left');
+    const left = leftEl(ctx);
     const now = current(ctx.data().host);
     if (!left || !now.open || hidden()) { stopTick(); return; }
     left.textContent = leftText(now.open.expires_at);
     if (now.open.expires_at <= Date.now()) stopTick();
   }
 
-  // After each page write: fetch a code the page does not hold; tick the countdown once a second while its block is on
-  // screen and the page is visible.
+  // After each page write: fetch a code requested by Show code if not yet held; tick the countdown once a second while
+  // its modal is on screen and the page is visible.
   function after(ctx) {
     const host = ctx.data().host;
     const record = host && host.pairing;
-    if (host && host.state === 'running' && record && OPEN.has(record.state) && !st.held && st.dropped !== record.pair_id && st.revealing !== record.pair_id) reveal(record.pair_id, ctx);
+    if (st.modalOpen && host && host.state === 'running' && record && OPEN.has(record.state) && !st.held && st.dropped !== record.pair_id && st.revealing !== record.pair_id) reveal(record.pair_id, ctx);
     if (!st.vis && globalThis.document) {
       const s = st;
       st.vis = () => { if (s === st && !hidden()) after(ctx); };
       globalThis.document.addEventListener('visibilitychange', st.vis);
     }
-    if (!(ctx.body() && ctx.body().querySelector('.team-pair__left'))) { stopTick(); return; }
+    if (!leftEl(ctx)) { stopTick(); return; }
     tick(ctx);
     if (!st.timer && !hidden()) st.timer = setInterval(() => tick(ctx), 1000);
   }
@@ -345,6 +386,7 @@
     if (!button || button.disabled) return false;
     switch (button.dataset.teamAction) {
       case 'pair-open': void open(ctx); return true;
+      case 'pair-show': st.modalOpen = true; ctx.render(); return true;
       case 'pair-cancel': void cancel(ctx); return true;
       case 'pair-picture': void togglePicture(ctx); return true;
       case 'pair-copy-picture': void sharePicture('copy', ctx); return true;
@@ -363,5 +405,5 @@
     st = fresh();
   }
 
-  return { pairRows, pictureButton, pictureBlock, joinSeen, joinArg, onClick, onInput, onFile, after, reset };
+  return { pairRows, modalSpec, pictureButton, pictureBlock, joinSeen, joinArg, onClick, onInput, onFile, after, reset };
 });

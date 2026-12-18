@@ -5,22 +5,24 @@
  * non-mermaid case); the legacy flag-off dispatch delegates here.
  *
  * File-mutation tool results (write_file/edit_file) carry a structured
- * diff in their metadata; when the projection threads it through
- * (artifact.diff) the panel renders the actual change — summary, hunks,
- * receipt line — via the shared diff-hunk renderer instead of showing
- * only the "Wrote N bytes" receipt string.
+ * diff in their metadata; when an artifact carries artifact.diff the
+ * panel renders the change — summary, hunks, receipt line — via the
+ * shared file-diff body renderer (renderer-file-diff-view.js) instead
+ * of showing only the "Wrote N bytes" receipt string.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../chat/renderer-diff-hunks-render'), require('../chat/renderer-code-highlight'));
+    module.exports = factory(require('../chat/renderer-file-diff-view'), require('../chat/renderer-code-highlight'));
     return;
   }
-  root.rendererArtifactsRenderText = factory(root.rendererDiffHunksRender || {}, root.rendererCodeHighlight);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (diffHunksRender, codeHighlightModule) {
+  root.rendererArtifactsRenderText = factory(root.rendererFileDiffView || {}, root.rendererCodeHighlight);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (fileDiffViewModule, codeHighlightModule) {
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
-  const renderDiffHunks = typeof diffHunksRender.renderDiffHunks === 'function'
-    ? diffHunksRender.renderDiffHunks
-    : function noHunks() { return ''; };
+  function fileDiffView() {
+    return (fileDiffViewModule && typeof fileDiffViewModule.buildFileDiffBodyMarkup === 'function')
+      ? fileDiffViewModule
+      : (globalThis.rendererFileDiffView || {});
+  }
   const OUTPUT_ROW_LIMIT = 1600;
   // read_file's result header ("path: …", "requested: …", "returned: lines A-B
   // of N", optional totals/truncation lines, then a blank line). Only the read
@@ -132,9 +134,9 @@
 
   // Colours tagged rows now; rows rendered before a grammar loads stay
   // provisional and the tokenizer's warm-up pass re-decorates them in place.
-  function setV3Output(previewContent, bodyHtml, bodyClass, escapeHtml) {
+  function setV3Output(previewContent, bodyHtml, bodyClass, escapeHtml, { skipDecorate = false } = {}) {
     previewContent.innerHTML = renderOutputViewer(bodyHtml, bodyClass, escapeHtml);
-    if (bodyHtml.includes('data-code-highlight-line')) codeHighlight()?.decorateCodeBlocks?.(previewContent);
+    if (!skipDecorate && bodyHtml.includes('data-code-highlight-line')) codeHighlight()?.decorateCodeBlocks?.(previewContent);
   }
 
   function toolNameOf(artifact) { return artifact?.tool?.toolName || artifact?.toolName || ''; }
@@ -173,6 +175,28 @@
     renderedBodies.set(previewContent, { signature, node: previewContent.firstElementChild || null });
   }
 
+  function diffTruncationNote(reason) {
+    switch (String(reason || '').trim()) {
+      case '':
+      case 'line_limit':
+      case 'hunk_limit':
+      case 'byte_limit':
+        return jt('artifacts.text.diffTooLarge', 'Diff too large to display');
+      case 'sensitive_path':
+        return jt('chat.toolShell.sensitiveContentsHidden', 'contents not shown: looks like a secrets file');
+      case 'binary':
+        return jt('artifacts.text.diffBinary', 'Diff unavailable (binary file)');
+      case 'decode_error':
+        return jt('artifacts.text.diffNotText', 'Diff unavailable (not text)');
+      case 'preimage_unavailable':
+        return jt('artifacts.text.diffPreimageUnavailable', 'Diff unavailable (earlier version unavailable)');
+      case 'time_limit':
+        return jt('artifacts.text.diffTimeLimit', 'Diff unavailable (took too long to compare)');
+      default:
+        return jt('artifacts.text.diffUnavailable', 'Diff unavailable');
+    }
+  }
+
   function renderTextArtifactKind(ctx) {
     const { surface, artifact, deps } = ctx;
     const { escapeHtml, setDetailNote, prettyPrintJson } = deps;
@@ -184,21 +208,35 @@
     if (bodyIsCurrent(surface.previewContent, signature)) return;
     const diff = artifact.diff && typeof artifact.diff === 'object' ? artifact.diff : null;
     if (diff) {
-      const addLabel = `+${diff.additions || 0}`;
-      const delLabel = `-${diff.deletions || 0}`;
-      // truncated covers more than size caps (diff_generation_failed, binary,
-      // decode_error, ...) — only the line_limit family is "too large".
-      const truncationReason = String(diff.truncation_reason || '').trim();
-      const truncatedNote = !truncationReason || truncationReason === 'line_limit'
-        ? jt('artifacts.text.diffTooLarge', 'Diff too large to display')
-        : jt('artifacts.text.diffUnavailable', 'Diff unavailable');
-      const summaryHtml = diff.truncated
-        ? `<div class="diff-summary"><span class="diff-summary-note">${escapeHtml(truncatedNote)}</span> <span class="diff-summary-add">${escapeHtml(addLabel)}</span> <span class="diff-summary-remove">${escapeHtml(delLabel)}</span></div>`
-        : `<div class="diff-summary"><span class="diff-summary-add">${escapeHtml(addLabel)}</span> <span class="diff-summary-remove">${escapeHtml(delLabel)}</span></div>`;
-      const hunksHtml = diff.truncated ? '' : renderDiffHunks(diff.hunks, escapeHtml, { path: artifact.filePath || '' });
+      const diffView = fileDiffView();
+      const hl = codeHighlight();
+      const counts = typeof diffView.resolveCounts === 'function' ? diffView.resolveCounts(diff) : null;
+      const countsHtml = counts
+        ? `<span class="diff-summary-add">+${escapeHtml(counts.additions)}</span> <span class="diff-summary-remove">−${escapeHtml(counts.deletions)}</span>`
+        : '';
+      const noteHtml = diff.truncated
+        ? `<span class="diff-summary-note">${escapeHtml(diffTruncationNote(diff.truncation_reason))}</span>`
+        : '';
+      const summaryParts = [noteHtml, countsHtml].filter(Boolean).join(' ');
+      const summaryHtml = summaryParts ? `<div class="diff-summary">${summaryParts}</div>` : '';
+      const hunks = !diff.truncated && Array.isArray(diff.hunks) ? diff.hunks : [];
+      const languageId = String(hl?.getLanguageId?.(artifact.filePath || '') || '');
+      const hunksHtml = hunks.length && typeof diffView.buildFileDiffBodyMarkup === 'function'
+        ? diffView.buildFileDiffBodyMarkup({
+            hunks,
+            status: diff.status,
+            languageId,
+            highlight: hl?.highlightLine,
+            escapeHtml,
+            lineNumbers: 'both',
+          })
+        : '';
+      const newFileClass = hunksHtml && typeof diffView.isNewFileBody === 'function' && diffView.isNewFileBody({ status: diff.status, hunks })
+        ? ' file-diff-body--new-file'
+        : '';
       const statusLine = artifact.outputText ? `<div class="diff-status">${escapeHtml(artifact.outputText)}</div>` : '';
-      const bodyHtml = `${summaryHtml}${hunksHtml ? `<div class="diff-container">${hunksHtml}</div>` : ''}${statusLine}`;
-      setV3Output(surface.previewContent, bodyHtml, 'artifact-output-body--structured', escapeHtml);
+      const bodyHtml = `${summaryHtml}${hunksHtml ? `<div class="diff-container file-diff-body${newFileClass}" role="list">${hunksHtml}</div>` : ''}${statusLine}`;
+      setV3Output(surface.previewContent, bodyHtml, 'artifact-output-body--structured', escapeHtml, { skipDecorate: true });
       rememberBody(surface.previewContent, signature);
       return;
     }

@@ -154,6 +154,9 @@
     // real minus markers, no raw @@ headers). Interactive gaps when ready, honest label tooltips otherwise.
     function renderDiff(change, history, options = {}) {
       if (!change || !Array.isArray(change.hunks) || !change.hunks.length || !canDraw()) return '';
+      if (options.isProposal === true) {
+        return staticBody(change, jt('changes.proposal.gapReason', 'Proposed edit — context is not read from disk.'));
+      }
       if (options.isEarlierEdit === true) {
         return staticBody(change, jt('changes.history.earlierEditGapReason', 'Switch to the latest edit or open Working tree to read around this change.'));
       }

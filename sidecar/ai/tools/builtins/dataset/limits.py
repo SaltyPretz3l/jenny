@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
-# Suffix -> DuckDB reader. Only readers statically linked into the DuckDB wheel
-# (probe P1), so nothing is ever downloaded. The suffix list is also what keeps
-# these readers off ``.env``, keys and source files.
+# Suffix -> reader mode. Native readers are statically linked into the DuckDB
+# wheel (probe P1); ``excel`` and ``sqlite`` stream through the worker's
+# stdlib OOXML and sqlite3 readers into DuckDB before lockdown, so nothing is
+# ever downloaded. The suffix list is also what keeps these readers off
+# ``.env``, keys and source files.
+EXCEL_READER = "excel"
+SQLITE_READER = "sqlite"
+
 READER_BY_SUFFIX: dict[str, str] = {
     ".csv": "read_csv",
     ".tsv": "read_csv",
@@ -12,6 +17,11 @@ READER_BY_SUFFIX: dict[str, str] = {
     ".json": "read_json",
     ".jsonl": "read_json",
     ".ndjson": "read_json",
+    ".xlsx": EXCEL_READER,
+    ".xlsm": EXCEL_READER,
+    ".sqlite": SQLITE_READER,
+    ".sqlite3": SQLITE_READER,
+    ".db": SQLITE_READER,
 }
 
 MAX_SOURCES = 16
@@ -19,6 +29,7 @@ MAX_FILES_PER_CALL = 256
 # Entries one glob may look at (files and folders it matches) before it is "too broad".
 MAX_GLOB_ENTRIES = 5_000
 MAX_SQL_CHARS = 20_000
+MAX_SELECTOR_CHARS = 255
 
 DEFAULT_INLINE_ROWS = 50
 MAX_INLINE_ROWS = 200

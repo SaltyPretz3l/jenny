@@ -15,12 +15,11 @@ const { t } = require('../i18n-main');
 const {
   filterDiffusionGgufs, findModelFolders, pairProjectorBelow, splitGgufFiles, splitModelBytes,
 } = require('../llama-server-gguf-files');
-const { readGgufArchitecture } = require('../gguf-header');
 const { pickDrafter } = require('../backend/llama-server-acceleration');
 const { createGgufImportService } = require('../llama-server-gguf-import');
 const { scanFirstLoadField } = require('../llama-server-first-load-context');
 const { isLocalAbsolutePath, isManagedModelPath, managedModelKey } = require('../shell-config-engines');
-const { createEmbeddedMtpReader } = require('./gguf-embedded-mtp-cache');
+const { createArchitectureCache, createCoalescedScan, createEmbeddedMtpReader } = require('./gguf-embedded-mtp-cache');
 const { engineIpcReason: reasonFor, runCoordinatedEngineAction } = require('./managed-engine-ipc');
 const { normalizeSpec } = require('./llama-server-manager');
 const { validateRuntimeExecutable } = require('./llama-server-runtime');
@@ -268,7 +267,8 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
   // directory per tag, never deeper, symlinks skipped (Dirent.isDirectory()
   // is false for them and lstat never follows).
   let lastScanEntries = null;
-  const scanLocalGgufs = async () => {
+  const archCache = createArchitectureCache({ fsImpl });
+  const runLocalGgufScan = async () => {
     await getManager()?.firstLoad?.prepare?.();
     const builtInRoots = [
       userDataPath && path.join(userDataPath, 'models'),
@@ -300,7 +300,7 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
       const architectures = new Map();
       const buckets = await filterDiffusionGgufs(dir, files.main, {
         readArchitecture: (filePath) => {
-          const architecture = readGgufArchitecture(filePath, { fsImpl });
+          const architecture = archCache.read(filePath);
           architectures.set(filePath, architecture);
           return architecture;
         },
@@ -507,8 +507,9 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
         .slice(0, 64),
     };
   };
-  const listLocalGgufs = async () => (await scanLocalGgufs()).entries;
-  const listLocalDiffusionGgufs = async () => (await scanLocalGgufs()).diffusion;
+  const scanLocalGgufs = createCoalescedScan(runLocalGgufScan, () => archCache.clear());
+  const listLocalGgufs = async (options) => (await scanLocalGgufs(options)).entries;
+  const listLocalDiffusionGgufs = async (options) => (await scanLocalGgufs(options)).diffusion;
 
   const channels = registerIpcInvokeHandlers(ipcMainLike, {
     'llamaServer.getStatus': manage('get_status', (manager) => manager.getStatus()),
@@ -519,12 +520,9 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
     'llamaServer.restart': manage('restart', async (manager, payload) => launched(
       await manager.restart(normalizeSpec(payload, { platform }))
     ), { kind: 'llama-server' }),
-    'llamaServer.listLocalGgufs': async () => {
-      try {
-        return finish('list_local_ggufs', { ok: true, entries: await listLocalGgufs() });
-      } catch (error) {
-        return finish('list_local_ggufs', { ok: false, reason: reasonFor(error) });
-      }
+    'llamaServer.listLocalGgufs': async (_event, payload) => {
+      try { return finish('list_local_ggufs', { ok: true, entries: await listLocalGgufs({ force: payload?.force === true }) }); }
+      catch (error) { return finish('list_local_ggufs', { ok: false, reason: reasonFor(error) }); }
     },
     'llamaServer.chooseGguf': async (_event, payload) => {
       try {
@@ -581,11 +579,11 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
       await getManager()?.runtimeChooser?.prepare?.();
       return ggufImport.plan(payload?.path);
     }),
-    'llamaServer.importGguf': async (_event, payload) => guarded('import_gguf', () => ggufImport.start(payload || {})),
+    'llamaServer.importGguf': async (_event, payload) => guarded('import_gguf', () => { archCache.clear(); return ggufImport.start(payload || {}); }),
     'llamaServer.ggufImportStatus': async () => guarded('gguf_import_status', () => ggufImport.status(), { quiet: true }),
     'llamaServer.cancelGgufImport': async () => guarded('cancel_gguf_import', () => ggufImport.cancel()),
     'llamaServer.addScannedGguf': async (_event, payload) => guarded('add_scanned_gguf', async () => {
-      await getManager()?.runtimeChooser?.prepare?.();
+      archCache.clear(); await getManager()?.runtimeChooser?.prepare?.();
       return ggufImport.addScanned(payload?.tag, async () => lastScanEntries || listLocalGgufs());
     }),
   }, authorization || {});

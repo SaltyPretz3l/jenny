@@ -97,3 +97,21 @@ test('a failed late merge leaves the published dump reported as published', asyn
   assert.ok(events.includes('WARN:chat.turn_diagnostic_client_timing_merge_failed'));
   assert.equal(events.includes('WARN:chat.turn_diagnostic_dump_failed'), false);
 });
+
+test('tool_events deduplicates repeated (call_id, phase) entries and keeps first timestamp', async (t) => {
+  const service = makeService(t);
+  const filePath = await dumpTurnDiagnostic({
+    service,
+    streamId: 'dedupe_tool_events',
+    toolEvents: [
+      { call_id: 'call_1', name: 'propose_session', phase: 'executing', ts_ms: 1000 },
+      { call_id: 'call_1', name: 'propose_session', phase: 'result', ts_ms: 1500 },
+      { call_id: 'call_1', name: 'propose_session', phase: 'result', ts_ms: 1504 },
+    ],
+  });
+  const payload = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  assert.deepEqual(payload.tool_events, [
+    { call_id: 'call_1', name: 'propose_session', phase: 'executing', ts_ms: 1000 },
+    { call_id: 'call_1', name: 'propose_session', phase: 'result', ts_ms: 1500 },
+  ]);
+});

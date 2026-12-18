@@ -72,6 +72,11 @@
     var effectiveModelPath = draft.modelPath || (ggufEntry
       ? mergeUtils.joinModelPath(ggufEntry.dir, ggufEntry.mainGguf) : '');
     var ollamaFacts = source.engineHints && source.engineHints.ollama;
+    var baseline = {
+      engine: draft.engine, mtp: draft.mtp, modelPath: draft.modelPath,
+      runtimePath: draft.runtimePath, runtimeBuild: draft.runtimeBuild, extraArgs: draft.extraArgs,
+    };
+    concurrency()?.seedDraft(draft, baseline, persisted);
     return {
       key: key,
       persisted: persisted,
@@ -101,10 +106,7 @@
         && source.serverStatus.accelerationReason === 'mtp_embedded',
       runtimeBuild: draft.runtimeBuild,
       draft: draft,
-      baseline: {
-        engine: draft.engine, mtp: draft.mtp, modelPath: draft.modelPath,
-        runtimePath: draft.runtimePath, runtimeBuild: draft.runtimeBuild, extraArgs: draft.extraArgs,
-      },
+      baseline: baseline,
     };
   }
 
@@ -130,6 +132,8 @@
     if (runtimeChanged(view, draft)) dirty.push('runtimePath');
     // Only llama-server takes them: under Ollama the box is greyed and nothing is sent.
     if (draft.engine === 'llama-server' && String(draft.extraArgs || '') !== String(base.extraArgs || '')) dirty.push('extraArgs');
+    var concDirty = concurrency()?.dirtyFields(view, draft);
+    if (concDirty && concDirty.length) dirty.push.apply(dirty, concDirty);
     return dirty;
   }
 
@@ -322,6 +326,7 @@
     if (runtimeChanged(view, draft)) entry.runtimePath = String(draft.runtimePath || '');
     // Extra arguments go only as main's dialog returned them, and only when the text changed.
     if (Array.isArray(draft.extraArgsList) && engineDirtyFields(view, draft).includes('extraArgs')) entry.extraArgs = draft.extraArgsList;
+    concurrency()?.applyToPatch(entry, draft);
     var perModel = {};
     perModel[view.key] = entry;
     var managed = { enabled: true, perModel: perModel };
@@ -342,6 +347,7 @@
       && (!Object.prototype.hasOwnProperty.call(expected, 'runtimePath')
         || String(entry.runtimePath || '') === String(expected.runtimePath))
       && (!expected.extraArgs || JSON.stringify(entry.extraArgs || []) === JSON.stringify(expected.extraArgs))
+      && (!concurrency() || concurrency().returnedEntryMatches(entry, expected))
       // A picked build must come back too: an echo main did not take keeps the old number.
       && (!(Number(expectedBuild) > 0) || Number(entry.runtimeBuild) === Number(expectedBuild)));
   }
@@ -374,12 +380,7 @@
   // The memory plan caps llama-server's context where every layer stays on
   // the GPU; the Context window row says so while this model is served.
   function servedContextNote(view, serverStatus, formatContext) {
-    if (!view || !view.serving || !serverStatus) return '';
-    var served = Number(serverStatus.servedContextSize) || 0;
-    var requested = Number(serverStatus.contextSize) || 0;
-    if (!(served > 0 && requested > served)) return '';
-    var format = typeof formatContext === 'function' ? formatContext : String;
-    return jt('models.tuning.servedContextNote', 'llama-server runs {served} so every layer fits on the GPU.', { served: format(served) });
+    return concurrency()?.servedContextNote?.(view, serverStatus, formatContext) || '';
   }
 
   function engineNote(view) {
@@ -409,6 +410,9 @@
   function extraArgs() {
     return globalThis.rendererModelTuningExtraArgs || (typeof require === 'function' ? require('./renderer-model-tuning-extra-args') : null);
   }
+  function concurrency() {
+    return globalThis.rendererModelTuningConcurrency || (typeof require === 'function' ? require('./renderer-model-tuning-concurrency') : null);
+  }
 
   // The saved list as one line; a value with a space or a quote is quoted (main splits it back the same way).
   function formatExtraArgs(list) {
@@ -420,13 +424,14 @@
     }).join(' ');
   }
 
-  // The engine choice shows or hides the llama-server rows and greys Extra arguments.
-  function syncEngineRows(host, view, draft) {
+  // The engine choice shows or hides the llama-server rows and greys Extra arguments + concurrency rows.
+  function syncEngineRows(host, view, draft, extra) {
     ['mtp', 'runtimePath'].forEach(function (key) {
       var row = host?.querySelector?.('[data-model-tuning-row="' + key + '"]');
       if (row) row.hidden = draft.engine !== 'llama-server';
     });
     extraArgs()?.paint(host, view, draft);
+    concurrency()?.paint(host, view, draft, extra);
   }
 
   // Tune drawer > Engine section markup (per-model engine choice + MTP + GGUF
@@ -489,6 +494,7 @@
       + companionRowHtml(row, 'vision', jt('models.library.tuning.companion.visionLabel', 'Vision'),
         jt('models.library.tuning.companion.visionTip', 'A projector file lets the model read images. It sits beside the model file and uses about 0.9 GB of VRAM.'))
       + buildRuntimeRowHtml(ctx)
+      + (concurrency()?.buildRowsHtml(ctx) || '')
       // Row 205 S5b: filled and shown by renderer-model-tuning-extra-args.js once it loads.
       + row({
         key: 'extraArgs', wide: true, hidden: true, label: jt('models.library.tuning.extraArgs.label', 'Extra arguments'),
@@ -569,6 +575,7 @@
     formatGb: formatGb,
     loadRuntimeAuto: loadRuntimeAuto,
     extraArgs: extraArgs,
+    concurrency: concurrency,
     formatExtraArgs: formatExtraArgs,
     syncEngineRows: syncEngineRows,
     modelPathName: modelPathName,

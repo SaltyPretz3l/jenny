@@ -74,10 +74,9 @@
       + '<div class="inv-toast__body"><p class="inv-toast__eyebrow">' + escapeHtml(jt('team.tab.wantsToJoin', 'Wants to join')) + '</p>'
       + '<p class="inv-toast__message" dir="auto">' + words.keyed(jt('team.notice.person', '{name} · {device} · {key}', {
         name, device: device.label || '', key: words.KEY_MARK }), words.keyOf(device.fingerprint)) + '</p>'
-      + '<p class="team-notice__hint">' + escapeHtml(state.declining ? jt('settings.team.people.declineConfirm', 'Decline {name}? Their invite is used up; invite them again to let them in.', { name })
-        : words.admitHint(name, device.fingerprint)) + '</p>'
-      + '<div class="inv-toast__actions">' + (state.declining ? button('confirm-decline', jt('settings.team.people.declineAction', 'Decline {name}', { name }), 'primary') + button('confirm-cancel', jt('settings.team.cancel', 'Cancel'), 'secondary')
-        : button('admit', jt('team.notice.admit', 'Admit {name}', { name }), 'primary') + button('decline', jt('settings.team.people.decline', 'Decline'), 'secondary')) + pager + '</div>'
+      + '<p class="team-notice__hint">' + escapeHtml(words.admitHint(name, device.fingerprint)) + '</p>'
+      + '<div class="inv-toast__actions">' + button('admit', jt('team.notice.admit', 'Admit {name}', { name }), 'primary')
+      + button('decline', jt('settings.team.people.decline', 'Decline'), 'secondary') + pager + '</div>'
       + (state.error ? '<p class="team-notice__error" role="alert">' + escapeHtml(state.error) + '</p>' : '') + '</div>'
       + inv().actionButton({ plain: true, className: 'inv-toast__dismiss', ariaLabel: jt('team.notice.later', 'Later'), title: later,
         dataset: { 'team-notice': 'later', 'member-id': id }, trustedHtml: CLOSE })
@@ -170,5 +169,53 @@
     return { html, action, reset() { busy.clear(); error = null; } };
   }
 
-  return { askedOrder, pick, noticeHtml, nextOffer, offerHtml, createOffers };
+  function declineSpec(person, { busy = false, onConfirm, onClose, restoreFocus } = {}) {
+    const name = chatStore.isolate(person.display_name);
+    const label = jt('settings.team.people.declineAction', 'Decline {name}', { name });
+    return {
+      key: 'decline:' + person.member_id,
+      tone: 'danger',
+      title: label,
+      summary: jt('settings.team.people.declineConfirm', 'Decline {name}? Their invite is used up; invite them again to let them in.', { name }),
+      canClose: () => !busy,
+      actions: [
+        { id: 'cancel', label: jt('settings.team.cancel', 'Cancel'), disabled: Boolean(busy) },
+        { id: 'confirm-decline', label, variant: 'primary', disabled: Boolean(busy) },
+      ],
+      onAction: (id) => { if (id === 'confirm-decline' && onConfirm) { onConfirm(); return true; } },
+      onClose,
+      restoreFocus,
+    };
+  }
+
+  function createDeclineHost({ container, onConfirm, onCancel }) {
+    let host = null;
+    function sync(vm, id, place, busy) {
+      const person = id && vm && vm.canAdmit ? vm.waiting.find((m) => m.member_id === id) : null;
+      if (!person) { if (host) host.sync(null); return false; }
+      if (!host) {
+        const api = globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('./renderer-team-modal') : null);
+        if (api) host = api.createModalHost({ id: 'team-tab-decline-modal', doc: () => container() && container().ownerDocument });
+      }
+      if (!host) return false;
+      const where = place || 'wants';
+      const teamId = vm.team.team_id;
+      host.sync(declineSpec(person, {
+        busy,
+        onConfirm: () => onConfirm(teamId, id, where),
+        onClose: onCancel,
+        restoreFocus: () => {
+          const el = container();
+          if (!el) return null;
+          const byMember = (root) => Array.from(root.querySelectorAll('[data-team-action="decline"]')).find((b) => b.dataset.memberId === id) || null;
+          const scoped = el.querySelector(where === 'notice' ? '[data-team-region="notice"]' : '[data-team-wants]');
+          return (scoped && byMember(scoped)) || byMember(el) || el.querySelector('[data-team-action="admit"]');
+        },
+      }));
+      return true;
+    }
+    return { sync, dispose() { if (host) { host.dispose(); host = null; } } };
+  }
+
+  return { askedOrder, pick, noticeHtml, declineSpec, createDeclineHost, nextOffer, offerHtml, createOffers };
 });

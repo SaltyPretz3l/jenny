@@ -7,6 +7,7 @@ const SESSION_MAIL_ARRIVED_METHOD = 'session.mail_arrived';
 const SESSION_JOB_SETTLED_METHOD = 'session.job_settled';
 const SESSION_USER_STEER_ARRIVED_METHOD = 'session.user_steer_arrived';
 const SESSION_USER_STEER_WITHDRAWN_METHOD = 'session.user_steer_withdrawn';
+const SESSION_TOOL_CALL_CANCELLED_METHOD = 'session.tool_call_cancelled';
 
 // Canonical stream_id is physical; turn_id may span multiple attempts.
 function notificationRequestId(message) {
@@ -137,12 +138,34 @@ function notifyUserSteerWithdrawn(client, { sessionId, requestId, itemIds } = {}
   return sendUserSteerFrame(client, SESSION_USER_STEER_WITHDRAWN_METHOD, sessionId, requestId, 'item_ids', itemIds);
 }
 
+// Foreground command stop (row 259): stops one in-flight foreground tool call without cancelling the turn.
+function notifyToolCallCancelled(client, { sessionId, toolCallId, requestId } = {}) {
+  const normalizedSessionId = String(sessionId || '').trim();
+  const normalizedCallId = String(toolCallId || '').trim();
+  const normalizedRequestId = String(requestId || '').trim();
+  if (!normalizedSessionId || !normalizedCallId || !canNotify(client)) return false;
+  let threw = false;
+  const written = client._writeFrame({
+    jsonrpc: JSONRPC_VERSION,
+    method: SESSION_TOOL_CALL_CANCELLED_METHOD,
+    params: {
+      session_id: normalizedSessionId,
+      tool_call_id: normalizedCallId,
+      ...(normalizedRequestId ? { request_id: normalizedRequestId } : {}),
+    },
+  }, {
+    onThrow: () => { threw = true; },
+  });
+  return written === true && !threw;
+}
+
 module.exports = {
   notificationRequestId,
   notifyEngineActivity,
   notifyJobSettled,
   notifySessionMailArrived,
   notifySessionRunModeUpdated,
+  notifyToolCallCancelled,
   notifyUserSteerArrived,
   notifyUserSteerWithdrawn,
 };

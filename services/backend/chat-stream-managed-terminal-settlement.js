@@ -57,6 +57,7 @@ async function settleMutation(ctx, {
     // Nothing persists on this path: mid-turn mail (row 70 W2a) returns to queued.
     releaseMidTurnMailForStream(ctx, 'terminal_refused');
     releaseUserSteers(ctx, 'refused'); // row 180: steered messages the model never took go back to the renderer
+    ctx.service?.subagentControl?.invalidateStream?.(ctx.streamId, 'terminal_refused');
     ctx.terminalCoordinatorHandled = true;
     ctx.terminalPersistRefused = true;
     return {
@@ -79,6 +80,7 @@ async function settleMutation(ctx, {
   // persisted and before the refused segments and the assistant row; finalized once durable.
   const mail = settleMidTurnMail(ctx);
   releaseUserSteers(ctx, kind === 'cancelled' ? 'cancel' : 'terminal'); // before the terminal, so the renderer re-queues first
+  ctx.service?.subagentControl?.invalidateStream?.(ctx.streamId, kind === 'cancelled' ? 'cancel' : 'terminal');
   if (mail.rows.length) mutation.messages = [...mail.rows, ...mutation.messages];
   let settled;
   try {

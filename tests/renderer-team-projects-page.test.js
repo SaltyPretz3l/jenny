@@ -58,44 +58,48 @@ test('an admin\'s page: rename, role selects (a read-only member capped), Add so
   act(h, 'member-remove', `[data-member-id="${MAYA}"]`).click();
   await flush();
   assert.equal(h.sent('projectRemoveMember').length, 0, 'Remove asks first');
-  act(h, 'member-remove-go').click();
+  assert.ok(act(h, 'member-remove', `[data-member-id="${MAYA}"]`), 'Remove button stays mounted in the row');
+  h.modal('[data-step-modal-action="remove"]').click();
   await flush();
   assert.deepEqual(h.sent('projectRemoveMember').map((c) => c.payload), [{ team_id: OTHER, project_id: P2, member_id: MAYA }]);
   act(h, 'rename').click();
-  const field = region(h).querySelector('#teamProjectRename');
+  const field = h.modal('#teamProjectRename');
   assert.equal(h.window.document.activeElement, field);
+  assert.equal(h.view.q('.team-head__name').textContent, 'palette-tools', 'header stays untouched behind the modal');
   type(h, field, 'palette-tools 2');
-  act(h, 'rename-save').click();
+  h.modal('[data-step-modal-action="save"]').click();
   await flush();
   assert.deepEqual(h.sent('projectRename').map((c) => c.payload), [{ team_id: OTHER, project_id: P2, name: 'palette-tools 2' }]);
 });
 
-test('H21.1: Remove and Leave this project ask first with an inline confirm; Cancel and Escape put the focus back on the control and send nothing', async (t) => {
+test('H21.1: Remove and Leave this project ask first in a danger modal; Cancel and Escape put the focus back on the control and send nothing', async (t) => {
   const { h } = await openPage(P2, { answers: { projectLeave: { ok: true } } });
   t.after(h.restore);
   const doc = h.window.document;
-  const confirmIn = (name = 'members') => pageSection(h, name).querySelector('.team-set-confirm');
-  assert.equal(confirmIn(), null, 'no confirm at rest');
-  const remove = act(h, 'member-remove', `[data-member-id="${MAYA}"]`);
-  remove.click();
+  assert.equal(h.modal(), null, 'no modal at rest');
+  act(h, 'member-remove', `[data-member-id="${MAYA}"]`).click();
   assert.equal(h.sent('projectRemoveMember').length, 0, 'asking sends nothing');
-  assert.match(text(confirmIn()), /Remove Maya from palette-tools\? .*no longer see/, 'the confirm names the person and the project');
-  assert.equal(doc.activeElement, act(h, 'member-cancel'), 'the focus goes to the confirm’s Cancel');
-  act(h, 'member-cancel').click();
-  assert.equal(confirmIn(), null, 'Cancel closes it');
+  assert.equal(pageSection(h, 'members').querySelector('.team-set-confirm'), null, 'no inline confirm');
+  assert.ok(act(h, 'member-remove', `[data-member-id="${MAYA}"]`), 'Remove stays mounted');
+  assert.ok(h.modal('[role="dialog"].inv-step-modal--danger'));
+  assert.match(text(h.modal()), /Remove Maya from palette-tools\? .*no longer see/, 'the confirm names the person and the project');
+  assert.equal(doc.activeElement, h.modal('[data-step-modal-action="cancel"]'), 'the focus goes to the modal’s Cancel');
+  h.modal('[data-step-modal-action="cancel"]').click();
+  assert.equal(h.modal(), null, 'Cancel closes it');
   assert.equal(doc.activeElement, act(h, 'member-remove', `[data-member-id="${MAYA}"]`), 'and the focus returns to Remove');
   act(h, 'member-remove', `[data-member-id="${MAYA}"]`).click();
-  act(h, 'member-cancel').dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-  assert.equal(confirmIn(), null, 'Escape closes it');
+  h.modal('[data-step-modal-action="cancel"]').dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  assert.equal(h.modal(), null, 'Escape closes it');
   act(h, 'leave').click();
   assert.equal(h.sent('projectLeave').length, 0, 'Leave asks first');
-  assert.match(text(confirmIn('leave')), /Leave palette-tools\?/);
-  act(h, 'leave-cancel').click();
-  assert.equal(confirmIn('leave'), null);
+  assert.equal(pageSection(h, 'leave').querySelector('.team-set-confirm'), null);
+  assert.match(text(h.modal()), /Leave palette-tools\?/);
+  h.modal('[data-step-modal-action="cancel"]').click();
+  assert.equal(h.modal(), null);
   assert.equal(doc.activeElement, act(h, 'leave'), 'the focus returns to Leave this project');
   assert.equal(h.sent('projectRemoveMember').length + h.sent('projectLeave').length, 0, 'nothing was sent');
   act(h, 'leave').click();
-  act(h, 'leave-go').click();
+  h.modal('[data-step-modal-action="leave"]').click();
   await flush();
   assert.equal(h.sent('projectLeave').length, 1, 'Leave goes once confirmed');
 });
@@ -113,7 +117,7 @@ test('Add someone offers the team members not in the project; Leave as the last 
   await flush();
   assert.deepEqual(h.sent('projectAddMember').map((c) => c.payload), [{ team_id: OTHER, project_id: P2, member_id: LENA, role: 'reader' }]);
   act(h, 'leave').click();
-  act(h, 'leave-go').click();
+  h.modal('[data-step-modal-action="leave"]').click();
   await flush();
   assert.match(text(pageSection(h, 'leave')), /A project always has an admin\. Make someone else an admin first\./);
   assert.ok(region(h), 'the page stays');
@@ -124,12 +128,13 @@ test('delete: the confirm with the count, the call, and the busy refusal naming 
     list: listAnswer({ projects: [project(P2, 'palette-tools', 'admin')], conversations: [{ session_id: S1, project_id: P2, title: 'Contrast checker' }, { session_id: S2, project_id: P2, title: 'Other' }] }) });
   t.after(h.restore);
   act(h, 'delete').click();
-  assert.match(text(pageSection(h, 'delete')), /Delete palette-tools\? Its 2 conversations are deleted and its channel is archived for everyone\./);
+  assert.equal(pageSection(h, 'delete').querySelector('.team-set-confirm'), null);
+  assert.match(text(h.modal()), /Delete palette-tools\? Its 2 conversations are deleted and its channel is archived for everyone\./);
   push({ kind: 'activity', session_id: S1, running: true, approvals: 0 });
-  act(h, 'delete-go').click();
+  h.modal('[data-step-modal-action="delete"]').click();
   await flush();
   assert.deepEqual(h.sent('projectDelete').map((c) => c.payload), [{ team_id: OTHER, project_id: P2 }]);
-  assert.match(text(pageSection(h, 'delete')), /palette-tools cannot be deleted while a turn is running or an approval is waiting in it \(“Contrast checker” is running\)\. Try again when they have finished\./);
+  assert.match(text(h.modal()), /palette-tools cannot be deleted while a turn is running or an approval is waiting in it \(“Contrast checker” is running\)\. Try again when they have finished\./);
 });
 
 // Gate 2026-12-12 (row 231): the Leave or delete group named "Delete this project" twice, as a hidden heading and as the row's title.
@@ -146,8 +151,9 @@ test('a refusal that says deleting marks the page and the row; nothing to rename
   const { h } = await openPage(P2, { answers: { projectRename: { ok: false, error: { reason: 'team_project_deleting' } } } });
   t.after(h.restore);
   act(h, 'rename').click();
-  act(h, 'rename-save').click();
+  h.modal('[data-step-modal-action="save"]').click();
   await flush();
+  assert.equal(h.modal(), null, 'rename modal closes once the project is marked deleting');
   assert.match(text(region(h)), /This project is being deleted\. Nothing in it can change; the delete finishes when the team’s host next starts\./);
   assert.match(projectRow(h, P2).getAttribute('aria-label'), /being deleted/);
   assert.equal(act(h, 'rename'), null, 'nothing to rename while it is being deleted');
@@ -162,33 +168,35 @@ test('always allowed, admin: a waiting request with Allow, Change and Decline (b
   act(h, 'rule-allow').click();
   await flush();
   act(h, 'rule-change').click();
-  choose(h, region(h).querySelector('#teamRuleWhere'), 'folder');
-  type(h, region(h).querySelector('#teamRuleFolder'), 'p'.repeat(256));
-  act(h, 'rule-change-go').click();
+  assert.equal(rules().querySelector('.team-set-confirm'), null);
+  assert.ok(act(h, 'rule-change'), 'request row stays in place');
+  choose(h, h.modal('#teamRuleWhere'), 'folder');
+  type(h, h.modal('#teamRuleFolder'), 'p'.repeat(256));
+  h.modal('[data-step-modal-action="change"]').click();
   await flush();
-  assert.match(text(rules()), /Use a folder inside the project, like posts\/drafts, with no hidden folder or “\.\.”\./);
+  assert.match(text(h.modal()), /Use a folder inside the project, like posts\/drafts, with no hidden folder or “\.\.”\./);
   for (const bad of ['../up', '.git/hooks', '/abs', 'a\\b', 'posts/', 'a/b/c/d/e/f/g/h/i', 'po\u202ests']) {
-    type(h, region(h).querySelector('#teamRuleFolder'), bad);
-    act(h, 'rule-change-go').click();
+    type(h, h.modal('#teamRuleFolder'), bad);
+    h.modal('[data-step-modal-action="change"]').click();
     await flush();
-    assert.match(text(rules()), /Use a folder inside the project/, bad);
+    assert.match(text(h.modal()), /Use a folder inside the project/, bad);
   }
-  type(h, region(h).querySelector('#teamRuleFolder'), 'p'.repeat(255));
-  choose(h, region(h).querySelector('#teamRuleTool'), 'write_file');
-  act(h, 'rule-change-go').click();
+  type(h, h.modal('#teamRuleFolder'), 'p'.repeat(255));
+  choose(h, h.modal('#teamRuleTool'), 'write_file');
+  h.modal('[data-step-modal-action="change"]').click();
   await flush();
   act(h, 'rule-decline').click();
-  assert.match(text(rules()), /Tell Lena why\. They see this in the conversation where they asked\./);
-  type(h, region(h).querySelector('#teamRuleReason'), 'r'.repeat(201));
-  act(h, 'rule-decline-go').click();
+  assert.match(text(h.modal()), /Tell Lena why\. They see this in the conversation where they asked\./);
+  type(h, h.modal('#teamRuleReason'), 'r'.repeat(201));
+  h.modal('[data-step-modal-action="decline"]').click();
   await flush();
-  assert.match(text(rules()), /Write a reason of 1 to 200 characters\./);
-  type(h, region(h).querySelector('#teamRuleReason'), 'zero\u200bwidth');
-  act(h, 'rule-decline-go').click();
+  assert.match(text(h.modal()), /Write a reason of 1 to 200 characters\./);
+  type(h, h.modal('#teamRuleReason'), 'zero\u200bwidth');
+  h.modal('[data-step-modal-action="decline"]').click();
   await flush();
-  assert.match(text(rules()), /Write a reason of 1 to 200 characters\./, 'a hidden character');
-  type(h, region(h).querySelector('#teamRuleReason'), 'r'.repeat(200));
-  act(h, 'rule-decline-go').click();
+  assert.match(text(h.modal()), /Write a reason of 1 to 200 characters\./, 'a hidden character');
+  type(h, h.modal('#teamRuleReason'), 'r'.repeat(200));
+  h.modal('[data-step-modal-action="decline"]').click();
   await flush();
   assert.deepEqual(h.sent('projectRuleAnswer').map((c) => c.payload), [
     { team_id: OTHER, project_id: P2, request_seq: 4, outcome: 'allow' },
@@ -196,7 +204,8 @@ test('always allowed, admin: a waiting request with Allow, Change and Decline (b
     { team_id: OTHER, project_id: P2, request_seq: 4, outcome: 'decline', reason: 'r'.repeat(200) },
   ]);
   act(h, 'rule-add').click();
-  act(h, 'rule-add-go').click();
+  assert.ok(act(h, 'rule-add'), 'Add a rule button stays in place');
+  h.modal('[data-step-modal-action="add"]').click();
   await flush();
   act(h, 'rule-remove', '[data-rule-seq="1"]').click();
   await flush();
@@ -300,26 +309,28 @@ test('fix list M2: the rename field and the rule form keep their node and value 
   const { h, push } = await openPage(P2);
   t.after(h.restore);
   act(h, 'rename').click();
-  const rename = region(h).querySelector('#teamProjectRename');
+  await Promise.resolve();
+  const rename = h.modal('#teamProjectRename');
+  assert.deepEqual([rename.selectionStart, rename.selectionEnd], [0, 13], 'rename selects current text');
   type(h, rename, 'palette-tools v2');
   rename.setSelectionRange(3, 7);
   push({ kind: 'projects', ...listAnswer({ projects: [project(P1, 'jenny-site', 'writer'), project(P2, 'palette-tools', 'admin', { root_revision: 2 })] }) });
   push({ kind: 'transfer', direction: 'download', project_id: P1, state: 'running', files_total: 3, files_done: 1, bytes_total: 10, bytes_done: 2 });
   await flush();
-  assert.equal(region(h).querySelector('#teamProjectRename'), rename, 'the same node');
+  assert.equal(h.modal('#teamProjectRename'), rename, 'the same node');
   assert.equal(rename.value, 'palette-tools v2');
   assert.deepEqual([rename.selectionStart, rename.selectionEnd], [3, 7]);
-  act(h, 'rename-cancel').click();
+  h.modal('[data-step-modal-action="cancel"]').click();
   act(h, 'rule-add').focus();
   act(h, 'rule-add').click();
-  assert.equal(h.window.document.activeElement, region(h).querySelector('#teamRuleTool'), 'the form\'s first field has the focus');
-  choose(h, region(h).querySelector('#teamRuleWhere'), 'folder');
-  const folder = region(h).querySelector('#teamRuleFolder');
+  assert.equal(h.window.document.activeElement, h.modal('#teamRuleTool'), 'the form\'s first field has the focus');
+  choose(h, h.modal('#teamRuleWhere'), 'folder');
+  const folder = h.modal('#teamRuleFolder');
   type(h, folder, 'posts/dra');
   push({ kind: 'rules_changed', project_id: P2, revision: 5 });
   push({ kind: 'projects', ...listAnswer() });
   for (let i = 0; i < 3; i += 1) await flush();
-  assert.equal(region(h).querySelector('#teamRuleFolder'), folder);
+  assert.equal(h.modal('#teamRuleFolder'), folder);
   assert.equal(folder.value, 'posts/dra');
 });
 
@@ -339,7 +350,7 @@ test('leave and removal close the page', async (t) => {
   const { h, push } = await openPage(P1, { answers: { projectLeave: { ok: true } } });
   t.after(h.restore);
   act(h, 'leave').click();
-  act(h, 'leave-go').click();
+  h.modal('[data-step-modal-action="leave"]').click();
   await flush();
   await flush();
   assert.equal(region(h), null, 'a successful leave closes the page');
@@ -359,10 +370,12 @@ test('the owner\'s delete of a project they are not in has no count, and the hea
   assert.equal(owner.h.view.q('.team-head__sub'), null, 'the header is the name only');
   region(owner.h).querySelector('[data-project-action="delete"]').focus();
   region(owner.h).querySelector('[data-project-action="delete"]').click();
-  const confirm = text(pageSection(owner.h, 'delete'));
+  assert.ok(region(owner.h).querySelector('[data-project-action="delete"]'), 'Delete button stays mounted');
+  assert.equal(region(owner.h).querySelector('.team-set-confirm'), null);
+  const confirm = text(owner.h.modal());
   assert.match(confirm, /Delete release-notes\? Its conversations are deleted and its channel is archived for everyone\./);
   assert.doesNotMatch(confirm, /\d+ conversation/);
-  assert.equal(owner.h.window.document.activeElement, region(owner.h).querySelector('[data-project-action="delete-cancel"]'), 'the confirm\'s Cancel has the focus');
+  assert.equal(owner.h.window.document.activeElement, owner.h.modal('[data-step-modal-action="cancel"]'), 'the confirm\'s Cancel has the focus');
 });
 
 test('C20: Leave is greyed with its reason for the only admin and not for anyone else', async (t) => {
@@ -371,7 +384,7 @@ test('C20: Leave is greyed with its reason for the only admin and not for anyone
   const leave = act(only.h, 'leave');
   assert.deepEqual([leave.disabled, leave.title], [true, 'A project always has an admin.']);
   leave.dispatchEvent(new only.h.window.MouseEvent('click', { bubbles: true, cancelable: true }));
-  assert.equal(pageSection(only.h, 'leave').querySelector('.team-set-confirm'), null, 'no confirm opens');
+  assert.equal(only.h.modal(), null, 'no confirm opens');
   const shared = await openPage(P2, { answers: { projectMembers: members([[DOT, 'admin'], [MAYA, 'admin']]) } });
   t.after(shared.h.restore);
   assert.equal(act(shared.h, 'leave').disabled, false, 'a second admin: Leave as before');
@@ -469,7 +482,7 @@ test('groups: a summary link shows its group and moves the focus to the section\
   assert.deepEqual(['projectRules', 'projectAudit', 'projectMembers'].map((m) => h.sent(m).length), reads);
 });
 
-test('groups: Leave and Delete are rows of the last group; the only admin\'s Leave is greyed with its reason as help; the confirms open in place and give the focus back', async (t) => {
+test('groups: Leave and Delete are rows of the last group; the only admin\'s Leave is greyed with its reason as help; the confirms open in a modal and give the focus back', async (t) => {
   const only = await openPage(P2, { answers: { projectMembers: members([[DOT, 'admin'], [MAYA, 'writer']]) } });
   t.after(only.h.restore);
   pick(only.h, 'leave');
@@ -482,36 +495,35 @@ test('groups: Leave and Delete are rows of the last group; the only admin\'s Lea
   pick(h, 'leave');
   const doc = h.window.document;
   act(h, 'leave').click();
-  assert.equal(doc.activeElement, act(h, 'leave-cancel'), 'the confirm opens in the row group, Cancel has the focus');
-  act(h, 'leave-cancel').click();
+  assert.equal(doc.activeElement, h.modal('[data-step-modal-action="cancel"]'), 'the modal opens with Cancel focused');
+  h.modal('[data-step-modal-action="cancel"]').click();
   assert.equal(doc.activeElement, act(h, 'leave'));
   act(h, 'leave').click();
-  act(h, 'leave-cancel').dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-  assert.equal(pageSection(h, 'leave').querySelector('.team-set-confirm'), null, 'Escape closes it');
+  h.modal('[data-step-modal-action="cancel"]').dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  assert.equal(h.modal(), null, 'Escape closes it');
   assert.equal(doc.activeElement, act(h, 'leave'));
   act(h, 'delete').click();
-  assert.equal(doc.activeElement, act(h, 'delete-cancel'));
-  act(h, 'delete-cancel').click();
+  assert.equal(doc.activeElement, h.modal('[data-step-modal-action="cancel"]'));
+  h.modal('[data-step-modal-action="cancel"]').click();
   assert.equal(doc.activeElement, act(h, 'delete'));
-  // Gate 2026-12-12: Escape closes the Delete confirm too, and gives the focus back.
   act(h, 'delete').click();
-  act(h, 'delete-cancel').dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-  assert.equal(act(h, 'delete-cancel'), null, 'Escape closes the Delete confirm');
+  h.modal('[data-step-modal-action="cancel"]').dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  assert.equal(h.modal(), null, 'Escape closes the Delete confirm');
   assert.equal(doc.activeElement, act(h, 'delete'));
 });
 
-test('groups: a rule form being typed in keeps its node and value when the strip goes to People and back', async (t) => {
+test('groups: a rule modal being typed in keeps its node and value when the strip goes to People and back', async (t) => {
   const { h } = await openPage(P2);
   t.after(h.restore);
   pick(h, 'approvals');
   act(h, 'rule-add').click();
-  choose(h, region(h).querySelector('#teamRuleWhere'), 'folder');
-  const folder = region(h).querySelector('#teamRuleFolder');
+  choose(h, h.modal('#teamRuleWhere'), 'folder');
+  const folder = h.modal('#teamRuleFolder');
   type(h, folder, 'posts/dra');
   pick(h, 'people');
   pick(h, 'approvals');
   await flush();
-  assert.equal(region(h).querySelector('#teamRuleFolder'), folder, 'the same node');
+  assert.equal(h.modal('#teamRuleFolder'), folder, 'the same node');
   assert.equal(folder.value, 'posts/dra');
 });
 

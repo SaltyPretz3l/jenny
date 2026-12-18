@@ -189,6 +189,9 @@ class _RunStepsMixin(_ToolLoopHost):
         import sidecar.ai.routing.tool_loop as _tl_hub
 
         _tl_hub.user_steers.drain_user_steers(cast("_ToolLoopRun", self), iteration)
+        if self.is_sub_agent_request:
+            from sidecar.ai.routing.subagent_messages import drain_child_messages
+            drain_child_messages(self, iteration)
 
         _tl_hub.log_event(
             logger,
@@ -284,11 +287,39 @@ class _RunStepsMixin(_ToolLoopHost):
         generation_clock = getattr(runtime, "clock", time.monotonic)
         generation_started = generation_clock()
         recover = _tl_hub.tool_loop_compaction.generate_with_overflow_recovery
+        from sidecar.runtime.local_engine.request_context import set_thinking_action_loop_check
+
+        engine = getattr(self.kernel, "_engine", None)
+        pacing = getattr(self, "computer_pacing", None)
+        step_effort = self.reasoning_effort
+        if pacing is not None:
+            step_effort, _effort_reason = pacing.resolve_effort(
+                owner_effort=self.reasoning_effort,
+                engine=engine,
+                config=self.kernel._config,
+            )
+        set_thinking_action_loop_check(
+            engine,
+            bool(
+                pacing is not None
+                and pacing.has_computer_result
+                and pacing.last_tool_was_computer
+            ),
+        )
+        prepare_child_msgs = None
+        if self.is_sub_agent_request:
+            from sidecar.ai.routing.subagent_messages import prepare_child_generation_messages
+
+            def _prepare_child_msgs(msgs: Any, retry: bool) -> Any:
+                return prepare_child_generation_messages(self, msgs, retry=retry)
+
+            prepare_child_msgs = _prepare_child_msgs
         try:
             result, streamed_generation_types = recover(
                 self, self.kernel._generate_step, _tl_hub.build_generation_messages,
+                prepare_messages=prepare_child_msgs,
                 latest_user_content=self.latest_user_content,
-                reasoning_effort=self.reasoning_effort,
+                reasoning_effort=step_effort,
                 prompt_cache_enabled=self.prompt_cache_enabled,
                 source_key=self.cache_source_key, system_prompt=self.system_prompt,
                 tool_schemas=tool_payload,
@@ -315,6 +346,8 @@ class _RunStepsMixin(_ToolLoopHost):
                 session_id=self.session_id,
             )
             return self._finish_invalid_sub_agent_report(SimpleNamespace(content="")), None
+        finally:
+            set_thinking_action_loop_check(engine, False)
         self.loop_cap.record_generation(generation_clock() - generation_started)
         self.pending_retry_response_format = None
         self.streamed_event_types.update(streamed_generation_types)

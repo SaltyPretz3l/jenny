@@ -20,7 +20,7 @@ const {
 } = require('./helpers/team-project-client-host');
 
 const THUMBS_UP = '\u{1F44D}'; // the host's reaction key rule: a non-ASCII character
-const ROOM_ADDED = ['conversationMessagePost', 'conversationMessageEdit', 'conversationMessageDelete', 'conversationMessageReact',
+const ROOM_ADDED = ['conversationMessagePost', 'conversationMessageEdit', 'conversationMessageDelete', 'conversationMessageReact', 'conversationMessageAskJenny',
   'conversationTyping', 'conversationQueueEdit', 'conversationQueueRemove', 'conversationQueueReorder', 'conversationAttach',
   'conversationAttachCancel', 'conversationThreadRead', 'conversationThreadPost', 'conversationThreadEdit', 'conversationThreadDelete',
   'conversationThreadReact'];
@@ -36,9 +36,9 @@ test('the method list is the project methods, each with its mapped operation; th
   assert.equal(PROJECT_OPERATIONS.conversationPreferences, 'sessions.preferences', 'row 172');
   // Row 223 Phase 1: each room call is one host operation; the attachment methods and close are local; no lease method remains.
   assert.deepEqual([PROJECT_OPERATIONS.conversationMessagePost, PROJECT_OPERATIONS.conversationMessageEdit, PROJECT_OPERATIONS.conversationMessageDelete,
-    PROJECT_OPERATIONS.conversationMessageReact, PROJECT_OPERATIONS.conversationTyping, PROJECT_OPERATIONS.conversationQueueEdit,
+    PROJECT_OPERATIONS.conversationMessageReact, PROJECT_OPERATIONS.conversationMessageAskJenny, PROJECT_OPERATIONS.conversationTyping, PROJECT_OPERATIONS.conversationQueueEdit,
     PROJECT_OPERATIONS.conversationQueueRemove, PROJECT_OPERATIONS.conversationQueueReorder], ['team.project.message.post',
-    'team.project.message.edit', 'team.project.message.delete', 'team.project.message.react', 'team.project.typing',
+    'team.project.message.edit', 'team.project.message.delete', 'team.project.message.react', 'team.project.message.ask_jenny', 'team.project.typing',
     'team.project.queue.edit', 'team.project.queue.remove', 'team.project.queue.reorder']);
   assert.deepEqual(['Read', 'Post', 'Edit', 'Delete', 'React'].map((one) => PROJECT_OPERATIONS[`conversationThread${one}`]), ['read', 'post', 'edit', 'delete', 'react'].map((one) => `team.project.thread.${one}`));
   assert.deepEqual([PROJECT_OPERATIONS.conversationAttach, PROJECT_OPERATIONS.conversationAttachCancel, PROJECT_OPERATIONS.conversationClose], [null, null, null]);
@@ -136,9 +136,10 @@ test('each project method reaches the host as its operation with exactly its par
       'team.project.message.react', { ...room, message_id: posted.message_id, key: THUMBS_UP, on: true }, unleased),
     await expectOne(writer, 'conversationTyping', room, 'team.project.typing', room, unleased)];
   assert.deepEqual([edited.ok, reacted.ok, typed], [true, true, { ok: true }], JSON.stringify([edited, reacted]));
-  const deleted = await expectOne(writer, 'conversationMessageDelete', { ...room, message_id: posted.message_id }, 'team.project.message.delete',
-    { ...room, message_id: posted.message_id }, unleased);
+  const deleted = await expectOne(writer, 'conversationMessageDelete', { ...room, message_id: posted.message_id }, 'team.project.message.delete', { ...room, message_id: posted.message_id }, unleased);
   assert.equal(deleted.ok, true, JSON.stringify(deleted));
+  const hasty = await writer.call('conversationMessagePost', { ...team, ...room, text: 'Ask Jenny this' });
+  const asked = await expectOne(writer, 'conversationMessageAskJenny', { ...room, message_id: hasty.message_id }, 'team.project.message.ask_jenny', { ...room, message_id: hasty.message_id }, unleased); assert.equal(asked.ok, true, JSON.stringify(asked));
   const decide = { stream_id: 'stream_1', approval_id: 'approval_x', decision_revision: 'rev_1', approved: true };
   await expectOne(writer, 'conversationDecide', { ...s, ...decide }, 'approval.resolve', decide, bySession);
   const answer = { stream_id: 'stream_1', question_ref: 'question_x', answers: [{ question_id: 'q1', answer: 'yes' }] };
@@ -234,7 +235,7 @@ test('a bad payload is refused in main with zero host requests', async (t) => {
     ['conversationMessagePost', { team_id: teamId, project_id: projectId, session_id: s, text: 'hi', mentions: ['device_x'] }],
     ['conversationMessagePost', { team_id: teamId, session_id: s, text: 'hi' }],
     ['conversationMessageEdit', { team_id: teamId, project_id: projectId, session_id: s, message_id: 'has space', text: 'hi' }],
-    ['conversationMessageDelete', { team_id: teamId, project_id: projectId, session_id: s }],
+    ['conversationMessageDelete', { team_id: teamId, project_id: projectId, session_id: s }], ['conversationMessageAskJenny', { team_id: teamId, project_id: projectId, session_id: s }],
     ['conversationMessageReact', { team_id: teamId, project_id: projectId, session_id: s, message_id: 'm1', key: 'k'.repeat(33), on: true }],
     ['conversationTyping', { team_id: teamId, project_id: projectId, session_id: s, extra: 1 }],
     ['conversationQueueEdit', { team_id: teamId, project_id: projectId, session_id: s, queue_id: 'q_bad', prompt: 'x' }],
@@ -588,10 +589,7 @@ test('a project created while chat runs is a chat row for its member at once; a 
   assert.equal(created.ok, true, JSON.stringify(created));
   const channelId = `chan_${created.project_id}`;
   let held = false;
-  for (let i = 0; i < 150 && !held; i += 1) {
-    held = (await rows(f.owner)).includes(channelId);
-    if (!held) await pause(20);
-  }
+  for (let i = 0; i < 150 && !held; i += 1) { held = (await rows(f.owner)).includes(channelId); if (!held) await pause(20); }
   assert.equal(held, true, 'the creator holds the project channel row without a reconnect');
   assert.ok(readsBy(f.owner) > before.owner, 'brought by the channel event: one overview resync');
   await pause(100);

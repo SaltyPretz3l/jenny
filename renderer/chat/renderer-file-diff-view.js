@@ -18,6 +18,9 @@
   const EXTERNAL_LINK_GLYPH = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6"/><path d="M11 13l9 -9"/><path d="M15 4h5v5"/></svg>';
 
   const fallbackEscape = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
+  const codeHighlight = () => globalThis.rendererCodeHighlight
+    || (typeof require === 'function' ? require('./renderer-code-highlight') : null);
+  const resolveLanguageId = (explicit, pathHint) => String(explicit || (pathHint && codeHighlight()?.getLanguageId?.(pathHint)) || '');
   const unifiedDiffLines = globalThis.sharedUnifiedDiffLines
     || (typeof require === 'function' ? require('../../shared/unified-diff-lines') : {});
   const classifyHunkLine = typeof unifiedDiffLines.classifyHunkLine === 'function'
@@ -203,9 +206,12 @@
       if (start > end) continue;
       if (start > line) hole(line, start - 1);
       const rows = [];
+      const openedHighlightAttrs = ctx.allowHighlight && ctx.languageId
+        ? ` data-code-highlight-line data-language-id="${ctx.escape(ctx.languageId)}"`
+        : '';
       for (let number = start; number <= end; number += 1) {
         const oldNumber = String(number + delta);
-        rows.push(`<div class="diff-line diff-line-context" role="listitem" data-old-line="${oldNumber}" data-new-line="${number}" data-opened-line>${gutterCells(ctx.both, oldNumber, String(number), String(number))}<span class="diff-marker"> </span><span class="diff-content" data-code-highlight-line data-language-id="${ctx.escape(ctx.languageId)}">${renderTokens(String(range.lines[number - range.start] ?? ''), ctx.languageId, ctx.highlight, ctx.escape, ctx.allowHighlight)}</span></div>`);
+        rows.push(`<div class="diff-line diff-line-context" role="listitem" data-old-line="${oldNumber}" data-new-line="${number}" data-opened-line>${gutterCells(ctx.both, oldNumber, String(number), String(number))}<span class="diff-marker"> </span><span class="diff-content"${openedHighlightAttrs}>${renderTokens(String(range.lines[number - range.start] ?? ''), ctx.languageId, ctx.highlight, ctx.escape, ctx.allowHighlight)}</span></div>`);
       }
       out.push(`<div class="diff-hunk diff-hunk--opened">${rows.join('')}</div>`);
       line = end + 1;
@@ -217,7 +223,7 @@
   function buildFileDiffBodyMarkup(options) {
     const settings = options || {};
     const escape = typeof settings.escapeHtml === 'function' ? settings.escapeHtml : fallbackEscape;
-    const languageId = String(settings.languageId || '');
+    const languageId = resolveLanguageId(settings.languageId, settings.path);
     const hunks = Array.isArray(settings.hunks) ? settings.hunks : [];
     const both = settings.lineNumbers === 'both';
     const gaps = settings.gaps && typeof settings.gaps === 'object' && typeof settings.gaps.actionButton === 'function' ? settings.gaps : null;
@@ -261,6 +267,10 @@
       let newLine = Number(hunk?.newStart) || 0;
       const rows = [];
       const hunkLines = Array.isArray(hunk?.lines) ? hunk.lines : [];
+      const hunkLanguageId = resolveLanguageId(settings.languageId, hunk?.path || hunk?.file_path || settings.path);
+      const highlightAttrs = allowHighlight && hunkLanguageId
+        ? ` data-code-highlight-line data-language-id="${escape(hunkLanguageId)}"`
+        : '';
       const wordMarks = pairMarks(hunkLines);
       for (const [lineIndex, rawLine] of hunkLines.entries()) {
         const classified = classifyHunkLine(rawLine);
@@ -293,7 +303,7 @@
         const lineAnnotations = atLine ? atLine.filter((item) => !placed.has(item)) : NO_ANNOTATIONS;
         const severity = lineAnnotations.length && /^(high|medium|low)$/.test(lineAnnotations[0].severity) ? lineAnnotations[0].severity : 'medium';
         const severityAttr = lineAnnotations.length ? ` data-review-severity="${severity}"` : '';
-        rows.push(`<div class="diff-line ${lineClass}" role="listitem"${lineAttrs}${aria}${severityAttr}>${gutterCells(both, escape(oldText), escape(newText), escape(gutter))}<span class="diff-marker">${markerText}</span><span class="diff-content" data-code-highlight-line data-language-id="${escape(languageId)}">${renderTokens(content, languageId, settings.highlight, escape, allowHighlight, wordMarks.get(lineIndex))}</span></div>`);
+        rows.push(`<div class="diff-line ${lineClass}" role="listitem"${lineAttrs}${aria}${severityAttr}>${gutterCells(both, escape(oldText), escape(newText), escape(gutter))}<span class="diff-marker">${markerText}</span><span class="diff-content"${highlightAttrs}>${renderTokens(content, hunkLanguageId, settings.highlight, escape, allowHighlight, wordMarks.get(lineIndex))}</span></div>`);
         for (const item of lineAnnotations) {
           placed.add(item);
           rows.push(`<div class="diff-annotation" role="listitem">${item.html}</div>`);
@@ -449,5 +459,5 @@
     return `<div class="file-diff${stacked ? ' file-diff--stacked' : ''}" data-diff-id="${escape(diffId)}" data-expanded="${expanded ? 'true' : 'false'}"><div class="file-diff-head">${toggle}${open}</div>${body}</div>`;
   }
 
-  return { buildFileDiffMarkup, buildFileDiffBodyMarkup, resolveCounts };
+  return { buildFileDiffMarkup, buildFileDiffBodyMarkup, resolveCounts, isNewFileBody };
 });

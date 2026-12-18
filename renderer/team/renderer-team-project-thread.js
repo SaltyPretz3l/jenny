@@ -40,8 +40,8 @@
 
   const TEXT_MAX = 16_000; // a reply, in code points (the host's rule)
   const MENTIONS_MAX = 16; // the host's rule
-  // Where a right-click keeps the browser's own menu (a link, code, a field, a popover): renderer-team-project-actions.js keeps another list, for the main rows.
-  const KEEP_BROWSER_MENU = 'a[href], pre, code, .markdown-code-block, .team-edit, .team-pop, textarea, input, select, [contenteditable="true"]';
+  // Keep only editable fields and open popovers for their own text-field menu; links, code blocks and selections use D2 A.
+  const KEEP_BROWSER_MENU = '.team-edit, .team-pop, textarea, input, select, [contenteditable="true"], [contenteditable=""]';
   const str = (v) => (typeof v === 'string' ? v : '');
   const when = (v) => (typeof v === 'string' || typeof v === 'number' ? v : null);
 
@@ -90,13 +90,24 @@
     const el = doc.createElement('div');
     o.host.appendChild(el);
     const st = { disposed: false, root: null, thread: null, rev: -1, expect: -1, phase: 'list', error: null, reading: false, again: false, note: '', posting: false,
-      editing: null, confirming: null, deleting: false, footNote: null, versions: new Set(), active: '', menu: false, composing: false, redraw: false, newFrom: null };
-    const drafts = new Map(); // root id -> unsent reply text, while the panel lives
+      editing: null, versions: new Set(), active: '', menu: false, composing: false, redraw: false, newFrom: null };
+    const sessionId = str(o.sessionId || (o.stage && o.stage.key));
+    const teamId = str(o.teamId || (o.stage && o.stage.teamId));
+    const draftCall = typeof o.draftCall === 'function' ? o.draftCall : (o.sessionId ? o.call : null);
+    const drafts = parts.createThreadDrafts({ sessionId, teamId, call: draftCall, timers: o.timers, doc });
+    const toast = parts.createToast({ host: el, doc, timers: o.timers });
+    const deleteConfirm = parts.createDeleteConfirm({ doc, rootOf: () => st.root,
+      alive: (id) => { const r = replyOf(id); return Boolean(!st.disposed && st.root && !st.editing && r && !r.deleted); },
+      canDelete: (id) => Boolean(!st.disposed && st.root && !st.editing && writer() && own(replyOf(id))),
+      remove: (rootId, id) => o.call('conversationThreadDelete', { root_id: rootId, reply_id: id }),
+      onDeleted: (answer) => { expectRev(answer); void read(); }, onError: (error) => refusal(error, false),
+      restoreFocus: (id) => rowEl(id) || q('.team-msg[tabindex="0"], .team-msg') || el });
     const names = new Map(); // root id -> { shown "@Name" -> wire token } of the mentions picked in that draft
     const bodies = new Map(); // reply id -> { text, html }
     let reactions = null;
     // Row 223 L73: the reply box's files (the Project Chat box's staging, 4 a reply); none when the conversation gave no stage.
     const replyFiles = o.stage ? parts.createReplyFiles({ stage: o.stage, redraw: () => { if (!st.disposed) draw(); } }) : null;
+    const decisions = parts.createThreadDecisions({ o, el, teamId, sessionId, writer: () => writer(), rootOf: () => st.root, infoOf: () => info(), redraw: () => draw(), say: (text) => toast.say(text), focusRow: (id) => { const r = rowEl(id); if (r) r.focus(); } });
     const nameFor = (id) => tl.clean(o.nameOf(id), 64);
     const writer = () => Boolean(o.mayWrite());
     const replies = () => (st.thread && Array.isArray(st.thread.replies) ? st.thread.replies.map(replyShape).filter(Boolean) : []);
@@ -136,22 +147,18 @@
       return html;
     }
     function actsHtml(r, mark) {
-      if (!writer() || r.deleted) return '';
-      const inner = (mark ? mark.smiley || '' : '') + (own(r) ? parts.moreHtml() : '');
-      return inner ? '<div class="team-acts" role="toolbar" aria-label="' + escapeHtml(jt('team.acts.label', 'Message actions')) + '">' + inner + '</div>' : '';
+      if (r.deleted) return '';
+      const inner = (writer() && mark ? mark.smiley || '' : '') + parts.moreHtml();
+      return '<div class="team-acts" role="toolbar" aria-label="' + escapeHtml(jt('team.acts.label', 'Message actions')) + '">' + inner + '</div>';
     }
-    function footHtml(r) {
-      const confirm = st.confirming === r.id ? parts.confirmHtml(st.deleting) : '';
-      const note = st.footNote && st.footNote.id === r.id ? '<span class="team-failed">' + escapeHtml(st.footNote.text) + '</span>' : '';
-      return confirm + note;
-    }
+    const footHtml = (r) => (decisions ? decisions.html(r.id) : '');
     function replyHtml(r, prev) {
       const m = messageOf(r);
       const first = !row.sameRun(prev, m);
       const mark = reactions && !m.deleted ? reactions.of(m) : null;
       const editing = st.editing && st.editing.id === r.id;
       const made = { message: m, first, inThread: true, body: bodyOf(m), edit: editing ? parts.editHtml(st.editing.note) : '',
-        after: st.versions.has(r.id) && m.edited_at && !editing ? parts.versionsHtml(r, o.timeText) : '',
+        after: st.versions.has(r.id) && m.edited_at && !editing ? parts.versionsHtml(r, o.timeText, (text) => o.markdown(text, m.mentions)) : '',
         foot: footHtml(r) + (mark ? mark.note || '' : ''), acts: actsHtml(r, mark), ...(mark ? { chips: mark.chips, facts: mark.facts } : {}) };
       const sent = o.files && !m.deleted ? o.files.html('reply:' + r.id, r.attachments) : ''; // row 223 L74.2: the reply's files, under its text
       if (sent) made.files = sent;
@@ -255,14 +262,16 @@
       const scNow = kept && q('.team-col-thread__scroll');
       if (scNow) scNow.scrollTop = kept.end ? scNow.scrollHeight : kept.top;
       const box = q('.team-composer__input');
-      if (box && st.root && box.value !== (drafts.get(st.root.id) || '')) box.value = drafts.get(st.root.id) || '';
+      if (box && st.root && box.value !== drafts.get(st.root.id)) box.value = drafts.get(st.root.id);
       const edit = q('.team-edit__input');
       if (edit && st.editing) edit.value = st.editing.value;
       for (const id of st.versions) { const b = rowEl(id) && rowEl(id).querySelector('[data-team-msg-action="versions"]'); if (b) b.setAttribute('aria-expanded', 'true'); }
       rove();
       giveBack(mark);
+      deleteConfirm.sync();
       if (o.files && st.root) o.files.hydrate(el);
       if (st.root) row.hydrateRichBlocks(el);
+      if (typeof o.onAfterDraw === 'function') o.onAfterDraw();
     }
 
     // ---------------------------------------------------------- reading
@@ -301,7 +310,7 @@
       const at = st.root;
       if (!at || st.posting || !writer() || !o.online()) return;
       const box = q('.team-composer__input');
-      if (box) drafts.set(at.id, box.value);
+      if (box && box.value !== drafts.get(at.id)) drafts.set(at.id, box.value);
       const sent = drafts.get(at.id);
       const text = str(sent).trim();
       if (!text) return;
@@ -316,7 +325,7 @@
       const answer = await o.call('conversationThreadPost', { root_id: at.id, root_kind: at.kind, text: wire, ...(ids.length ? { mentions: ids } : {}), ...(files.length ? { attachment_ids: files } : {}) });
       if (st.disposed || !answer) return;
       st.posting = false;
-      if (answer.ok) { if (drafts.get(at.id) === sent) { drafts.delete(at.id); names.delete(at.id); } expectRev(answer); if (files.length) replyFiles.clearSent(at.id, files); } // words typed meanwhile stay; a refusal keeps the chips
+      if (answer.ok) { if (drafts.get(at.id) === sent) { drafts.clear(at.id); names.delete(at.id); } expectRev(answer); if (files.length) replyFiles.clearSent(at.id, files); } // words typed meanwhile stay; a refusal keeps the chips
       if (st.root === at) st.note = answer.ok ? '' : refusal(answer.error, first);
       draw();
       if (answer.ok && st.root === at) void read();
@@ -325,7 +334,8 @@
     function openEdit(id) {
       const r = replyOf(id);
       if (!writer() || !own(r) || (st.editing && st.editing.busy)) return;
-      Object.assign(st, { editing: { id, value: str(r.text), note: '', busy: false }, confirming: null, footNote: null });
+      st.editing = { id, value: str(r.text), note: '', busy: false };
+      deleteConfirm.drop();
       draw();
       const box = q('.team-edit__input');
       if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
@@ -354,32 +364,7 @@
       draw();
     }
 
-    function askDelete(id) {
-      if (!writer() || !own(replyOf(id)) || st.editing) return;
-      Object.assign(st, { confirming: id, deleting: false, footNote: null });
-      draw();
-      const cancel = rowEl(id) && rowEl(id).querySelector('[data-team-msg-action="delete-cancel"]');
-      if (cancel) cancel.focus();
-    }
-    function endConfirm() {
-      const id = st.confirming;
-      st.confirming = null;
-      draw();
-      const r = id && rowEl(id);
-      if (r) r.focus();
-    }
-    async function confirmDelete() {
-      const id = st.confirming;
-      if (!id || st.deleting) return;
-      st.deleting = true;
-      draw();
-      const answer = await o.call('conversationThreadDelete', { root_id: st.root.id, reply_id: id });
-      if (st.disposed || !answer) return;
-      st.deleting = false;
-      if (answer.ok) { expectRev(answer); endConfirm(); void read(); return; }
-      st.footNote = { id, text: refusal(answer.error, false) };
-      draw();
-    }
+    const askDelete = (id) => deleteConfirm.ask(id);
 
     function bring() {
       const i = info();
@@ -394,19 +379,44 @@
 
     // ---------------------------------------------------------- the menu
 
-    function openMenu(r, point) {
-      const api = menuApi();
+    async function copyText(text, said) {
+      const ok = await parts.writeClipboard(doc, text);
+      if (!st.disposed) toast.say(ok ? said : jt('team.message.copyFailed', 'The message could not be copied.'));
+    }
+    const copySource = (reply, textOverride) => copyText(parts.quoteReply({ reply, where: onWords(info()), nameOf: o.nameOf, timeText: o.timeText, textOverride }), jt('team.message.copiedWithSource', 'Copied with source'));
+    function bringOne(reply) {
+      const i = info();
+      const text = parts.excerpt({ what: i ? i.what : jt('team.thread.earlier', 'an earlier message'), rootText: i ? i.text : '', replies: [reply], nameOf: o.nameOf });
+      if (text && typeof o.onBring === 'function') o.onBring(text);
+    }
+    function openMenu(r, point, event) {
+      const menu = menuApi();
       const reply = r && replyOf(r.dataset.messageId);
-      if (!api || typeof api.show !== 'function' || !writer() || !own(reply) || st.menu) return false;
-      const id = reply.id;
+      if (!menu || typeof menu.show !== 'function' || !reply || reply.deleted) return false;
+      const rowItems = parts.replyMenuItems({ reply, rowEl: r, writer: writer(), own: own(reply), nameOf: o.nameOf, copy: copyText, copySource, bringOne, saveDecisionItem: decisions.item(reply), openEdit, askDelete });
+      const items = parts.resolveReplyMenuItems({ event, doc, reply, rowItems, copyText, copySource });
       const more = r.querySelector('[data-team-msg-action="more"]');
       const anchor = more || r;
       st.menu = true;
       if (more) more.setAttribute('aria-expanded', 'true');
-      api.show({ ...(point ? { anchorX: point.x, anchorY: point.y } : { anchorEl: anchor }), rootEl: anchor, restoreFocusTo: r, className: 'team-msg-menu',
-        ariaLabel: jt('team.acts.label', 'Message actions'),
-        items: [{ label: jt('team.acts.edit', 'Edit'), value: 'edit', action: () => openEdit(id) }, { label: jt('team.acts.delete', 'Delete'), value: 'delete', action: () => askDelete(id) }],
+      menu.show({ ...(point ? { anchorX: point.x, anchorY: point.y } : { anchorEl: anchor }), rootEl: anchor, restoreFocusTo: r, className: 'team-msg-menu',
+        ariaLabel: jt('team.acts.label', 'Message actions'), items,
         onHide: () => { st.menu = false; if (more && more.isConnected) more.setAttribute('aria-expanded', 'false'); } });
+      return true;
+    }
+    function openListMenu(entry, point) {
+      const menu = menuApi();
+      const rootId = entry && entry.dataset ? entry.dataset.rootId : '';
+      const rootKind = entry && entry.dataset ? str(entry.dataset.rootKind) : '';
+      if (!menu || typeof menu.show !== 'function' || !rootId) return false;
+      const i = o.rootInfo(rootId, rootKind) || null;
+      const preview = (i ? tl.clean(parts.firstLine(i.text), 200) : '') || onWords(i);
+      const items = parts.listMenuItems({ hasRoot: Boolean(i), canShow: typeof o.onShow === 'function', preview,
+        onOpen: () => { api.open(rootId, rootKind); if (o.onOpen) o.onOpen(rootId, rootKind); },
+        onShow: () => { if (typeof o.onShow === 'function') o.onShow(rootId, rootKind); }, onCopy: (text) => copyText(text, jt('team.conv.copied', 'Copied')) });
+      st.menu = true;
+      menu.show({ ...(point ? { anchorX: point.x, anchorY: point.y } : { anchorEl: entry }), rootEl: entry, restoreFocusTo: entry, className: 'team-msg-menu',
+        ariaLabel: jt('team.thread.listActions', 'Thread actions'), items, onHide: () => { st.menu = false; } });
       return true;
     }
 
@@ -433,8 +443,6 @@
         case 'versions': if (id) toggleVersions(id); return;
         case 'edit-save': void saveEdit(); return;
         case 'edit-cancel': closeEdit(); return;
-        case 'delete-confirm': void confirmDelete(); return;
-        case 'delete-cancel': endConfirm(); return;
         default:
       }
     }
@@ -459,20 +467,22 @@
         return;
       }
       if (t.classList.contains('team-composer__input')) { if (writes.isPlainEnter(event)) { event.preventDefault(); void post(); } return; }
-      if (writes.isCloseKey(event) && st.confirming && !st.menu) { event.preventDefault(); event.stopPropagation(); endConfirm(); return; }
+      if (!st.menu && (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) {
+        if (t.classList.contains('team-msg') && openMenu(t, null)) { event.preventDefault(); return; }
+        if (t.dataset && t.dataset.threadAction === 'open' && openListMenu(t, null)) { event.preventDefault(); return; }
+      }
       if (!t.classList.contains('team-msg') || st.menu) return;
-      if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) { if (openMenu(t, null)) event.preventDefault(); return; }
       row.moveRowFocus(event, el);
       const now = doc.activeElement;
       if (now && now !== t && now.classList && now.classList.contains('team-msg')) st.active = now.dataset.messageId || '';
     }
     function onContextMenu(event) {
       const t = event.target;
-      const r = t && t.closest ? t.closest('.team-msg[data-message-id]') : null;
-      if (!r || !el.contains(r) || event.defaultPrevented || t.closest(KEEP_BROWSER_MENU)) return;
-      const selection = doc.getSelection && doc.getSelection();
-      if (selection && !selection.isCollapsed && String(selection).trim()) return;
-      if (openMenu(r, { x: event.clientX, y: event.clientY })) event.preventDefault();
+      if (!t || !t.closest || event.defaultPrevented || t.closest(KEEP_BROWSER_MENU)) return;
+      const r = t.closest('.team-msg[data-message-id]');
+      if (r && el.contains(r)) { if (openMenu(r, { x: event.clientX, y: event.clientY }, event)) event.preventDefault(); return; }
+      const entry = t.closest('[data-thread-action="open"][data-root-id]');
+      if (entry && el.contains(entry) && openListMenu(entry, { x: event.clientX, y: event.clientY })) event.preventDefault();
     }
     function onInput(event) {
       const t = event.target;
@@ -490,6 +500,8 @@
     }
     const listeners = [['click', onClick], ['keydown', onKeydown], ['contextmenu', onContextMenu], ['input', onInput], ['compositionstart', onComposition], ['compositionend', onComposition]];
     for (const [type, handler] of listeners) o.host.addEventListener(type, handler);
+    const intake = replyFiles ? parts.createDropIntake({ host: o.host, el, ready: () => Boolean(st.root && writer()), online: o.online,
+      onFiles: (files) => replyFiles.addFiles(st.root.id, files), onOffline: () => { st.note = jt('team.attach.dropOffline', 'Files need the team online'); draw(); } }) : null;
     // @ in the reply box: the project's people (never Jenny), picked as in the Project Chat box.
     const mentions = typeof o.people === 'function' ? parts.createMentions({ el, people: o.people, field: () => q('.team-composer__input'), shell: () => q('.team-composer__field') || el,
       mentioned: (person) => { if (st.root) { if (!names.has(st.root.id)) names.set(st.root.id, new Map()); names.get(st.root.id).set('@' + person.name, '<@' + person.id + '>'); } } }) : null;
@@ -503,18 +515,21 @@
           // What this PC had read when the thread was opened (before the column marks it read): the "New" line is placed from it.
           const now = o.counts.of(rootId);
           const readTo = o.marks ? o.marks.seen(rootId) : 0;
-          Object.assign(st, { thread: null, rev: -1, expect: -1, phase: 'loading', error: null, note: '', editing: null, confirming: null, footNote: null, active: '', composing: false,
+          Object.assign(st, { thread: null, rev: -1, expect: -1, phase: 'loading', error: null, note: '', editing: null, active: '', composing: false,
             newFrom: o.marks && now && now.reply_count > readTo ? readTo : null });
+          deleteConfirm.drop();
           st.versions.clear();
           makeReactions(st.root);
         }
         draw();
+        if (!same) drafts.restore(rootId, (text) => { if (!st.disposed && st.root && st.root.id === rootId) { const box = q('.team-composer__input'); if (box && !box.value) box.value = text; } });
         if (!same && writer() && !((o.counts.of(rootId) || {}).reply_count > 0)) { const box = q('.team-composer__input'); if (box && !box.disabled) box.focus(); }
         void read();
       },
       list() {
         if (st.disposed) return;
-        Object.assign(st, { root: null, thread: null, rev: -1, phase: 'list', editing: null, confirming: null, footNote: null, composing: false, newFrom: null });
+        Object.assign(st, { root: null, thread: null, rev: -1, phase: 'list', editing: null, composing: false, newFrom: null });
+        deleteConfirm.drop();
         if (reactions) { reactions.dispose(); reactions = null; }
         draw();
       },
@@ -526,7 +541,7 @@
         if (event.root_id === st.root.id && Number.isSafeInteger(event.rev) && event.rev > st.rev && event.rev > st.expect) void read();
       },
       refresh() {
-        if (!writer()) Object.assign(st, { editing: null, confirming: null });
+        if (!writer()) st.editing = null;
         draw();
       },
       current: () => (st.root ? { rootId: st.root.id, rootKind: st.root.kind } : null),
@@ -539,11 +554,15 @@
         if (st.disposed) return;
         st.disposed = true;
         for (const [type, handler] of listeners) o.host.removeEventListener(type, handler);
+        if (intake) intake.dispose();
+        if (decisions) decisions.dispose();
+        deleteConfirm.dispose();
+        toast.dispose();
         if (mentions) mentions.dispose();
         if (replyFiles) replyFiles.dispose();
         if (st.menu) { const menu = menuApi(); if (menu && typeof menu.hide === 'function') menu.hide({ restoreFocus: false }); }
         if (reactions) { reactions.dispose(); reactions = null; }
-        drafts.clear();
+        drafts.dispose();
         names.clear();
         bodies.clear();
         el.remove();

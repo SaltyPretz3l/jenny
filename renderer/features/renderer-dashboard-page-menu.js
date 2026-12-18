@@ -1,10 +1,10 @@
-/* Home hero page menu: one quiet [⋯] trigger beside the ask pill holding the
+/* Home hero page menu: one quiet [⋯] trigger on the hero row holding the
  * page-level controls (focus mode, layout editing) that used to sit in the
  * repainted strip chrome as two bare icon toggles. Two contracts drive it:
  *
- *  - It lives in the built-once `.home-info-strip__ask` region as a flex
- *    sibling of the pill shell, so the trigger shares the pill's centerline at
- *    every wrap state and the 30s chrome repaint never rebuilds it.
+ *  - It mounts directly inside `#homeInfoStrip` as a built-once flex sibling
+ *    of `.home-info-strip__chrome`, so the 30s chrome repaint never rebuilds
+ *    or closes it.
  *  - The menu items carry the exact datasets the dashboard manager's strip
  *    delegation already handles (data-dashboard-focus-toggle /
  *    data-dashboard-edit-toggle) — this module owns presentation only; state
@@ -113,17 +113,17 @@
       triggerEl.classList.toggle('home-page-menu__trigger--active', focusOn || editOn);
     }
 
-    /** Build the trigger + menu into the built-once ask region. */
-    function ensure(askRegionEl) {
-      if (!askRegionEl || disposed) return null;
-      if (regionEl === askRegionEl && triggerEl && popoverEl) {
+    /** Build the trigger + menu as a built-once sibling inside the info strip. */
+    function ensure(stripEl) {
+      if (!stripEl || disposed) return null;
+      if (regionEl === stripEl && triggerEl && popoverEl) {
         return triggerEl;
       }
       const popover = inventory && typeof inventory.popover === 'function' ? inventory.popover : null;
       if (!actionButton || !popover) {
         return null;
       }
-      const ownerDocument = askRegionEl.ownerDocument || documentRef;
+      const ownerDocument = stripEl.ownerDocument || documentRef;
       if (!ownerDocument) return null;
       detachListeners();
       const host = ownerDocument.createElement('div');
@@ -146,8 +146,8 @@
           ariaLabel: jt('dashboard.widgets.pageMenu.pageOptions', 'Page options'),
           className: 'home-page-menu__popover',
         });
-      askRegionEl.append(host);
-      regionEl = askRegionEl;
+      stripEl.append(host);
+      regionEl = stripEl;
       hostEl = host;
       triggerEl = ownerDocument.getElementById(TRIGGER_DOM_ID);
       popoverEl = ownerDocument.getElementById(POPOVER_DOM_ID);

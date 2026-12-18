@@ -24,7 +24,7 @@
     normalizeFeatureState, normalizeWorkspaceRootState, getToolConfigFieldsForRender,
     buildToolConfigFieldListMarkup, buildUiLanguageFieldMarkup, buildContextToggleListsMarkup,
     buildSettingsToggleListMarkup,
-    buildWebSearchSectionMarkup, buildCompactionTuningMarkup,
+    buildWebSearchSectionMarkup, buildComputerStepLimitMarkup, syncComputerStepLimitBlock, buildCompactionTuningMarkup,
   } = settingsSupport;
   const {
     buildSettingsControlTowerModel, renderSettingsControlTowerMarkup, syncSettingsControlTowerIndicators,
@@ -482,12 +482,26 @@
           visible: true, parentOff: !toolOn(settingsSupport.TOOL_DEPENDENTS?.webSearch),
           webSearch: featureState.webSearch, secretStatus: state.webSearchSecrets || null, escapeHtml,
         }));
+        if (toolsComputerList && typeof buildComputerStepLimitMarkup === 'function') {
+          toolsComputerList.insertAdjacentHTML('beforeend', buildComputerStepLimitMarkup({
+            maxSteps: featureState.computerUseMaxStepsPerTurn,
+            repaired: featureState.computerUseMaxStepsRepaired === true,
+            disabled: featureState.availability?.runtime?.windowsOnly === false,
+            escapeHtml, fieldDescriptors,
+          }));
+        }
       }
       // Dependent rows follow their parent on every render: the guard above holds the lists
       // while one of them has focus or an unsaved key, and a held row must not stay writable.
       settingsSupport.syncToolDependents(toolsConfigFieldList, {
         toolOn, availability: toolAvailability, inventory: globalThis.inventory || null,
       });
+      if (toolsComputerList && typeof syncComputerStepLimitBlock === 'function') {
+        syncComputerStepLimitBlock(toolsComputerList, {
+          maxSteps: featureState.computerUseMaxStepsPerTurn, repaired: featureState.computerUseMaxStepsRepaired === true,
+          disabled: featureState.availability?.runtime?.windowsOnly === false, escapeHtml, fieldDescriptors,
+        });
+      }
       const setStatusText = (node, text) => { if (node && node.textContent !== text) node.textContent = text; };
       if (toolsWorkspaceLine) toolsWorkspaceLine.dataset.state = workspaceRootStatus.state === 'ready' ? 'ready' : 'blocked';
       setStatusText(toolsWorkspacePath, workspaceRootState.path || jt('settings.tools.noWorkspaceRootSelected', 'No workspace root selected.'));

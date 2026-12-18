@@ -164,3 +164,95 @@ class TestFromConfig:
         )
         externalizer = IpcPayloadExternalizer.from_config(cfg)
         assert externalizer.max_inline_payload_bytes == DEFAULT_MAX_INLINE_PAYLOAD_BYTES
+
+
+class TestSensitiveToolInputRedaction:
+    def test_oversized_sensitive_write_is_hidden_before_preview_and_spill(
+        self, tmp_path: Path
+    ) -> None:
+        body = "CANARY_LINE=private-64k-marker\n" * 3000
+        ext = IpcPayloadExternalizer(root=tmp_path, max_inline_payload_bytes=4096)
+        for method in ("tool.executing", "tool.result"):
+            out = ext.harden_tool_notification(
+                method=method,
+                params={
+                    "tool_name": "write_file",
+                    "tool_input": {"path": ".env", "content": body},
+                    "output": "ok",
+                },
+                request_id="req-s7",
+            )
+            assert out["tool_input"] == {
+                "path": ".env",
+                "content": "[contents hidden: sensitive file]",
+            }
+            assert "private-64k-marker" not in json.dumps(out)
+            assert "_external_payloads" not in out
+            assert list(tmp_path.glob("*.json")) == []
+
+    def test_oversized_non_content_field_still_hides_secret_in_preview_and_file(
+        self, tmp_path: Path
+    ) -> None:
+        canary = "TOP_CANARY_VALUE_999"
+        ext = IpcPayloadExternalizer(root=tmp_path, max_inline_payload_bytes=512)
+        out = ext.harden_tool_notification(
+            method="tool.executing",
+            params={
+                "tool_name": "edit_file",
+                "tool_input": {
+                    "file_path": "deploy/kubeconfig",
+                    "old_string": canary,
+                    "new_string": f"NEW_{canary}",
+                    "extra_meta": "m" * 2000,
+                },
+            },
+            request_id="req-s7-spill",
+        )
+        assert "TOP_CANARY_VALUE_999" not in json.dumps(out)
+        ref = out["_external_payloads"]["tool_input"]
+        spilled = Path(ref["path"]).read_text(encoding="utf-8")
+        assert "TOP_CANARY_VALUE_999" not in spilled
+        assert "[contents hidden: sensitive file]" in spilled
+
+    def test_linked_sensitive_write_is_hidden_with_workspace_root(self, tmp_path: Path) -> None:
+        from tests.sidecar._platform_skips import make_dir_link
+
+        project = tmp_path / "project"
+        (project / ".ssh").mkdir(parents=True)
+        make_dir_link(project / "shortcut", project / ".ssh")
+        ext = IpcPayloadExternalizer(
+            root=tmp_path / "ipc",
+            max_inline_payload_bytes=4096,
+            workspace_root=project,
+        )
+        out = ext.harden_tool_notification(
+            method="tool.executing",
+            params={
+                "tool_name": "write_file",
+                "tool_input": {"path": "shortcut/new-sub/known_hosts", "content": "CANARY_LINK=1\n" * 1000},
+            },
+            request_id="req-s7-link",
+        )
+        assert out["tool_input"]["content"] == "[contents hidden: sensitive file]"
+        assert "CANARY_LINK" not in json.dumps(out)
+
+    def test_guard_off_keeps_raw_tool_input_preview(
+        self, tmp_path: Path
+    ) -> None:
+        from sidecar.ai.tools.builtins import settings as tool_settings
+
+        saved = dict(tool_settings._FEATURE_FLAGS)
+        tool_settings.configure_shell_security({**saved, "sensitive_path_guard": False})
+        try:
+            ext = IpcPayloadExternalizer(root=tmp_path, max_inline_payload_bytes=512)
+            out = ext.harden_tool_notification(
+                method="tool.executing",
+                params={
+                    "tool_name": "write_file",
+                    "tool_input": {"path": ".env", "content": "RAW_VAL=" + ("x" * 1000)},
+                },
+                request_id="req-s7-off",
+            )
+            assert "RAW_VAL=" in out["tool_input"]["preview"]
+        finally:
+            tool_settings.configure_shell_security(saved)

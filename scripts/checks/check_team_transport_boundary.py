@@ -58,8 +58,11 @@ SKIP_DIRS = {"node_modules", "venv", "__pycache__", "target"}
 CARGO_SKIP_DIRS = {"target"}
 # Skipped at the top of the tree only: the test tree and build outputs. A
 # directory of the same name further down (scripts/build, scripts/tests) is source.
+# `artifacts` is gitignored local output (release-cut export probes and the like); a copy of the
+# repo there is never source and must not be scanned as if it were.
 ROOT_SKIP_DIRS = {
     "tests", "dist", "build", "out", "coverage", "release", "release-unpacked", "dist-electron",
+    "artifacts",
 }
 SUFFIXES = {".js", ".cjs", ".mjs", ".ts"}
 RETIRED_BINDING = "@number0/iroh"

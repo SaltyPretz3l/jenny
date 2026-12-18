@@ -311,20 +311,68 @@
       : '';
     const working = !child.terminal && !child.transcript?.some((entry) => entry.live || entry.status === 'running')
       ? `<p class="subagent-transcript-live shimmer-active">${escapeHtml(child.summary)}</p>` : '';
+    const receipts = renderMessageReceipts(child);
+    const jump = !child.terminal
+      ? '<div class="subagent-jump-wrap" hidden>' + actionButton({
+        id: 'subagent-jump-latest', variant: 'ghost', size: 'sm',
+        label: jt('chat.subagentMonitor.jumpToLatest', 'Jump to latest'),
+        dataset: { 'subagent-jump-latest': 'true' },
+      }) + '</div>'
+      : '';
     return h.section(jt('chat.subagentMonitor.sectionAsked', 'Jenny asked'), taskBody(child, idSuffix, h, 'transcript-task'))
-      + `<ol class="subagent-transcript subagent-transcript--top">${rows.join('')}</ol>`
-      + dropped + working
+      + `<ol class="subagent-transcript subagent-transcript--top">${rows.join('')}${receipts}</ol>`
+      + dropped + working + jump
       + (child.terminal ? h.renderAnswer(child) : '')
       + h.section(jt('chat.subagentMonitor.sectionEvidence', 'Evidence'), h.renderEvidence(child));
+  }
+
+  function receiptStatusLabel(entry) {
+    if (entry.status === 'included') return jt('chat.subagentMonitor.receiptIncluded', 'Included in request');
+    if (entry.status === 'queued') return jt('chat.subagentMonitor.receiptQueued', 'Queued');
+    if (entry.status === 'delivery_unknown') return jt('chat.subagentMonitor.receiptUnknown', 'Delivery unknown');
+    const detail = entry.reason === 'truncated_from_prompt' ? jt('chat.subagentMonitor.receiptTruncatedReason', 'trimmed from prompt')
+      : entry.reason === 'route_changed' ? jt('chat.subagentMonitor.receiptRouteChanged', 'model changed')
+      : entry.reason === 'owner_stopped' ? jt('chat.subagentMonitor.receiptStopped', 'helper stopped')
+      : entry.reason === 'settled_before_inclusion' ? jt('chat.subagentMonitor.receiptSettled', 'helper finished first') : '';
+    const base = jt('chat.subagentMonitor.receiptNotDelivered', 'Not delivered');
+    return detail ? `${base} (${detail})` : base;
+  }
+
+  function renderMessageReceipts(child) {
+    const list = Array.isArray(child.messages) ? child.messages : [];
+    if (!list.length) return '';
+    return list.map((entry) => {
+      const sender = entry.sender === 'parent' ? jt('chat.subagentMonitor.senderJenny', 'Jenny') : jt('chat.subagentMonitor.senderYou', 'You');
+      const tone = entry.status === 'included' ? 'included' : entry.status === 'queued' ? 'queued'
+        : entry.status === 'delivery_unknown' ? 'unknown' : 'failed';
+      return `<li class="subagent-transcript-item subagent-message-receipt subagent-message-receipt--${tone}" data-message-action-id="${escapeHtml(entry.action_id || '')}">`
+        + '<div class="subagent-message-receipt-head">'
+        + `<span class="subagent-message-receipt-sender">${escapeHtml(sender)}</span>`
+        + `<span class="subagent-message-receipt-status">${escapeHtml(receiptStatusLabel(entry))}</span>`
+        + '</div>'
+        + (entry.excerpt ? `<p class="subagent-message-receipt-body" dir="auto">${escapeHtml(entry.excerpt)}</p>` : '')
+        + (entry.truncated ? note(fieldCut()) : '')
+        + '</li>';
+    }).join('');
   }
 
   // ---- The page's own chrome (row 206 C32) ---------------------------------
 
   const ICON_BACK = '<svg class="subagent-monitor-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 4L6 8l4 4"/></svg>';
+  const LIST_CHEVRON = '<span class="session-rail-chevron inv-disclosure-chevron" aria-hidden="true"></span>';
 
-  // Inside the Runs tab the monitor has no header of its own: one back control, "Runs", that carries the run it
-  // came from so the list can put focus on that helper's row. The id format is the one helperRuns() lists.
+  // Inside the Helpers rail panel the detail monitor shows one back control, "Helpers", carrying the helper id so
+  // returning to the Helpers list puts focus back on that helper's row.
   const helperRunId = (key, childKey) => `helper:${key}:${childKey}`;
+  function helpersHeader(viewModel) {
+    const html = ICON_BACK + `<span>${escapeHtml(jt('chat.workbench.view.helpers', 'Helpers'))}</span>`;
+    return '<div class="subagent-monitor-header">' + actionButton({
+      id: 'subagent-helpers-back', plain: true, className: 'subagent-monitor-back', trustedHtml: html,
+      ariaLabel: jt('chat.subagentMonitor.backToHelpers', 'Back to Helpers'), title: jt('chat.subagentMonitor.backToHelpers', 'Back to Helpers'),
+      dataset: { 'subagent-helpers-back': helperRunId(viewModel?.key, viewModel?.selectedKey) },
+    }) + '</div>';
+  }
+
   function runsHeader(viewModel) {
     const html = ICON_BACK + `<span>${escapeHtml(jt('runs.back', 'Runs'))}</span>`;
     return '<div class="subagent-monitor-header">' + actionButton({
@@ -332,6 +380,75 @@
       ariaLabel: jt('runs.backAria', 'Back to Runs'), title: jt('runs.backAria', 'Back to Runs'),
       dataset: { 'subagent-runs-back': helperRunId(viewModel?.key, viewModel?.selectedKey) },
     }) + '</div>';
+  }
+
+  function helperListDot(row) {
+    if (row.live) return '<span class="status-dot status-dot--active session-rail-dot-pulse" aria-hidden="true"></span>';
+    if (row.failed && row.terminalReason !== 'owner_stopped') return '<span class="status-dot status-dot--error" aria-hidden="true"></span>';
+    return '';
+  }
+
+  function helperListRow(row) {
+    const label = String(row.label || '').trim() || String(row.childKey || '');
+    const status = String(row.statusLabel || '');
+    return `<div class="session-rail-job" data-job-state="${row.live ? 'running' : 'done'}" data-subagent-helper-row="${escapeHtml(row.id)}">`
+      + actionButton({
+        plain: true, className: 'session-rail-fact session-rail-row', title: label,
+        dataset: { 'subagent-list-open': row.id },
+        trustedHtml: `<span class="session-rail-icon">${helperListDot(row)}</span>`
+          + `<span class="session-rail-ellip">${escapeHtml(label)}</span>`
+          + `<span class="session-rail-meta">${escapeHtml(status)}</span>`,
+      }) + '</div>';
+  }
+
+  function readHelperRuns(messages, sid, ctrl) {
+    const raw = Array.isArray(messages) && messages.length ? helperRuns(messages) : [];
+    return raw.map((row) => {
+      const live = row.attemptId ? ctrl?.getLive?.(row.attemptId) : null;
+      if (!live || live.sessionId !== sid || !row.live) return row;
+      const stopping = live.status === 'stopping';
+      return { ...row, stopping, status: live.status || row.status, statusLabel: stopping ? jt('chat.subagentMonitor.stopping', 'Stopping…') : row.statusLabel };
+    });
+  }
+
+  function helperRowData(row) {
+    return {
+      id: row.id, kind: 'helper',
+      label: jt('runs.helperRow', 'Helper: {name}', { name: String(row.label || '').trim() || String(row.childKey || '') }),
+      detail: String(row.statusLabel || ''), startedAt: Number(row.startedAtMs) || 0, canStop: false,
+    };
+  }
+
+  // Dedicated Helpers right-rail list page: header ("Helpers" + running count), Running group, Finished fold, or empty note.
+  function renderHelpersList(rows, options = {}) {
+    const list = Array.isArray(rows) ? rows : [];
+    const foldOpen = options.foldOpen !== false;
+    const live = list.filter((row) => row.live).sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0));
+    const done = list.filter((row) => !row.live).sort((a, b) => (b.endedAtMs || b.startedAtMs || 0) - (a.endedAtMs || a.startedAtMs || 0));
+    const header = '<div class="subagent-monitor-header">'
+      + `<h2 class="subagent-monitor-title">${escapeHtml(jt('chat.workbench.view.helpers', 'Helpers'))}</h2>`
+      + (live.length > 0 ? `<span class="subagent-monitor-meta">${escapeHtml(jt('backgroundTasks.runningCount', '{count} running', { count: live.length }))}</span>` : '')
+      + '</div>';
+    if (!list.length) {
+      const empty = jt('runs.empty.helpers', 'No helpers yet. Jenny starts one when a job is big enough to split.');
+      return `<div class="subagent-monitor-shell" data-subagent-page="list">${header}`
+        + `<div class="subagent-monitor-body" data-subagent-page="list"><p class="background-tasks-empty">${escapeHtml(empty)}</p>`
+        + '<span class="sr-only" role="status" aria-live="polite" data-subagent-list-announce></span></div></div>';
+    }
+    const heading = live.length
+      ? `<div class="background-tasks-group"><span class="session-rail-divider-text">${escapeHtml(jt('backgroundTasks.groupRunning', 'Running'))}</span><span class="session-rail-divider-rule" aria-hidden="true"></span></div>`
+      : '';
+    let body = `<div class="background-tasks-list">${heading}${live.map(helperListRow).join('')}`;
+    if (done.length) {
+      body += `<div class="background-tasks-fold">${actionButton({
+        plain: true, className: 'session-rail-divider', ariaExpanded: foldOpen,
+        title: jt('backgroundTasks.groupFinished', 'Finished'), dataset: { 'subagent-list-fold': '' },
+        trustedHtml: `${LIST_CHEVRON}<span class="session-rail-divider-text">${escapeHtml(jt('backgroundTasks.groupFinished', 'Finished'))}</span><span class="background-tasks-group-count">${done.length}</span><span class="session-rail-divider-rule" aria-hidden="true"></span>`,
+      })}</div>`;
+      if (foldOpen) body += done.map(helperListRow).join('');
+    }
+    body += '</div><span class="sr-only" role="status" aria-live="polite" data-subagent-list-announce></span>';
+    return `<div class="subagent-monitor-shell" data-subagent-page="list">${header}<div class="subagent-monitor-body" data-subagent-page="list">${body}</div></div>`;
   }
 
   // Opened from a chat row or the Session column: Back returns to the view the panel showed before (the rail closes the page).
@@ -361,7 +478,10 @@
       for (const child of modelUtils.buildMonitorFromMessages?.(list, key, '')?.children || []) {
         rows.push({
           id: helperRunId(key, child.key), delegationKey: key, childKey: child.key, label: child.label, live: !child.terminal,
-          failed: child.status === 'failed', statusLabel: child.statusLabel, startedAtMs: child.startedAt || 0,
+          failed: child.status === 'failed', status: child.status, stopping: child.status === 'stopping',
+          terminalReason: child.terminalReason || '', statusLabel: child.statusLabel, summary: child.summary || '',
+          attemptId: child.attemptId || '', helperId: child.helperId || '',
+          startedAtMs: child.startedAt || 0,
           endedAtMs: child.terminal ? child.updatedAt || 0 : 0,
         });
       }
@@ -369,39 +489,100 @@
     return rows;
   }
 
-  // Stopping one helper has no seam: the button stays focusable (so the reason is reachable) and does nothing.
-  function stopButton() {
-    const reason = jt('chat.subagentMonitor.stopUnavailable', 'Stopping one helper is not available yet. Stop the turn to stop them all.');
+  function stopReasonText(child) {
+    const reason = child?.stopReason || '';
+    if (reason === 'write_helper_unsupported' || child?.access === 'write' || child?.mode === 'write') {
+      return jt('chat.subagentMonitor.stopWriteUnsupported', 'Stopping a writing helper is not available yet. Stop the turn to stop it.');
+    }
+    if (reason === 'connection_uncertain' || child?.uncertain) {
+      return jt('chat.subagentMonitor.stopUncertain', 'Connection lost — helper status is uncertain until reconciled.');
+    }
+    if (child?.stopping || child?.status === 'stopping') {
+      return jt('chat.subagentMonitor.stopping', 'Stopping…');
+    }
+    return jt('chat.subagentMonitor.stopUnavailable', 'Stopping one helper is not available yet. Stop the turn to stop them all.');
+  }
+
+  function stopButton(child) {
+    const stopping = child?.stopping === true || child?.status === 'stopping';
+    const enabled = Boolean(child && !child.terminal && child.canStop === true && child.controlRef && !child.uncertain && !stopping);
+    const label = stopping ? jt('chat.subagentMonitor.stopping', 'Stopping…') : jt('chat.subagentMonitor.stop', 'Stop');
+    if (enabled) {
+      return actionButton({
+        id: 'subagent-stop', label, className: 'subagent-detail-stop',
+        ariaLabel: jt('chat.subagentMonitor.stopAria', 'Stop helper: {label}', { label: child.label || jt('chat.subagentMonitor.defaultHelper', 'helper') }),
+        title: jt('chat.subagentMonitor.stopTitle', 'Stop only this helper'),
+        dataset: { 'subagent-stop': 'true', 'subagent-control-ref': child.controlRef },
+      });
+    }
+    const reason = stopReasonText(child);
     return actionButton({
-      id: 'subagent-stop', label: jt('chat.subagentMonitor.stop', 'Stop'), className: 'subagent-detail-stop',
+      id: 'subagent-stop', label, className: 'subagent-detail-stop',
       title: reason, ariaDescription: reason, dataset: { 'subagent-stop': 'true' },
     }).replace(' type="button"', ' type="button" aria-disabled="true"');
   }
 
-  // The label with its greyed Stop while the helper runs (a finished one has nothing to stop), the status line (state, clock, then model and effort only when the frame has
-  // them) and the access line (left out when the delegate call and the worktree both say nothing).
+  // The label with its Stop while live (enabled only with a verified live controlRef), status line, access line, and live region.
   function detailHead(child, idSuffix, h) {
     const effort = child.reasoningEffort ? jt('chat.subagentMonitor.effortValue', '{effort} effort', { effort: child.reasoningEffort }) : '';
-    const status = h.statusParts(child, [child.model, effort].filter(Boolean).join(' · '));
+    const route = [child.model, child.provider, effort].filter(Boolean).join(' · ');
+    const status = h.statusParts(child, route);
     const access = child.access === 'write'
       ? jt('chat.subagentMonitor.accessWrite', 'Helper with write access')
       : (child.access === 'read' ? jt('chat.subagentMonitor.accessRead', 'Read-only helper') : '');
+    const notice = child.controlNotice
+      ? `<p class="subagent-detail-notice" role="status">${escapeHtml(child.controlNotice)}</p>`
+      : (child.uncertain ? `<p class="subagent-detail-notice" role="status">${escapeHtml(stopReasonText(child))}</p>` : '');
     return '<div class="subagent-detail-titlerow">'
       + `<h2 class="subagent-detail-title" id="subagentInspectorTitle${escapeHtml(idSuffix)}">${escapeHtml(child.label)}</h2>`
-      + (child.terminal ? '' : stopButton()) + '</div>'
+      + (child.terminal ? '' : stopButton(child)) + '</div>'
       + `<div class="subagent-detail-status">${h.stateDot(child.tone)}<span>${status.join(' · ')}</span></div>`
-      + (access ? `<div class="subagent-detail-access">${escapeHtml(access)}</div>` : '');
+      + (access ? `<div class="subagent-detail-access">${escapeHtml(access)}</div>` : '')
+      + notice
+      + '<span class="sr-only" role="status" aria-live="polite" data-subagent-announce></span>';
   }
 
-  // A helper takes no messages while it works: a disabled field with the reason in plain sight under it.
-  function messageBox(idSuffix) {
-    return '<div class="subagent-monitor-message">' + textField({
-      id: `subagent-message${idSuffix}`, multiline: true, rows: 1, disabled: true, className: 'subagent-message-field',
-      ariaLabel: jt('chat.subagentMonitor.messageLabel', 'Message to this helper'),
-      hint: jt('chat.subagentMonitor.messagesUnavailable', 'A helper cannot take messages while it works. It reports back to Jenny when it finishes.'),
-      dataset: { 'subagent-message': 'true' },
-    }) + '</div>';
+  function messageBox(idSuffix, child) {
+    const ctrl = globalThis.rendererSubagentControls;
+    const canSend = Boolean(child && child.canMessage === true && child.controlRef && !child.stopping && !child.uncertain);
+    const canDraft = Boolean(child && !child.terminal && !canSend && child.messageReason === 'route_unbound' && child.mode !== 'write' && child.access !== 'write');
+    if (!canSend && !canDraft) {
+      const reason = child?.mode === 'write' || child?.access === 'write'
+        ? jt('chat.subagentMonitor.msgWriteUnsupported', 'Messaging a writing helper is not available yet.')
+        : child?.stopping ? jt('chat.subagentMonitor.stopping', 'Stopping…')
+        : child?.uncertain ? jt('chat.subagentMonitor.stopUncertain', 'Connection lost — helper status is uncertain until reconciled.')
+        : jt('chat.subagentMonitor.messagesUnavailable', 'A helper cannot take messages while it works. It reports back to Jenny when it finishes.');
+      return '<div class="subagent-monitor-message">' + textField({
+        id: `subagent-message${idSuffix}`, multiline: true, rows: 1, disabled: true, className: 'subagent-message-field',
+        ariaLabel: jt('chat.subagentMonitor.messageLabel', 'Message to this helper'),
+        hint: reason, dataset: { 'subagent-message': 'true' },
+      }) + '</div>';
+    }
+    const draft = ctrl?.getDraft?.(child.attemptId) || '';
+    const route = [child.model, child.provider].filter(Boolean).join(' · ');
+    const hint = canSend
+      ? (route
+        ? jt('chat.subagentMonitor.msgDestinationHint', 'Sends to {route}. Enter sends, Shift+Enter for a new line.', { route })
+        : jt('chat.subagentMonitor.msgEnterHint', 'Enter sends, Shift+Enter for a new line.'))
+      : jt('chat.subagentMonitor.msgRouteUnbound', 'Draft is saved here. Send enables once this helper starts and its model is chosen.');
+    const sendBtnRaw = actionButton({
+      id: `subagent-message-send${idSuffix}`, variant: 'primary', size: 'sm',
+      className: 'subagent-message-send', label: jt('common.send', 'Send'),
+      title: canSend ? jt('common.send', 'Send') : hint,
+      dataset: { 'subagent-message-send': 'true', 'subagent-attempt-id': child.attemptId || '' },
+    });
+    const sendBtn = canSend ? sendBtnRaw : sendBtnRaw.replace(' type="button"', ' type="button" aria-disabled="true"');
+    return '<div class="subagent-monitor-message subagent-monitor-message--active">'
+      + '<div class="subagent-message-row">'
+      + textField({
+        id: `subagent-message${idSuffix}`, multiline: true, rows: 1, disabled: false, value: draft,
+        className: 'subagent-message-field',
+        placeholder: jt('chat.subagentMonitor.messagePlaceholder', 'Message {label}…', { label: child.label || jt('chat.subagentMonitor.defaultHelper', 'helper') }),
+        ariaLabel: jt('chat.subagentMonitor.messageLabel', 'Message to this helper'),
+        hint, dataset: { 'subagent-message': child.attemptId || 'true' },
+      })
+      + sendBtn + '</div></div>';
   }
 
-  return { ICON_BACK, backHeader, detailHead, helperRuns, messageBox, renderSteps, renderTranscript, runsHeader, stepCountLabel, taskBody };
+  return { ICON_BACK, backHeader, detailHead, helperRowData, helperRuns, helpersHeader, messageBox, readHelperRuns, renderHelpersList, renderSteps, renderTranscript, runsHeader, stepCountLabel, taskBody };
 });

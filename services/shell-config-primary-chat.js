@@ -59,7 +59,7 @@ const PRIMARY_CHAT_LIMITS = Object.freeze({
   history_max: 200, // row 88 Q6 (shared with rows 85-87): undo lives as long as the entry
   revoked_retention_ms: 30 * 24 * 60 * 60 * 1000,
   project_id_chars: 128,
-  max_children_per_turn_max: 3,
+  max_children_per_turn_max: 4,
   action_rules_max: 64, // row 87 D1: stored records, revoked ones included (dropped first to make room)
   rule_message_sends_per_day: 60, // row 87 D5: sends one message allow rule authorizes per rolling 24 h, then a card
 });

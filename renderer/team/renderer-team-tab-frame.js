@@ -33,7 +33,8 @@
   const jenny = () => globalThis.rendererTeamChannelJenny || (typeof require === 'function' ? require('./renderer-team-channel-jenny') : null);
   // Row 226: the channel box's controls (renderer-team-channel-controls.js, resolved when used): the composer reads the team's GPU list through it.
   const channelControls = () => globalThis.rendererTeamChannelControls || (typeof require === 'function' ? require('./renderer-team-channel-controls') : null);
-  const PANE_PARTS = ['jumper', 'picker', 'project', 'panelGrip', 'overview', 'preview', 'thread', 'composer', 'timeline', 'writes'];
+  const channelFindApi = () => globalThis.rendererTeamChannelFind || (typeof require === 'function' ? (() => { try { return require('./renderer-team-channel-find'); } catch (_e) { return null; } })() : null);
+  const PANE_PARTS = ['jumper', 'picker', 'project', 'panelGrip', 'overview', 'preview', 'thread', 'channelFind', 'composer', 'timeline', 'writes'];
 
   // Row 223 Phase 7 (C11): a search result of a Project Chat, a decision, the brief or a file arrives as a plain intent
   // (renderer-team-search-rows.js `intentOf`), not a channel message's match. It goes to the notify module's `request`
@@ -103,8 +104,26 @@
           create: (name, topic) => deps.channelUi.create(teamId, name, topic), onClose: () => deps.closeNew(teamId) });
         return;
       }
-      own.timeline = timelines.createTimeline({ ...shown, root: q('[data-team-region="timeline"]'), writes, focusComposer: () => Boolean(here() && own.composer && own.composer.focus()),
-        onReply: (message) => deps.openThread(message, message.id) });
+      const timelineRoot = q('[data-team-region="timeline"]');
+      own.timeline = timelines.createTimeline({ ...shown, root: timelineRoot, writes, focusComposer: () => Boolean(here() && own.composer && own.composer.focus()),
+        onReply: (message) => deps.openThread(message, message.id),
+        onAfterPatch: () => { if (here() && own.channelFind) own.channelFind.refresh(); } });
+      const findMod = deps.channelFind || channelFindApi();
+      if (findMod && typeof findMod.createChannelFind === 'function' && timelineRoot) {
+        const findHost = timelineRoot.ownerDocument.createElement('div');
+        findHost.className = 'team-find-host';
+        findHost.hidden = true;
+        timelineRoot.prepend(findHost);
+        own.channelFind = findMod.createChannelFind({
+          mountEl: findHost,
+          scrollEl: () => (here() ? [own.timeline && own.timeline.logRoot, own.thread && own.thread.logRoot].filter(Boolean) : []),
+          onClose: (prev) => {
+            if (prev && prev.isConnected && typeof prev.focus === 'function') { prev.focus({ preventScroll: true }); return; }
+            const btn = own.regions.head && own.regions.head.querySelector('[data-team-tab-action="search"]');
+            if (btn && typeof btn.focus === 'function') btn.focus({ preventScroll: true });
+          },
+        });
+      }
       own.composer = composers.createComposer({ ...shown, root: q('[data-team-region="composer"]'), writes, onEditLast: () => own.timeline.editLast(), pool: () => channelControls().poolRead(teamId),
         onAsked: ({ entryId, messageId }) => jenny().followAsk({ chat: shown.chat, teamId, entryId, messageId,
           open: (id) => { if (here()) deps.openThread({ id, channel_id: vm.channelId, thread_root_id: null }, id); } }) });
@@ -124,7 +143,9 @@
       frame = own;
       rail.applyWidths(own.shell, teamId);
       own.grips = [rail.listGrip(own.shell, teamId, own.panel),
-        rail.sideGrip({ shell: own.shell, host: own.shell, teamId, column: () => (own.shell.dataset.preview === 'side' ? own.shell.querySelector('.team-preview') : null) })];
+        rail.sideGrip({ shell: own.shell, host: own.shell, teamId,
+          column: () => (own.shell.dataset.preview === 'side' ? own.shell.querySelector('.team-preview')
+            : own.shell.dataset.thread === 'side' ? own.shell.querySelector('aside.team-thread') : null) })];
       own.panel.after(own.grips[0].element); // reached right after the list it resizes
       exporting.tabLine().mount(q('[data-team-region="export"]'), teamId, () => (frame === own && own.timeline ? own.timeline.logRoot : null));
       own.shell.addEventListener('team:file-preview', deps.openPreview);

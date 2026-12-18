@@ -13,7 +13,9 @@
 
 const path = require('node:path');
 
-const LIST_KEYS = ['directory_names', 'profile_directory_names', 'exact_names', 'basename_globs', 'broad_basename_globs'];
+const LIST_KEYS = [
+  'directory_names', 'profile_directory_names', 'exact_names', 'allowed_exact_names', 'basename_globs', 'broad_basename_globs',
+];
 // `*` is the only wildcard; `?` and brackets mean something to Python's fnmatch, so they are refused.
 const UNSUPPORTED_GLOB_CHARS = /[?[\]]/;
 // A well-formed list with nothing in one of these would mark nothing sensitive, so it is refused too.
@@ -37,6 +39,7 @@ function compileSensitivePathList(payload) {
     directories: new Set(payload.directory_names),
     profileDirectories: new Set([...payload.directory_names, ...payload.profile_directory_names]),
     exact: new Set(payload.exact_names),
+    allowedExact: new Set(payload.allowed_exact_names),
     core: payload.basename_globs.map(globPattern),
     broad: payload.broad_basename_globs.map(globPattern),
   };
@@ -62,7 +65,8 @@ function nameForms(name) {
 }
 
 function createMatcher(getList) {
-  const isCore = (list, name) => list.exact.has(name) || list.core.some((pattern) => pattern.test(name));
+  const isCore = (list, name) => !list.allowedExact.has(name)
+    && (list.exact.has(name) || list.core.some((pattern) => pattern.test(name)));
   // Each check: a non-string or empty name is not sensitive; with no valid list, any other name is.
   const check = (test) => (name) => {
     const forms = nameForms(name);
@@ -74,7 +78,8 @@ function createMatcher(getList) {
     isSensitiveDirectoryName: check((list, name) => list.directories.has(name)),
     isSensitiveProfileDirectoryName: check((list, name) => list.profileDirectories.has(name)),
     isSensitiveBasename: check(isCore),
-    isSensitiveBasenameBroad: check((list, name) => isCore(list, name) || list.broad.some((pattern) => pattern.test(name))),
+    isSensitiveBasenameBroad: check((list, name) => !list.allowedExact.has(name)
+      && (isCore(list, name) || list.broad.some((pattern) => pattern.test(name)))),
   };
 }
 

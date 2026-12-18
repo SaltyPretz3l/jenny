@@ -109,6 +109,30 @@ const messageMethods = {
     });
   },
 
+  removeMessage(sessionId, messageId) {
+    const session = this._backend.getSession(sessionId);
+    if (!session) {
+      return null;
+    }
+    const targetId = String(messageId || '').trim();
+    if (!targetId) {
+      return null;
+    }
+    if (session.messages.filter((message) => String(message.id || '') === targetId).length !== 1) {
+      return null;
+    }
+    const targetIndex = session.messages.findIndex((message) => String(message.id || '') === targetId);
+    const messages = session.messages.filter((message) => String(message.id || '') !== targetId);
+    const compactionStaled = session.compaction_snapshot
+      && targetIndex < session.compaction_snapshot.boundary_message_count;
+    return this.updateSession(sessionId, {
+      messages,
+      message_count: messages.length,
+      last_message_preview: session.last_message_preview,
+      ...(compactionStaled ? { compaction_snapshot: null } : {}),
+    });
+  },
+
   replaceMessages(sessionId, messages) {
     const session = this.getSession(sessionId);
     if (!session) {

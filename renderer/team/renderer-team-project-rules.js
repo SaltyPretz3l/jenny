@@ -40,6 +40,7 @@
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, Object.assign({ count }, params || {})); };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
     || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
+  const teamModal = () => globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('./renderer-team-modal') : null);
 
   const TOOLS = Object.freeze(['edit_file', 'write_file']);
   const FOLDER_MAX = 255;
@@ -49,11 +50,11 @@
 
   function inv() { return globalThis.inventory || {}; }
   const button = column.button;
-  function select(id, label, value, options, action) {
-    return inv().selectField({ id, ariaLabel: label, tooltip: label, value, options, dataset: { 'project-input': action } });
+  function select(id, label, value, options, action, disabled = false) {
+    return inv().selectField({ id, label, ariaLabel: label, tooltip: label, value, options, disabled, dataset: { 'project-input': action } });
   }
-  function textInput(id, label, value, max, action) {
-    return globalThis.inventoryTextField({ id, value, ariaLabel: label, placeholder: label, maxLength: max, dataset: { 'project-input': action } });
+  function textInput(id, label, value, max, action, disabled = false) {
+    return globalThis.inventoryTextField({ id, label, value, ariaLabel: label, placeholder: label, maxLength: max, disabled, dataset: { 'project-input': action } });
   }
   function row(name, fact, actions, extra = '') {
     return '<li class="team-set-person"><div class="team-set-person__who"><span class="team-set-person__name" dir="auto">' + escapeHtml(name) + '</span>'
@@ -83,12 +84,119 @@
     let undo = null; // C19: the rule just removed, { tool, folder, at (its place), seq, sig (the list after it, once read) }, until the list changes again
     const busy = new Set();
     let disposed = false;
+    let modalSig = '';
+    let lastTrigger = null;
+    let inNotify = false;
     const ids = { team_id: teamId, project_id: projectId };
     const paused = () => Boolean(data && (data.paused === 'file_tools' || data.paused === 'second_eyes'));
     const secondEyes = () => Boolean(data && data.paused === 'second_eyes');
+    const formKey = () => (form ? form.kind + ':' + (form.request_seq || 0) : '');
+    const requestOf = (seq) => (data && seq ? data.requests.find((r) => r.request_seq === seq && r.state === 'open') || null : null);
+    const noteHtml = (text) => (text ? '<p class="team-set-note" role="status">' + escapeHtml(text) + '</p>' : '');
     // A section button: while paused it is disabled with the reason as its title.
     const pausable = (action, label, opts = {}) => button(action, label, paused() ? { ...opts, disabled: true,
       title: secondEyes() ? jt('team.rules.pausedSecondEyesTitle', 'Paused while Second Eyes is on') : jt('team.rules.pausedTitle', 'Paused while project files are on') } : opts);
+
+    function prune() {
+      if (!form) return;
+      if (disposed || !isAdmin() || paused()) { form = null; return; }
+      if (busy.has(formKey())) return;
+      if (form.kind === 'add' && data && data.rules.length >= 32) form = null;
+      else if (form.kind !== 'add' && !requestOf(form.request_seq)) form = null;
+    }
+
+    function modalEntry() {
+      if (!form) return null;
+      const locked = busy.has(formKey());
+      const cancel = jt('team.projects.cancel', 'Cancel');
+      if (form.kind === 'decline') {
+        const req = requestOf(form.request_seq);
+        const asker = req ? nameOf(req.asker_member_id) : '';
+        const bodyHtml = '<div class="team-modal-form">' + textInput('teamRuleReason', jt('team.rules.reason', 'Reason'), form.reason, REASON_MAX, 'reason', locked) + noteHtml(note) + '</div>';
+        return { sig: ['decline', form.request_seq, asker, locked, note].join('\0'), trigger: { kind: 'decline', seq: form.request_seq }, spec: { key: 'decline:' + form.request_seq,
+          tone: 'danger', initialFocus: 'field', submitAction: 'decline',
+          title: jt('team.rules.declineGo', 'Decline'),
+          summary: jt('team.rules.declineHeading', 'Tell {name} why. They see this in the conversation where they asked.', { name: asker }),
+          bodyHtml, actions: [{ id: 'cancel', label: cancel, disabled: locked }, { id: 'decline', label: jt('team.rules.declineGo', 'Decline'), variant: 'primary', disabled: locked }] } };
+      }
+      const fields = select('teamRuleTool', jt('team.rules.tool', 'Tool'), form.tool, TOOLS.map((tool) => ({ value: tool, label: tool })), 'tool', locked)
+        + select('teamRuleWhere', jt('team.rules.where', 'Where'), form.where, [{ value: 'any', label: jt('team.rules.whereAny', 'Anywhere in this project') },
+          { value: 'folder', label: jt('team.rules.whereFolder', 'Only in a folder') }], 'where', locked)
+        + (form.where === 'folder' ? textInput('teamRuleFolder', jt('team.rules.folder', 'Folder'), form.folder, FOLDER_MAX, 'folder', locked) : '');
+      const bodyHtml = '<div class="team-modal-form">' + fields + noteHtml(note) + '</div>';
+      if (form.kind === 'add') {
+        return { sig: ['add', form.tool, form.where, locked, note].join('\0'), trigger: { kind: 'add', seq: 0 }, spec: { key: 'add', submitAction: 'add',
+          title: jt('team.rules.add', 'Add a rule'), summary: jt('team.rules.addHeading', 'Always allow in this project:'), bodyHtml,
+          actions: [{ id: 'cancel', label: cancel, disabled: locked }, { id: 'add', label: jt('team.rules.addGo', 'Add rule'), variant: 'primary', disabled: locked }] } };
+      }
+      const req = requestOf(form.request_seq);
+      const asker = req ? nameOf(req.asker_member_id) : '';
+      return { sig: ['change', form.request_seq, form.tool, form.where, asker, locked, note].join('\0'), trigger: { kind: 'change', seq: form.request_seq }, spec: { key: 'change:' + form.request_seq,
+        submitAction: 'change', title: jt('team.rules.changeHeading', 'Allow {name}’s request as:', { name: asker }), bodyHtml,
+        actions: [{ id: 'cancel', label: cancel, disabled: locked }, { id: 'change', label: jt('team.rules.allow', 'Allow'), variant: 'primary', disabled: locked }] } };
+    }
+
+    function restoreFocus() {
+      const prev = lastTrigger;
+      lastTrigger = null;
+      const doc = globalThis.document;
+      if (!prev || !doc || disposed) return null;
+      const scope = '[data-team-project-section="rules"] ';
+      if (prev.kind !== 'add') {
+        const same = doc.querySelector(scope + '[data-project-action="rule-' + prev.kind + '"][data-request-seq="' + prev.seq + '"]:not([disabled])');
+        if (same) return same;
+      }
+      const add = doc.querySelector(scope + '[data-project-action="rule-add"]:not([disabled])');
+      if (add) return add;
+      const heading = doc.querySelector(scope + '> h4');
+      if (heading) { heading.setAttribute('tabindex', '-1'); return heading; }
+      return null;
+    }
+
+    const modal = teamModal().createModalHost({
+      id: 'team-project-rules-modal',
+      doc: () => globalThis.document,
+      canClose: () => !form || !busy.has(formKey()),
+      onAction(actionId) {
+        if (!form || actionId !== form.kind) return;
+        prune();
+        if (!form) { notify(); return; }
+        if (actionId === 'decline') {
+          const reason = column.checkReason(form.reason);
+          if (!reason.ok) { note = errorText({ reason: reason.reason }); syncModal(); return; }
+          void run('decline:' + form.request_seq, 'projectRuleAnswer', { request_seq: form.request_seq, outcome: 'decline', reason: reason.reason }, () => { form = null; });
+          return;
+        }
+        const where = checkedWhere(form);
+        if (!where.ok) { note = errorText({ reason: where.reason }); syncModal(); return; }
+        const done = () => { form = null; };
+        if (actionId === 'add') void run('add:0', 'projectRuleAdd', { tool_name: where.tool, folder: where.folder }, done);
+        else void run('change:' + form.request_seq, 'projectRuleAnswer', { request_seq: form.request_seq, outcome: 'change', tool_name: where.tool, ...(where.folder ? { folder: where.folder } : {}) }, done);
+      },
+      onClose() { form = null; note = ''; modalSig = ''; notify(); },
+      onInput: (event) => onInput(event.target),
+      onChange: (event) => onSelect(event.target),
+      restoreFocus,
+    });
+
+    function syncModal() {
+      if (disposed) return;
+      prune();
+      const entry = modalEntry();
+      if (!entry) { modalSig = ''; if (modal.isOpen()) modal.sync(null); return; }
+      if (modal.isOpen() && entry.sig === modalSig) return;
+      lastTrigger = entry.trigger;
+      modalSig = entry.sig;
+      modal.open(entry.spec);
+    }
+
+    function notify() {
+      if (disposed) return;
+      prune();
+      inNotify = true;
+      try { onChange(); } finally { inNotify = false; }
+      syncModal();
+    }
 
     function read() {
       if (disposed) return null;
@@ -96,9 +204,9 @@
       reading = call('projectRules', ids).then((answer) => {
         reading = null;
         if (disposed) return;
-        if (answer.ok) { data = answer; error = ''; if (paused()) form = null; settleUndo(); } else error = errorText(answer.error);
+        if (answer.ok) { data = answer; error = ''; prune(); settleUndo(); } else error = errorText(answer.error);
         if (again) { again = false; void read(); }
-        onChange();
+        notify();
       });
       return reading;
     }
@@ -113,25 +221,13 @@
       if (busy.has(key) || disposed) return null;
       busy.add(key);
       note = '';
-      onChange();
+      notify();
       const answer = await call(method, { ...ids, ...payload });
       if (disposed) return answer;
       busy.delete(key);
       if (answer.ok) { if (after) after(answer); void read(); } else note = errorText(answer.error);
-      onChange();
+      notify();
       return answer;
-    }
-
-    function formHtml(heading, confirmAction, confirmLabel, { decline = false } = {}) {
-      const fields = decline
-        ? textInput('teamRuleReason', jt('team.rules.reason', 'Reason'), form.reason, REASON_MAX, 'reason')
-        : select('teamRuleTool', jt('team.rules.tool', 'Tool'), form.tool, TOOLS.map((tool) => ({ value: tool, label: tool })), 'tool')
-          + select('teamRuleWhere', jt('team.rules.where', 'Where'), form.where, [{ value: 'any', label: jt('team.rules.whereAny', 'Anywhere in this project') },
-            { value: 'folder', label: jt('team.rules.whereFolder', 'Only in a folder') }], 'where')
-          + (form.where === 'folder' ? textInput('teamRuleFolder', jt('team.rules.folder', 'Folder'), form.folder, FOLDER_MAX, 'folder') : '');
-      const key = form.kind + ':' + (form.request_seq || 0);
-      return column.confirmBlock(heading, heading, fields + button(confirmAction, confirmLabel, { variant: decline ? 'danger' : 'primary', disabled: busy.has(key) })
-        + button('rule-form-cancel', jt('team.projects.cancel', 'Cancel')));
     }
 
     function requestRow(request) {
@@ -141,15 +237,11 @@
       const fact = from
         ? jt('team.rules.requestFact', 'always allow {tool} · from “{conversation}” · {time}', { tool: request.tool_name, conversation: column.clean(from), time: timeText(request.asked_at) })
         : jt('team.rules.requestFactNoTitle', 'always allow {tool} · {time}', { tool: request.tool_name, time: timeText(request.asked_at) });
-      const open = form && form.request_seq === request.request_seq ? form.kind : '';
       const acts = pausable('rule-allow', jt('team.rules.allow', 'Allow'), { variant: 'primary', title: jt('team.rules.allowTitle', 'Always allow {tool} anywhere in this project, as {name} asked', { tool: request.tool_name, name: asker }),
         disabled: busy.has('allow:' + seq), dataset: { 'request-seq': seq } })
         + pausable('rule-change', jt('team.rules.change', 'Change…'), { title: jt('team.rules.changeTitle', 'Allow it narrower: another tool, or one folder'), dataset: { 'request-seq': seq } })
         + pausable('rule-decline', jt('team.rules.decline', 'Decline…'), { title: jt('team.rules.declineTitle', 'Say no, with a reason {name} sees', { name: asker }), dataset: { 'request-seq': seq } });
-      let extra = '';
-      if (open === 'change') extra = formHtml(jt('team.rules.changeHeading', 'Allow {name}’s request as:', { name: asker }), 'rule-change-go', jt('team.rules.allow', 'Allow'));
-      if (open === 'decline') extra = formHtml(jt('team.rules.declineHeading', 'Tell {name} why. They see this in the conversation where they asked.', { name: asker }), 'rule-decline-go', jt('team.rules.declineGo', 'Decline'), { decline: true });
-      return row(jt('team.rules.asks', '{name} asks', { name: asker }), fact, acts, extra);
+      return row(jt('team.rules.asks', '{name} asks', { name: asker }), fact, acts);
     }
 
     function ruleRow(rule, admin) {
@@ -165,6 +257,8 @@
     }
 
     function html() {
+      prune();
+      if (!inNotify && modal.isOpen() && !form) Promise.resolve().then(() => { if (!disposed) syncModal(); });
       const admin = isAdmin();
       const rules = data ? data.rules : [];
       const count = jtn('team.rules.count', rules.length, {}, '{count} rule', '{count} rules');
@@ -175,9 +269,8 @@
       if (undo && admin) listed.splice(Math.min(undo.at, listed.length), 0, row(jt('team.rules.removed', 'Rule removed.'), '',
         pausable('rule-undo', jt('team.rules.undo', 'Undo'), { title: jt('team.rules.undoTitle', 'Always allow {tool} {where} again', { tool: undo.tool, where: whereText(undo.folder) }), disabled: busy.has('undo') })));
       const rows = requests.map(requestRow).join('') + listed.join('');
-      const add = admin ? (form && form.kind === 'add' ? formHtml(jt('team.rules.addHeading', 'Always allow in this project:'), 'rule-add-go', jt('team.rules.addGo', 'Add rule'))
-        : '<div class="team-page__acts">' + pausable('rule-add', jt('team.rules.add', 'Add a rule'), { title: jt('team.rules.addTitle', 'Always allow a file tool in this project, for everyone’s turns'), disabled: rules.length >= 32 }) + '</div>') : '';
-      const notes = [error, note].filter(Boolean).map((text) => '<p class="team-set-note" role="status">' + escapeHtml(text) + '</p>').join('');
+      const add = admin ? '<div class="team-page__acts">' + pausable('rule-add', jt('team.rules.add', 'Add a rule'), { title: jt('team.rules.addTitle', 'Always allow a file tool in this project, for everyone’s turns'), disabled: rules.length >= 32 }) + '</div>' : '';
+      const notes = [error, form ? '' : note].map(noteHtml).join('');
       return '<section data-team-project-section="rules"><h4>' + escapeHtml(jt('team.rules.heading', 'Always allowed')) + ' <span class="team-set-count">' + escapeHtml(data ? count : '') + '</span></h4>'
         + '<p class="team-page__fact">' + escapeHtml(copy) + '</p>'
         + (paused() ? '<p class="team-page__fact">' + escapeHtml(secondEyes() ? jt('team.rules.pausedSecondEyes', 'Paused while Second Eyes is on: every change Jenny makes needs a second person, whatever these rules say.')
@@ -186,10 +279,13 @@
     }
 
     function openForm(kind, seq) {
-      const request = data && seq ? data.requests.find((r) => r.request_seq === seq) : null;
+      if (!isAdmin() || paused()) return;
+      if (kind === 'add' && data && data.rules.length >= 32) return;
+      const request = seq ? requestOf(seq) : null;
+      if (kind !== 'add' && !request) return;
       form = { kind, request_seq: seq || 0, tool: request ? request.tool_name : TOOLS[0], where: 'any', folder: '', reason: '' };
       note = '';
-      onChange();
+      notify();
     }
 
     function onClick(target) {
@@ -201,7 +297,6 @@
         case 'rule-change': openForm('change', seq); return true;
         case 'rule-decline': openForm('decline', seq); return true;
         case 'rule-add': openForm('add', 0); return true;
-        case 'rule-form-cancel': form = null; note = ''; onChange(); return true;
         case 'rule-remove': {
           const gone = data ? data.rules.find((r) => String(r.rule_seq) === target.dataset.ruleSeq) : null;
           const at = gone ? data.rules.indexOf(gone) : 0;
@@ -216,37 +311,22 @@
           return true;
         }
         case 'rule-undo': if (undo) void run('undo', 'projectRuleAdd', { tool_name: undo.tool, folder: undo.folder }, () => { undo = null; }); return true;
-        case 'rule-change-go':
-        case 'rule-add-go': {
-          const where = checkedWhere(form);
-          if (!where.ok) { note = errorText({ reason: where.reason }); onChange(); return true; }
-          const done = () => { form = null; };
-          if (action === 'rule-add-go') void run('add:0', 'projectRuleAdd', { tool_name: where.tool, folder: where.folder }, done);
-          else void run('change:' + form.request_seq, 'projectRuleAnswer', { request_seq: form.request_seq, outcome: 'change', tool_name: where.tool, ...(where.folder ? { folder: where.folder } : {}) }, done);
-          return true;
-        }
-        case 'rule-decline-go': {
-          const reason = column.checkReason(form.reason);
-          if (!reason.ok) { note = errorText({ reason: reason.reason }); onChange(); return true; }
-          void run('decline:' + form.request_seq, 'projectRuleAnswer', { request_seq: form.request_seq, outcome: 'decline', reason: reason.reason }, () => { form = null; });
-          return true;
-        }
         default: return false;
       }
     }
 
     // Typing is kept without a redraw; a select's change redraws (the folder field comes and goes).
     function onInput(target) {
-      const key = target.dataset.projectInput;
+      const key = target && target.dataset ? target.dataset.projectInput : '';
       if (!form || !['folder', 'reason'].includes(key)) return false;
       form[key] = target.value;
       return true;
     }
     function onSelect(target) {
-      const key = target.dataset.projectInput;
+      const key = target && target.dataset ? target.dataset.projectInput : '';
       if (!form || !['tool', 'where'].includes(key)) return false;
       form[key] = target.value;
-      onChange();
+      syncModal();
       return true;
     }
 
@@ -254,7 +334,8 @@
     const waiting = () => (data && isAdmin() ? data.requests.filter((request) => request.state === 'open').length : 0);
 
     void read();
-    return { html, count: () => (data ? data.rules.length : null), waiting, onClick, onInput, onSelect, refresh: read, dispose() { disposed = true; form = null; undo = null; busy.clear(); } };
+    return { html, count: () => (data ? data.rules.length : null), waiting, onClick, onInput, onSelect, refresh: read, sync: syncModal,
+      dispose() { disposed = true; form = null; undo = null; busy.clear(); modalSig = ''; modal.dispose(); } };
   }
 
   function createPausedWatch({ read, clock, live, redraw }) {

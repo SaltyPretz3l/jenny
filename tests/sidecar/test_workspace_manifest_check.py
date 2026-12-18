@@ -66,6 +66,7 @@ def _domain_manifest(
     entrypoints: list[str],
     tests: list[str],
     related_docs: list[str],
+    extra_body: str = "",
 ) -> str:
     def _render_list(name: str, values: list[str]) -> str:
         lines = [f"{name}:"]
@@ -111,6 +112,8 @@ def _domain_manifest(
 
 - Update when the map changes.
 """
+    if extra_body:
+        body = f"{body}\n{extra_body.strip()}\n"
     return f"{frontmatter}\n\n{body}"
 
 
@@ -811,3 +814,120 @@ def test_merge_base_failure_is_reported_even_when_the_worktree_is_dirty(
     assert changed_files == ["scripts/checks/run_all.py"]
     assert fallback_reason is not None
     assert "merge-base failed" in fallback_reason
+
+
+def test_workspace_manifest_check_fails_when_body_path_is_missing_in_non_exempt_manifest(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+) -> None:
+    module = _load_script_module("check_workspace_manifest.py")
+    repo_root = tmp_path / "repo"
+    _write_valid_fixture(repo_root)
+    _write_file(
+        repo_root / "docs" / "manifests" / "sidecar-runtime.md",
+        _domain_manifest(
+            domain="sidecar-runtime",
+            summary="Runtime transport.",
+            paths=["sidecar/server.py", "sidecar/protocol.py", "sidecar/runtime/"],
+            entrypoints=[
+                "sidecar/server.py",
+                "sidecar/protocol.py",
+                "sidecar/runtime/request_dispatch.py",
+            ],
+            tests=["tests/sidecar/test_server.py"],
+            related_docs=["AGENTS.md"],
+            extra_body=(
+                "- Real path with line suffix: `sidecar/server.py:42`.\n"
+                "- Missing backticked path: `sidecar/runtime/deleted_module.py:12`.\n"
+                "- Missing relative link: [gone](../../sidecar/gone.py#top).\n"
+            ),
+        ),
+    )
+    monkeypatch.setattr(module, "ROOT", repo_root)
+
+    exit_code = module.main(["--changed-file", "docs/manifests/sidecar-runtime.md"])
+    output = capsys.readouterr().out
+
+    assert exit_code == 1
+    assert "FAIL: workspace manifest contract" in output
+    assert "references missing path in body: sidecar/runtime/deleted_module.py" in output
+    assert "references missing link target in body: sidecar/gone.py" in output
+    assert "sidecar/server.py" not in output
+
+
+def test_workspace_manifest_check_warns_when_body_path_is_missing_in_ui_ux_manifest(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+) -> None:
+    module = _load_script_module("check_workspace_manifest.py")
+    repo_root = tmp_path / "repo"
+    _write_valid_fixture(repo_root)
+    _write_file(
+        repo_root / "docs" / "manifests" / "ui-ux.md",
+        _domain_manifest(
+            domain="ui-ux",
+            summary="Renderer shell and UX.",
+            paths=["renderer/App.tsx", "renderer/components/", "renderer/features/"],
+            entrypoints=["renderer/App.tsx"],
+            tests=["renderer/App.test.tsx"],
+            related_docs=["NEXT_STEPS.md"],
+            extra_body="- Stale UI helper: `renderer/shared/moved-helper.js`.\n",
+        ),
+    )
+    monkeypatch.setattr(module, "ROOT", repo_root)
+
+    exit_code = module.main(["--changed-file", "docs/manifests/ui-ux.md"])
+    output = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert "PASS: workspace manifest contract" in output
+    assert (
+        "WARN: docs/manifests/ui-ux.md references missing path in body: "
+        "renderer/shared/moved-helper.js"
+    ) in output
+    assert "FAIL" not in output
+
+
+def test_workspace_manifest_check_ignores_globs_placeholders_and_prose_slashes_in_body(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+) -> None:
+    module = _load_script_module("check_workspace_manifest.py")
+    repo_root = tmp_path / "repo"
+    _write_valid_fixture(repo_root)
+    _write_file(
+        repo_root / "docs" / "manifests" / "sidecar-runtime.md",
+        _domain_manifest(
+            domain="sidecar-runtime",
+            summary="Runtime transport.",
+            paths=["sidecar/server.py", "sidecar/protocol.py", "sidecar/runtime/"],
+            entrypoints=[
+                "sidecar/server.py",
+                "sidecar/protocol.py",
+                "sidecar/runtime/request_dispatch.py",
+            ],
+            tests=["tests/sidecar/test_server.py"],
+            related_docs=["AGENTS.md"],
+            extra_body=(
+                "- Globs and placeholders: `sidecar/runtime/*.py`, `services/{a,b}.js`, "
+                "`tests/sidecar/<case>.py`, `services/foo/.../bar.js`, "
+                "`docs/archive/HISTORICAL_PLAN.md`, `build/sidecar/jenny_file_access.dll`.\n"
+                "- Prose slashes and routes: `read/write`, `allow/deny`, `/api/v1/sessions`, "
+                "`https://example.com/services/missing.js`.\n"
+                "- Inline-code markdown link example: `[example](services/not-a-real-file.js)`.\n"
+                "- Valid existing path with symbol: `sidecar/server.py::main`.\n"
+                "\r\n```text\r\n`services/missing-in-crlf-fence.js`\r\n```\r\n"
+            ),
+        ),
+    )
+    monkeypatch.setattr(module, "ROOT", repo_root)
+
+    exit_code = module.main(["--changed-file", "docs/manifests/sidecar-runtime.md"])
+    output = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert "PASS: workspace manifest contract" in output
+    assert "FAIL" not in output

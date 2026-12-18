@@ -93,12 +93,6 @@
     let body = inv().settingsField({ id: 'teamModelRelayRow', variant: 'row', titleId: 'teamModelRelayTitle', helpId: 'teamModelRelayHelp', controlHtml: toggle,
       label: jt('settings.team.models.relay', 'Let members send each other models'),
       help: jt('settings.team.models.relayHelp', 'Model files members send each other pass through this PC and use its network connection. Jenny keeps none of them.') });
-    if (on && vm.confirm === 'model-relay-off') {
-      body += view.confirmBlock(vm, jtn('settings.team.models.offQuestion', relay.passing, {},
-        'Turn off model sharing? {count} model is passing through this PC right now, and it stops. Its offer ends, so the sender has to offer it again after you turn this back on.',
-        'Turn off model sharing? {count} models are passing through this PC right now, and they stop. Their offers end, so the senders have to offer them again after you turn this back on.'),
-      'model-relay-confirm-off', jt('settings.team.models.turnOff', 'Turn off'), { variant: 'danger', busyKey: 'model-relay' });
-    }
     if (on && relay.live) body += relayLine(relay);
     const flowing = inv().selectField({ id: 'teamModelRelayFlowing', ariaLabel: jt('settings.team.models.atOnce', 'At the same time'), value: String(on ? relay.flowing : lastOn),
       describedBy: 'teamModelRelayFlowingHelp', disabled: !on || busy || held,
@@ -179,12 +173,31 @@
     setRelay(ctx, 0);
   }
 
+  function modalSpec(vm, data, ctx, m) {
+    if (vm.confirm !== 'model-relay-off' || vm.forceLocal === true) return null;
+    const relay = data.host && data.host.model_relay;
+    if (!relay || relay.flowing <= 0 || !relay.live || relay.passing <= 0 || !vm.hosted || !vm.hosted.owner || !vm.hosted.team) return null;
+    return {
+      key: 'model-relay-off',
+      tone: 'danger',
+      title: jt('settings.team.models.offTitle', 'Turn off model sharing?'),
+      summary: jtn('settings.team.models.offQuestion', relay.passing, {},
+        'Turn off model sharing? {count} model is passing through this PC right now, and it stops. Its offer ends, so the sender has to offer it again after you turn this back on.',
+        'Turn off model sharing? {count} models are passing through this PC right now, and they stop. Their offers end, so the senders have to offer them again after you turn this back on.'),
+      actions: [m.cancel(), m.action('model-relay-confirm-off', jt('settings.team.models.turnOff', 'Turn off'), { variant: 'primary', busyKey: 'model-relay' })],
+      initialFocus: 'cancel',
+      onAction: (id) => { if (id === 'model-relay-confirm-off') { setRelay(ctx, 0); return true; } },
+      restoreFocus: m.focusAny(['#teamModelRelay', '#teamGroup-models']),
+    };
+  }
+
   // A click on the page. True when it was one of these groups'.
   function onClick(event, ctx) {
     const target = event.target;
     const track = target && target.closest && target.closest('[data-inv-toggle="teamModelRelay"]');
     if (track) {
       if (!track.disabled) switchClicked(ctx);
+      if (typeof event.stopPropagation === 'function') event.stopPropagation();
       ctx.render(true); // the shared toggle handler flips the switch it was given; the page draws the state
       return true;
     }
@@ -237,5 +250,5 @@
     pending.clear();
   }
 
-  return { hostGroup, memberGroup, onClick, onChange, after, reset };
+  return { hostGroup, memberGroup, modalSpec, onClick, onChange, after, reset };
 });

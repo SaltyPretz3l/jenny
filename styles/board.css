@@ -18,100 +18,7 @@
   font-size: var(--font-size-body);
 }
 
-/* ---------------------------------------------------------------- the boards list */
-
-.board-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-height: 0;
-  padding: var(--space-8) var(--space-4) var(--space-6);
-}
-
-.board-list__project {
-  margin: 0;
-  padding: var(--space-1) var(--space-4) var(--space-4);
-  font-size: var(--font-size-footnote);
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.board-list__new {
-  display: flex;
-  margin-inline-start: var(--space-2);
-  margin-block-end: var(--space-2);
-}
-
-.board-list__new .board-new-button {
-  align-self: flex-start;
-}
-
-.board-list__empty {
-  padding-inline: var(--space-4);
-}
-
-.board-list__foot {
-  margin: auto 0 0;
-  padding: var(--space-4);
-  color: var(--text-muted);
-  font-size: var(--font-size-caption);
-}
-
-.board-row .session-row__open {
-  /* No dot column or time slot here: the actions take the end of the row. */
-  padding-inline-end: calc(var(--space-2) + 3 * 28px);
-}
-
-.board-row .session-row__title-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Rename, duplicate and delete sit at the end of the row. Opacity, not display, so the buttons stay focusable by keyboard. */
-.board-row-actions {
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-end: var(--space-1);
-  height: var(--session-row-height);
-  display: flex;
-  align-items: center;
-  opacity: 0;
-}
-
-.board-row:is(:hover, :focus-within) .board-row-actions {
-  opacity: 1;
-}
-
-.board-row-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  color: var(--text-muted);
-}
-
-.board-row-action:is(:hover, :focus-visible) {
-  color: var(--text-primary);
-}
-
-.board-row-action svg {
-  width: 14px;
-  height: 14px;
-}
-
-.board-row:has(.inv-inline-title-editor) .board-row-actions {
-  display: none;
-}
-
-.board-row-error {
-  margin: var(--space-1) var(--space-4) 0;
-  color: var(--state-danger, var(--text-secondary));
-  font-size: var(--font-size-caption);
-  line-height: 1.4;
-}
+/* The Boards sidebar column styles live in styles/board-list.css. */
 
 /* ---------------------------------------------------------------- the canvas column */
 
@@ -179,7 +86,7 @@
   gap: var(--space-1);
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-base);
   background: var(--bg-surface);
 }
 
@@ -271,7 +178,7 @@
   max-width: calc(100% - var(--space-12));
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-surface);
 }
 
@@ -564,21 +471,6 @@
   .board-diagram__break {
     transition: none;
   }
-}
-
-/* ---- Slice B10: Export joins the row's actions (room for four), and Import board… sits beside New board. ---- */
-.board-row .session-row__open {
-  padding-inline-end: calc(var(--space-2) + 4 * 28px);
-}
-
-.board-list__new {
-  flex-wrap: wrap;
-  gap: var(--space-1);
-}
-
-/* In a narrow list column a button label stays on one line; a whole button moves to the next row instead. */
-.board-list__new > * {
-  white-space: nowrap;
 }
 
 /* ---- 500-card pass (row 150 hardening, P5-A): cards far outside the view cost the browser nothing ------------ */

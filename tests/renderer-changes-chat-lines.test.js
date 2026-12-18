@@ -248,3 +248,13 @@ test('a probe answer that arrives after the session changed or after reset is dr
   await settle();
   assert.equal(reset.state.changes, 0);
 });
+
+test('a proposal renders static shared markup and never probes current disk', () => {
+  const { lines, calls } = setup();
+  const html = lines.renderDiff(makeChange(), history, { isProposal: true });
+  assert.equal(calls.length, 0, 'proposals never probe disk');
+  const doc = parse(`<div role="list">${html}</div>`);
+  assert.ok(doc.querySelector('.diff-line-add'), 'shared body lines rendered');
+  assert.equal(doc.querySelector('[data-changes-gap]'), null, 'no interactive disk gap button on proposal');
+  assert.match(doc.querySelector('.diff-gap').getAttribute('title'), /Proposed edit/);
+});

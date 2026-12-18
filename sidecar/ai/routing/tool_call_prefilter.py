@@ -302,7 +302,9 @@ def pre_filter_tool_calls(  # noqa: PLR0913
                 read_only=read_only,
             )
             and not _read_only.is_allowed_verdict(
-                ro := _read_only.read_only_command_verdict(kernel, call, descriptor, runtime)
+                (ro_pair := _read_only.read_only_command_verdict_and_reason(
+                    kernel, call, descriptor, runtime
+                ))[0]
             )
         ):
             log_event(
@@ -321,7 +323,7 @@ def pre_filter_tool_calls(  # noqa: PLR0913
             )
             tool_result = _blocked_outcome(
                 call,
-                output=_read_only.read_only_command_refusal(ro) or (
+                output=_read_only.read_only_command_refusal(ro_pair[0], reason=ro_pair[1]) or (
                     f"Tool '{call.tool_id}' is unavailable because this request "
                     "is read-only."
                 ),

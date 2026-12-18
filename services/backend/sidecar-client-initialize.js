@@ -5,7 +5,10 @@ const { beginRuntimeInferenceInitialization, completeRuntimeInferenceInitializat
 
 async function initializeSidecarClient(client, payload, { timeoutMs, signal, onProgress }, apiVersion) {
   const initialization = beginRuntimeInferenceInitialization(client);
-  const { config = {}, secrets = {}, clientVersion = DEFAULT_CLIENT_VERSION, chatWorkspaceCapabilities } = payload || {};
+  const {
+    config = {}, secrets = {}, clientVersion = DEFAULT_CLIENT_VERSION,
+    chatWorkspaceCapabilities, subagentControlCapabilities,
+  } = payload || {};
   const requestId = `initialize-${client.nextId}`;
   client.notificationHandlers.set(requestId, typeof onProgress === 'function' ? onProgress : null);
   try {
@@ -17,8 +20,11 @@ async function initializeSidecarClient(client, payload, { timeoutMs, signal, onP
       secrets,
       // Omitted when absent so a caller that predates the field sends the same request.
       ...(chatWorkspaceCapabilities === undefined ? {} : { chat_workspace_capabilities: chatWorkspaceCapabilities }),
+      ...(subagentControlCapabilities === undefined ? {} : { subagent_control_capabilities: subagentControlCapabilities }),
     }, { timeoutMs, signal, requestKey: requestId });
-    completeRuntimeInferenceInitialization(client, initialization, result);
+    completeRuntimeInferenceInitialization(client, initialization, result, {
+      requestedSubagentControl: subagentControlCapabilities,
+    });
     return result;
   } finally { client.notificationHandlers.delete(requestId); }
 }

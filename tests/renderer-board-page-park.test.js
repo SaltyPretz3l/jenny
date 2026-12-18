@@ -182,7 +182,7 @@ test('while parked a size callback or a source change reads and renders nothing;
   await h.boards.source.create({ projectId: GENERAL, name: 'Three' });
   await flush();
   assert.equal(h.frames.size, 0, 'no frame is asked for while parked');
-  assert.deepEqual(h.names(), ['One', 'Two'], 'a hidden page does not read the list again');
+  assert.deepEqual(h.names(), ['Two', 'One'], 'a hidden page does not read the list again');
 
   h.page.resume();
   assert.equal(h.page.isParked(), false);
@@ -190,7 +190,7 @@ test('while parked a size callback or a source change reads and renders nothing;
   assert.equal(h.frames.size, 1, 'one render is asked for');
   assert.equal(h.runFrames(), 1);
   await flush();
-  assert.deepEqual(h.names(), ['One', 'Two', 'Three'], 'the change made while away is read once on return');
+  assert.deepEqual(h.names(), ['Three', 'Two', 'One'], 'the change made while away is read once on return');
   h.runFrames();
   h.page.resume();
   assert.equal(h.frames.size, 0, 'resume while live does nothing');

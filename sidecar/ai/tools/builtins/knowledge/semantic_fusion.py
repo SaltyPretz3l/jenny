@@ -17,7 +17,12 @@ from typing import Any
 from sidecar.ai.error_codes import CMP_TOOL_INVALID_PATH
 from sidecar.ai.semantic.evidence import current_evidence, root_key_for, source_identity
 from sidecar.ai.semantic.reader import search_catalog
-from sidecar.ai.tools.builtins.knowledge.roots import KnowledgeRoot, bound_snippet, display_path
+from sidecar.ai.tools.builtins.knowledge.roots import (
+    KnowledgeRoot,
+    SensitiveWalkFilter,
+    bound_snippet,
+    display_path,
+)
 from sidecar.ai.tools.builtins.regex_safety import compile_safe_pattern
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 
@@ -139,6 +144,10 @@ def semantic_passages(
         return SemanticOutcome()
 
     keys: dict[str, str] = {}  # stored root path -> key; few roots, many rows
+    walk_filters = {
+        key: SensitiveWalkFilter(entry[0].path, external=True)
+        for key, entry in scoped.items()
+    }
 
     def accept(root_path: str, rel_path: str) -> bool:
         key = keys.get(root_path)
@@ -149,7 +158,7 @@ def semantic_passages(
             return False
         base_root, start = entry[0].path, entry[1]
         resolved = base_root / PurePosixPath(rel_path)
-        if not _in_scope(resolved, start):
+        if not _in_scope(resolved, start) or not walk_filters[key].allows(resolved):
             return False
         return include is None or include(resolved, _search_base(base_root, start, resolved))
 

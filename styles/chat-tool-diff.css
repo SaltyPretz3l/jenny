@@ -176,13 +176,6 @@
 .file-diff-body .diff-gap-button:hover { color: var(--text-primary); }
 .file-diff-body .diff-gap-button:disabled { color: var(--text-muted); cursor: progress; }
 .file-diff-body .diff-gap-button:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: 2px; }
-.file-diff-body .diff-hunk-separator--label {
-  padding-block: 3px;
-  padding-inline-start: calc(8ch + 1.5ch);
-  color: var(--text-muted);
-  font-family: var(--font-family-body);
-  font-size: var(--tl-font-meta);
-}
 /* The changed words of an isolated removed/added pair read stronger than the line wash. */
 .file-diff-body mark.diff-word { border-radius: 2px; color: inherit; }
 .file-diff-body .diff-line-add mark.diff-word { background: color-mix(in srgb, var(--tl-status-ok) 26%, transparent); }
@@ -202,7 +195,7 @@
   gap: var(--space-2);
   padding: var(--space-1) var(--space-4);
   border: 1px solid var(--widget-tool-border);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-base);
   background: transparent;
   color: var(--widget-tool-color);
   font-size: var(--tl-font-code);

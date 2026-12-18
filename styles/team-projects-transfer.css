@@ -1,10 +1,9 @@
 /* Team project Home's transfer surfaces, split from team-projects-page.css at row 256 to keep that sheet under 600 lines:
  * the import and update previews (renderer-team-project-home-transfer.js) and the linked-folder card. Loads right after
  * team-projects-page.css (renderer/shared/stylesheet-manifest.js), so the cascade is what it was. */
-/* Row 225: the import and update preview: the page's confirm block, with a short list of counts. */
+/* Row 225 / C3: the import and update preview inside the wide .team-modal, with a short list of counts. */
 .team-import {
-  max-inline-size: 640px;
-  margin-block-start: var(--space-5);
+  margin: 0;
 }
 
 .team-import__counts {
@@ -15,6 +14,10 @@
   margin: 0 0 var(--space-4);
   font-size: var(--font-size-footnote);
   color: var(--text-secondary);
+}
+
+.team-import__counts:last-child {
+  margin-block-end: 0;
 }
 
 .team-import__counts dt {
@@ -31,6 +34,11 @@
   margin-block-end: var(--space-4);
 }
 
+.team-import .team-set-note {
+  font-size: var(--font-size-footnote);
+  line-height: 1.5;
+}
+
 /* The linked folder: one recessed card under the actions, two lines (the folder with its actions, then where things stand).
    The shared .inv-recessed-card supplies fill, edge, radius and padding; this sheet's older "no cards" rule keeps its one exception here, and layout stays local. */
 .team-link-line {
@@ -42,23 +50,51 @@
 
 .team-link-line__head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-2) var(--space-4);
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
   margin: 0;
 }
 
-/* Update and Unlink wrap as one pair, so Unlink never drops to a row of its own. */
+.team-link-line__info {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  min-inline-size: 0;
+  flex: 1 1 auto;
+}
+
+.team-link-line__info > span:first-child {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* Update, Unlink and More stay on one nowrap cluster; at <= 520px the head row wraps cleanly. */
 .team-link-line__actions {
   display: inline-flex;
   flex-wrap: nowrap;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-2);
+  flex: none;
   margin-inline-start: auto;
+}
+
+.team-link-line__actions .btn {
+  white-space: nowrap;
+}
+
+/* .btn--icon omits fill: currentColor, so SVG circles rendered black on dark themes. */
+.team-link-line__actions .btn--icon svg {
+  fill: currentColor;
+  display: block;
 }
 
 .team-link-line__path {
   color: var(--text-primary);
+  font-weight: 600;
+  flex: 0 1 auto;
+  min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -67,23 +103,58 @@
 
 .team-link-line__when {
   color: var(--text-muted);
+  min-inline-size: 0;
 }
 
-/* Where things stand: the app's status dot and one sentence; a single action at the end when there is one. */
+/* Where things stand: the app's status dot and one sentence (plus an action when both sides changed), followed by the timestamp/Git note. */
 .team-link-line__state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-5);
   margin: var(--space-3) 0 0;
   color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
 
+.team-link-line__status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
 .team-link-line__state .status-dot {
   display: inline-block;
-  vertical-align: middle;
-  margin-inline-end: var(--space-3);
+  flex: none;
+  margin-inline-end: 0;
 }
 
 .team-link-line__state .btn {
+  flex: none;
+  white-space: nowrap;
   margin-inline-start: var(--space-3);
+}
+
+@container teamview (max-width: 520px) {
+  .team-link-line__head {
+    flex-wrap: wrap;
+  }
+
+  .team-link-line__actions {
+    margin-inline-start: 0;
+  }
+}
+
+@media (max-width: 520px) {
+  .team-link-line__head {
+    flex-wrap: wrap;
+  }
+
+  .team-link-line__actions {
+    margin-inline-start: 0;
+  }
 }
 
 /* Update preview: a count row opens to its file names (at most 50, then "and N more") on the shared .inv-disclosure

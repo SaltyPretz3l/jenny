@@ -400,23 +400,40 @@ class McpDiscoveryService {
     return this._afterMutation(result, 'mcp_server_removed');
   }
 
+  async _runReadiness(server, digest) {
+    const readiness = await this.readinessProbe({ server: projectServerConfig(server) });
+    // A row edited or re-created while the probe ran keeps no result from the old command.
+    const current = this._loadConfig().mcp_servers.find((row) => row.name === server.name);
+    if (current && configurationDigest(current) === digest) this.readiness.set(server.name, readiness);
+    this.log('INFO', 'mcp.readiness.checked', { server_name: server.name,
+      healthy: readiness.healthy, reason: readiness.reason });
+    return { ok: true, readiness };
+  }
+
   async checkReadiness({ name } = {}) {
     const server = this._loadConfig().mcp_servers.find((row) => row.name === name);
-    if (!readinessProbeLaunch(server)) {
+    const launch = readinessProbeLaunch(server);
+    if (!launch) {
       return structuredError('readiness_unavailable', 'This connection has no readiness check.');
     }
     const digest = configurationDigest(server);
     const inspection = this.lastInspections.get(name);
-    if (server.trust?.status !== 'approved' && inspection?.configurationDigest !== digest) {
+    const approved = server.trust?.status === 'approved' && server.trust.configuration_digest === digest;
+    if (!approved && inspection?.configurationDigest !== digest) {
       return structuredError('readiness_unconsented', 'Test the connection first.');
     }
-    const readiness = await this.readinessProbe({ server: projectServerConfig(server) });
-    // A row edited or re-created while the probe ran keeps no result from the old command.
-    const current = this._loadConfig().mcp_servers.find((row) => row.name === name);
-    if (current && configurationDigest(current) === digest) this.readiness.set(name, readiness);
-    this.log('INFO', 'mcp.readiness.checked', { server_name: name,
-      healthy: readiness.healthy, reason: readiness.reason });
-    return { ok: true, readiness };
+    // JB-089: the readiness probe executes a different command line (appends `doctor --json`
+    // and on Windows resolves `npx.cmd` to `node.exe` + `npx-cli.js`), so main confirms the
+    // exact command, arguments and environment that will actually launch.
+    const confirmed = await this._confirmStdio(server, {
+      command: launch.file,
+      args: launch.args,
+      purpose: 'readiness',
+    });
+    if (!confirmed) return stdioDeclined();
+    const afterConfirm = this._loadConfig().mcp_servers.find((row) => row.name === name);
+    if (!afterConfirm || configurationDigest(afterConfirm) !== digest) return stdioDeclined();
+    return this._runReadiness(afterConfirm, digest);
   }
 
   async getPrompt(payload = {}) {
@@ -492,15 +509,18 @@ class McpDiscoveryService {
       return structuredError('sidecar_unavailable', 'MCP inspection is unavailable until the local runtime is ready.');
     }
     // A stdio Test starts the server's command, so main asks first, showing the
-    // exact command and arguments. `payload.confirmed` is not read: a yes from
-    // the page is not a yes from the user.
+    // exact command and arguments (plus the follow-up readiness probe command when
+    // present, so Test never raises two separate dialogs: JB-099). `payload.confirmed`
+    // is not read: a yes from the page is not a yes from the user.
+    const serverDigest = configurationDigest(server);
+    const readinessLaunch = readinessProbeLaunch(server);
     if (server.transport === 'stdio') {
-      const confirmed = await this._confirmStdio(server);
+      const confirmed = await this._confirmStdio(server, { readinessLaunch });
       if (!confirmed) return stdioDeclined();
       // The configuration may have been edited while the question was open:
       // only the command the user saw may run.
       const current = this._loadConfig().mcp_servers.find((row) => row.name === name);
-      if (!current || configurationDigest(current) !== configurationDigest(server)) return stdioDeclined();
+      if (!current || configurationDigest(current) !== serverDigest) return stdioDeclined();
     }
     this._cancelInspection(name);
     const controller = new AbortController();
@@ -536,9 +556,15 @@ class McpDiscoveryService {
         promptsDigest: validPromptsDigest ? promptsDigest : '',
         prompts: validPromptsDigest && prompts.ok ? prompts.value : [],
       });
-      if (readinessProbeLaunch(server)) {
+      if (readinessLaunch) {
         // The readiness result is advisory: a probe failure never undoes a successful Test.
-        try { await this.checkReadiness({ name }); } catch (error) {
+        // Its exact launch command was already confirmed in the single Test dialog above (JB-099).
+        try {
+          const current = this._loadConfig().mcp_servers.find((row) => row.name === name);
+          if (current && configurationDigest(current) === serverDigest) {
+            await this._runReadiness(current, serverDigest);
+          }
+        } catch (error) {
           this.log('WARN', 'mcp.readiness.failed', { server_name: name, error_name: error?.name || 'Error' });
         }
       }
@@ -557,11 +583,17 @@ class McpDiscoveryService {
   // while it is open waits on the same answer instead of stacking dialogs. A Test
   // of an edited configuration asks its own question, so one answer never covers
   // a command its dialog did not show.
-  _confirmStdio(server) {
-    const key = `${server.name}\u0000${configurationDigest(server)}`;
+  _confirmStdio(server, { command = server.command, args = server.args, purpose = 'inspect', readinessLaunch = null } = {}) {
+    const key = `${server.name}\u0000${configurationDigest(server)}\u0000${purpose}`;
     const pending = this.stdioConfirmations.get(key);
     if (pending) return pending;
-    const question = { name: server.name, command: server.command, args: [...server.args], env: { ...(server.env || {}) } };
+    const question = {
+      name: server.name,
+      command,
+      args: [...args],
+      env: { ...(server.env || {}) },
+      ...(readinessLaunch ? { readinessCommand: readinessLaunch.file, readinessArgs: [...readinessLaunch.args] } : {}),
+    };
     const asked = Promise.resolve()
       .then(() => this.confirmStdio(question))
       .then((answer) => answer === true, () => false)

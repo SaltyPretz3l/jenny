@@ -14,7 +14,12 @@ from pathlib import Path
 
 from sidecar.ai.error_codes import CMP_TOOL_INVALID_PATH, CMP_TOOL_IO_FAILED
 from sidecar.ai.tools.argument_coercion import bounded_int as _bounded_int
-from sidecar.ai.tools.builtins.filesystem_common import SEARCH_IGNORE_DIRS
+from sidecar.ai.tools.builtins.filesystem_common import (
+    SEARCH_IGNORE_DIRS,
+    SensitiveWalkFilter,
+    is_sensitive_file_parts,
+    is_sensitive_read,
+)
 from sidecar.ai.tools.builtins.knowledge.roots import (
     KnowledgeRoot,
     display_path,
@@ -141,6 +146,26 @@ def _run_listing_op(op: str, arguments: dict[str, object]) -> ToolHandlerResult:
     )
 
 
+def _collect_single_file(
+    root: KnowledgeRoot,
+    base: Path,
+    *,
+    collector: _EntryCollector,
+) -> bool:
+    if not collector.try_visit():
+        return True
+    if is_sensitive_read(base, root.path, external=True):
+        return False
+    matches_pattern = not (
+        collector.files_only
+        and collector.name_pattern is not None
+        and not fnmatch.fnmatch(base.name, collector.name_pattern)
+    )
+    if matches_pattern:
+        collector.entries.append(_entry_for(root, base))
+    return False
+
+
 def _collect_entries(
     root: KnowledgeRoot,
     base: Path,
@@ -154,16 +179,10 @@ def _collect_entries(
     levels down and names the directories at each visited level.
     """
     if base.is_file():
-        if not collector.try_visit():
-            return True
-        matches_pattern = not (
-            collector.files_only
-            and collector.name_pattern is not None
-            and not fnmatch.fnmatch(base.name, collector.name_pattern)
-        )
-        if matches_pattern:
-            collector.entries.append(_entry_for(root, base))
+        return _collect_single_file(root, base, collector=collector)
+    if is_sensitive_read(base / "x", root.path, external=True):
         return False
+    sensitive = SensitiveWalkFilter(root.path, external=True)
     try:
         for current_root, dir_names, file_names in os.walk(base, followlinks=False):
             current_path = Path(current_root)
@@ -173,10 +192,13 @@ def _collect_entries(
                 current_path,
                 dir_names,
                 collector=collector,
+                sensitive=sensitive,
             )
             if visit_budget_exhausted:
                 return True
-            if _append_files(root, current_path, file_names, collector=collector):
+            if _append_files(
+                root, current_path, file_names, collector=collector, sensitive=sensitive
+            ):
                 return True
             if not collector.files_only:
                 for name in kept_dirs:
@@ -204,6 +226,7 @@ def _append_files(
     file_names: list[str],
     *,
     collector: _EntryCollector,
+    sensitive: SensitiveWalkFilter,
 ) -> bool:
     """Append safe files from one directory; report an exhausted entry cap."""
     for name in sorted(file_names, key=str.lower):
@@ -221,7 +244,7 @@ def _append_files(
             resolved = root.guard.ensure_within_root(candidate)
         except ToolExecutionFailure:
             continue
-        if not resolved.is_file():
+        if not resolved.is_file() or not sensitive.allows(resolved):
             continue
         if collector.full:
             return True
@@ -235,6 +258,7 @@ def _kept_dir_names(
     dir_names: list[str],
     *,
     collector: _EntryCollector,
+    sensitive: SensitiveWalkFilter,
 ) -> tuple[list[str], bool]:
     kept: list[str] = []
     for name in sorted(dir_names, key=str.lower):
@@ -242,12 +266,16 @@ def _kept_dir_names(
             return kept, True
         if name in SEARCH_IGNORE_DIRS:
             continue
+        if is_sensitive_file_parts([name, "x"], external=True):
+            continue
         candidate = current_path / name
         if candidate.is_symlink():
             continue
         try:
-            root.guard.ensure_within_root(candidate)
+            resolved = root.guard.ensure_within_root(candidate)
         except ToolExecutionFailure:
+            continue
+        if not sensitive.allows_dir(resolved):
             continue
         kept.append(name)
     return kept, False

@@ -19,6 +19,7 @@ const {
   MAX_PENDING_INPUT_BYTES,
   MAX_WORK_RECORD_BYTES,
   RUNTIME_STORE_SCHEMA_VERSION,
+  SUMMARY_KEYS,
   cloneJson,
   createIndexDocument,
   normalizeAttempt,
@@ -46,6 +47,14 @@ const MAX_CACHED_INPUT_BYTES = 64 * 1024 * 1024;
 const MAX_CACHED_RECORDS = 8;
 const IMMUTABLE_FIELDS = ['work_id', 'turn_id', 'idempotency_key', 'submission_sequence',
   'project_id', 'session_id', 'purpose', 'created_at'];
+function summariesEqual(left, right) {
+  if (!left || !right) return false;
+  for (let i = 0; i < SUMMARY_KEYS.length; i += 1) {
+    const key = SUMMARY_KEYS[i];
+    if (left[key] !== right[key]) return false;
+  }
+  return true;
+}
 function createId(prefix) {
   return `${prefix}_${crypto.randomUUID()}`;
 }
@@ -78,6 +87,7 @@ class RuntimeStore {
     this.records = new Map();
     this.recordFiles = new Set();
     this.index = createIndexDocument();
+    this.loadMetrics = null;
     this._load();
   }
   getStatus() {
@@ -351,13 +361,13 @@ class RuntimeStore {
     try { this.logger?.('ERROR', 'runtime_store.read_only', { reason, error: error?.message || null, error_code: error?.code || null }); }
     catch (_error) { /* Diagnostics must not hide the original failure. */ }
   }
-  _readDocument(filePath, maxBytes = MAX_INDEX_BYTES) {
-    try { return this.io.readJson(filePath, { maxBytes }); } catch (error) {
+  _readDocument(filePath, maxBytes = MAX_INDEX_BYTES, options = null) {
+    try { return this.io.readJson(filePath, options ? { maxBytes, ...options } : { maxBytes }); } catch (error) {
       return { status: 'corrupt', error };
     }
   }
-  _readRecordFile(workId) {
-    const read = this._readDocument(this._workPath(workId), MAX_WORK_RECORD_BYTES);
+  _readRecordFile(workId, options = null) {
+    const read = this._readDocument(this._workPath(workId), MAX_WORK_RECORD_BYTES, options);
     if (read.status !== 'ok') return { ok: false, reason: 'work_record_unreadable', error: read.error };
     const checked = validateWorkRecord(read.value);
     if (!checked.ok) return checked;
@@ -393,47 +403,108 @@ class RuntimeStore {
     }
   }
   _load(pauseUnfinished = true) {
+    const loadStartedAt = performance.now();
+    let listMs = 0;
+    let readMs = 0;
+    let validateMs = 0;
+    let reconcileMs = 0;
+    let pauseUnfinishedMs = 0;
+    let bodyReads = 0;
+    let indexedCount = 0;
+    const finishMetrics = () => {
+      const totalMs = Math.max(Math.round(performance.now() - loadStartedAt), 0);
+      const listR = Math.round(listMs);
+      const readR = Math.round(readMs);
+      const valR = Math.round(validateMs);
+      const recR = Math.round(reconcileMs);
+      const pauseR = Math.round(pauseUnfinishedMs);
+      this.loadMetrics = Object.freeze({
+        records: this.recordFiles.size,
+        indexed: indexedCount,
+        bodyReads,
+        totalMs,
+        listMs: listR,
+        readMs: readR,
+        validateMs: valR,
+        reconcileMs: recR,
+        pauseUnfinishedMs: pauseR,
+        unattributedMs: Math.max(totalMs - (listR + readR + valR + recR + pauseR), 0),
+        readOnly: this.readOnly,
+        ...(this.reason ? { reason: this.reason } : {}),
+      });
+    };
+    const failReadOnly = (reason, error = null) => {
+      const out = this._setReadOnly(reason, error);
+      finishMetrics();
+      return out;
+    };
     const pruneRead = readPruneJournal(this);
-    if (!pruneRead.ok) return this._setReadOnly(pruneRead.reason, pruneRead.error);
+    if (!pruneRead.ok) return failReadOnly(pruneRead.reason, pruneRead.error);
     const pruneJournal = pruneRead.journal;
     const prunedSet = pruneJournal ? new Set(pruneJournal.work_ids) : null;
     const journalRead = this._readDocument(this.journalPath, MAX_WORK_RECORD_BYTES + 64 * 1024);
     let journal = null;
-    if (journalRead.status === 'corrupt') return this._setReadOnly('journal_unreadable', journalRead.error);
+    if (journalRead.status === 'corrupt') return failReadOnly('journal_unreadable', journalRead.error);
     if (journalRead.status === 'ok') {
       const checked = validateJournal(journalRead.value);
-      if (!checked.ok) return this._setReadOnly(checked.reason);
+      if (!checked.ok) return failReadOnly(checked.reason);
       journal = checked.journal;
     }
     const indexRead = this._readDocument(this.indexPath, MAX_INDEX_BYTES);
-    if (indexRead.status === 'corrupt') return this._setReadOnly('index_unreadable', indexRead.error);
+    if (indexRead.status === 'corrupt') return failReadOnly('index_unreadable', indexRead.error);
     const loadedIndex = indexRead.status === 'ok' ? validateIndexDocument(indexRead.value) : null;
-    if (loadedIndex && !loadedIndex.ok) return this._setReadOnly(loadedIndex.reason);
+    if (loadedIndex && !loadedIndex.ok) return failReadOnly(loadedIndex.reason);
+    const listStartedAt = performance.now();
     let files;
     try { files = this.io.listJson(this.workDirectory); } catch (error) {
-      return this._setReadOnly('work_directory_unreadable', error);
+      listMs += performance.now() - listStartedAt;
+      return failReadOnly('work_directory_unreadable', error);
     }
-    if (files.length > 100_000) return this._setReadOnly('work_record_capacity');
+    listMs += performance.now() - listStartedAt;
+    if (files.length > 100_000) return failReadOnly('work_record_capacity');
     for (const filePath of files) {
       const basename = path.basename(filePath);
       const workId = basename.endsWith('.json') ? basename.slice(0, -5) : '';
       if (!validId(workId) || basename !== `${workId}.json`) {
-        return this._setReadOnly('work_record_filename_mismatch');
+        return failReadOnly('work_record_filename_mismatch');
       }
-      if (this.recordFiles.has(workId)) return this._setReadOnly('duplicate_work_id');
+      if (this.recordFiles.has(workId)) return failReadOnly('duplicate_work_id');
       this.recordFiles.add(workId);
     }
 
     const baseSummaries = loadedIndex?.document.summaries || [];
+    indexedCount = baseSummaries.length;
+    const baseSummaryById = new Map();
+    for (const entry of baseSummaries) {
+      if (baseSummaryById.has(entry.work_id)) return failReadOnly('duplicate_work_id');
+      baseSummaryById.set(entry.work_id, entry);
+    }
     const reconstructedSummaries = [];
     let existingJournalRecord = null;
+    const canVerifyBatchDir = typeof this.io.snapshotDirectoryIdentity === 'function'
+      && typeof this.io.verifyDirectoryIdentity === 'function';
+    const dirSnapshot = canVerifyBatchDir ? this.io.snapshotDirectoryIdentity(this.workDirectory) : null;
+    if (canVerifyBatchDir && !dirSnapshot) return failReadOnly('work_directory_unreadable');
+    const batchReadOptions = dirSnapshot && !dirSnapshot.missing ? { skipRealpath: true } : null;
+    const readAndValidateBody = (workId) => {
+      const tRead = performance.now();
+      const read = this._readDocument(this._workPath(workId), MAX_WORK_RECORD_BYTES, batchReadOptions);
+      readMs += performance.now() - tRead;
+      bodyReads += 1;
+      if (read.status !== 'ok') return { ok: false, reason: 'work_record_unreadable', error: read.error };
+      const tVal = performance.now();
+      const checked = validateWorkRecord(read.value);
+      validateMs += performance.now() - tVal;
+      if (!checked.ok) return checked;
+      if (checked.record.work_id !== workId) return { ok: false, reason: 'work_record_filename_mismatch' };
+      return checked;
+    };
     if (loadedIndex?.ok) {
-      const indexedIds = new Set(baseSummaries.map((entry) => entry.work_id));
-      const allIds = new Set([...indexedIds, ...this.recordFiles]);
+      const allIds = new Set([...baseSummaryById.keys(), ...this.recordFiles]);
       for (const workId of allIds) {
         if (workId !== journal?.work_id && !prunedSet?.has(workId)
-          && (indexedIds.has(workId) !== this.recordFiles.has(workId))) {
-          return this._setReadOnly('index_record_mismatch');
+          && (baseSummaryById.has(workId) !== this.recordFiles.has(workId))) {
+          return failReadOnly('index_record_mismatch');
         }
       }
       // Validate every body before any repair write, but retain only a bounded
@@ -443,12 +514,14 @@ class RuntimeStore {
         mustLoad.push(journal.work_id);
       }
       for (const workId of new Set(mustLoad)) {
-        const checked = this._readRecordFile(workId);
-        if (!checked.ok) return this._setReadOnly(checked.reason, checked.error);
-        const summary = baseSummaries.find((entry) => entry.work_id === workId);
-        if (workId !== journal?.work_id
-          && stableJson(workSummary(checked.record)) !== stableJson(summary)) {
-          return this._setReadOnly('index_record_mismatch');
+        const checked = readAndValidateBody(workId);
+        if (!checked.ok) return failReadOnly(checked.reason, checked.error);
+        const tVal = performance.now();
+        const summary = baseSummaryById.get(workId);
+        const matches = workId === journal?.work_id || summariesEqual(workSummary(checked.record), summary);
+        validateMs += performance.now() - tVal;
+        if (!matches) {
+          return failReadOnly('index_record_mismatch');
         }
         if (workId === journal?.work_id) existingJournalRecord = checked.record;
         this._rememberRecord(checked.record);
@@ -456,8 +529,8 @@ class RuntimeStore {
     } else {
       for (const workId of this.recordFiles) {
         if (prunedSet?.has(workId)) continue;
-        const checked = this._readRecordFile(workId);
-        if (!checked.ok) return this._setReadOnly(checked.reason, checked.error);
+        const checked = readAndValidateBody(workId);
+        if (!checked.ok) return failReadOnly(checked.reason, checked.error);
         reconstructedSummaries.push(workSummary(checked.record));
         if (workId === journal?.work_id) existingJournalRecord = checked.record;
         this._rememberRecord(checked.record);
@@ -466,17 +539,22 @@ class RuntimeStore {
       if (new Set(recordValues.map((entry) => entry.turn_id)).size !== recordValues.length
         || new Set(recordValues.map((entry) => entry.idempotency_key)).size !== recordValues.length
         || new Set(recordValues.map((entry) => entry.submission_sequence)).size !== recordValues.length) {
-        return this._setReadOnly('duplicate_work_identity');
+        return failReadOnly('duplicate_work_identity');
       }
     }
+    if (batchReadOptions && !this.io.verifyDirectoryIdentity(dirSnapshot)) {
+      return failReadOnly('work_directory_unreadable');
+    }
+    const reconcileStartedAt = performance.now();
     if (journal) {
       const existing = existingJournalRecord;
-      const indexed = loadedIndex?.document.summaries.find((entry) => entry.work_id === journal.work_id);
+      const indexed = baseSummaryById.get(journal.work_id);
       for (const prior of [existing, indexed].filter(Boolean)) {
         if (IMMUTABLE_FIELDS.some(key => prior[key] !== journal.record[key])
           || (prior.submission_hash && prior.submission_hash !== journal.record.submission_hash
             && !isPendingInputRevision(prior, journal.record))) {
-          return this._setReadOnly('journal_immutable_identity_conflict');
+          reconcileMs += performance.now() - reconcileStartedAt;
+          return failReadOnly('journal_immutable_identity_conflict');
         }
       }
       const alreadySettled = existing && stableJson(existing) === stableJson(journal.record)
@@ -484,11 +562,13 @@ class RuntimeStore {
         && loadedIndex.document.revision >= journal.index_revision;
       if (!alreadySettled) {
         if (existing && existing.revision > journal.record.revision) {
-          return this._setReadOnly('stale_journal_conflict');
+          reconcileMs += performance.now() - reconcileStartedAt;
+          return failReadOnly('stale_journal_conflict');
         }
         if (existing && existing.revision === journal.record.revision
           && stableJson(existing) !== stableJson(journal.record)) {
-          return this._setReadOnly('journal_record_conflict');
+          reconcileMs += performance.now() - reconcileStartedAt;
+          return failReadOnly('journal_record_conflict');
         }
         const identitySummaries = loadedIndex?.ok
           ? baseSummaries : reconstructedSummaries;
@@ -496,15 +576,22 @@ class RuntimeStore {
           && (summary.turn_id === journal.record.turn_id
             || summary.idempotency_key === journal.record.idempotency_key
             || summary.submission_sequence === journal.record.submission_sequence))) {
-          return this._setReadOnly('journal_identity_conflict');
+          reconcileMs += performance.now() - reconcileStartedAt;
+          return failReadOnly('journal_identity_conflict');
         }
         const repaired = this._repairRecord(journal.record, 'transition_repaired', journal.record.status);
-        if (!repaired) return this._setReadOnly('journal_revision_exhausted');
+        if (!repaired) {
+          reconcileMs += performance.now() - reconcileStartedAt;
+          return failReadOnly('journal_revision_exhausted');
+        }
         const repairJournal = { ...journal, record: repaired, summary: workSummary(repaired),
           index_revision: Math.max(journal.index_revision,
             (loadedIndex?.document.revision || 0) + 1) };
         const checkedRepairJournal = validateJournal(repairJournal);
-        if (!checkedRepairJournal.ok) return this._setReadOnly(checkedRepairJournal.reason);
+        if (!checkedRepairJournal.ok) {
+          reconcileMs += performance.now() - reconcileStartedAt;
+          return failReadOnly(checkedRepairJournal.reason);
+        }
         journal = checkedRepairJournal.journal;
         try {
           // Persist the exact repair target first. Every later crash boundary
@@ -512,7 +599,10 @@ class RuntimeStore {
           this.io.writeJsonAtomic(this.journalPath, journal);
           this.io.writeJsonAtomic(this._workPath(repaired.work_id), repaired);
         }
-        catch (error) { return this._setReadOnly('journal_repair_failed', error); }
+        catch (error) {
+          reconcileMs += performance.now() - reconcileStartedAt;
+          return failReadOnly('journal_repair_failed', error);
+        }
         this.recordFiles.add(repaired.work_id);
         this._rememberRecord(repaired);
       }
@@ -529,7 +619,10 @@ class RuntimeStore {
       Math.max(loadedIndex?.document.revision || 0, journal?.index_revision || 0, pruneJournal?.index_revision || 0),
       loadedIndex?.document.next_submission_sequence || null);
     const checkedExpected = validateIndexDocument(expected);
-    if (!checkedExpected.ok) return this._setReadOnly(checkedExpected.reason);
+    if (!checkedExpected.ok) {
+      reconcileMs += performance.now() - reconcileStartedAt;
+      return failReadOnly(checkedExpected.reason);
+    }
     const reconstructedIndex = checkedExpected.document;
     const capacityReason = pendingCapacityReason(reconstructedIndex.pending);
     const recoverablePendingCapacity = capacityReason && reconstructedIndex.summaries
@@ -538,20 +631,32 @@ class RuntimeStore {
         const checked = this._readRecordFile(summary.work_id);
         return checked.ok && ['pending', 'paused'].includes(checked.record.status);
       });
-    if (capacityReason && !recoverablePendingCapacity) return this._setReadOnly(capacityReason);
+    if (capacityReason && !recoverablePendingCapacity) {
+      reconcileMs += performance.now() - reconcileStartedAt;
+      return failReadOnly(capacityReason);
+    }
     try {
       if (indexRead.status === 'missing' || journal || pruneJournal) {
         this.io.writeJsonAtomic(this.indexPath, reconstructedIndex);
       }
       if (pruneJournal) removeWorkFilesBestEffort(this, pruneJournal.work_ids);
-    } catch (error) { return this._setReadOnly('index_repair_failed', error); }
+    } catch (error) {
+      reconcileMs += performance.now() - reconcileStartedAt;
+      return failReadOnly('index_repair_failed', error);
+    }
     this.index = reconstructedIndex;
     if (journal) this._removeJournalBestEffort(); // Committed state is published; a stuck journal is cleanup only.
     if (pruneJournal) removePruneJournalBestEffort(this);
     for (const [workId, record] of this.records) {
       if (TERMINAL.has(record.status)) this.records.delete(workId);
     }
-    if (pauseUnfinished) this._pauseUnfinishedAfterRestart();
+    reconcileMs += performance.now() - reconcileStartedAt;
+    if (pauseUnfinished) {
+      const pauseStartedAt = performance.now();
+      this._pauseUnfinishedAfterRestart();
+      pauseUnfinishedMs += performance.now() - pauseStartedAt;
+    }
+    finishMetrics();
   }
   _repairRecord(record, kind, previousStatus) {
     if (record.recovery?.kind === kind) return record;

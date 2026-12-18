@@ -27,7 +27,7 @@ test('H20: the owner whose own device was revoked sees Get back in as the owner 
   assert.match(h.q('[data-team-joined]').textContent, /get back in from this PC/i);
   h.click('[data-team-action="recover"]');
   await flush();
-  h.click('[data-team-action="confirm-recover"]');
+  h.modal('[data-step-modal-action="confirm-recover"]').click();
   await flush();
   assert.deepEqual(h.sent('hostRecover').map((c) => c.payload), [{ display_name: 'Olive Owner', label: 'Desk' }]);
   h.click('[data-team-joined] [data-team-action="remove-team"]');

@@ -201,7 +201,7 @@
   max-block-size: var(--settings-max-block, none);
   overflow-y: auto;
   padding: var(--space-2) 0;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
   background: var(--surface-popover-background);
   box-shadow: var(--shadow-elevation-2);

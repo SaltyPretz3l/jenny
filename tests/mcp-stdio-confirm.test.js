@@ -78,3 +78,18 @@ test('JB-023 review: blank letters, combining marks and a literal backslash-u ar
   const line = shown[0].options.detail.split('\n')[0];
   assert.equal(line, 'node server\\u{3164}.js x\\u{2800}y a\\u{34F}b p\\u{FE0F}q C:\\tools lit\\\\u{A}');
 });
+
+test('JB-099: combined inspect + readiness confirmation shows both exact commands in one dialog', async () => {
+  const { shown, dialogImpl } = dialogAnswering(0);
+  const ok = await createMcpStdioConfirm({ dialogImpl })({
+    name: 'rea',
+    command: 'npx',
+    args: ['-y', 'rea-agents', 'mcp'],
+    readinessCommand: 'node',
+    readinessArgs: ['npx-cli.js', '-y', 'rea-agents', 'mcp', 'doctor', '--json'],
+    env: { FOO: 'bar' },
+  });
+  assert.equal(ok, true);
+  assert.equal(shown.length, 1);
+  assert.match(shown[0].options.detail, /^npx -y rea-agents mcp\nnode npx-cli\.js -y rea-agents mcp doctor --json\nFOO=bar\n/);
+});

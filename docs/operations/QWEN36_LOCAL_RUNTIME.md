@@ -1,6 +1,6 @@
 ---
 kind: operations-doc
-last_reviewed: 2026-10-03
+last_reviewed: 2026-12-16
 status: active
 ---
 
@@ -94,8 +94,9 @@ wiring lives in:
 - `services/backend/managed-sidecar-config.js` — forwards
   `config.api_url` for `openai-compatible` from persisted settings.
 - `services/shell-config-state.js` — persists `localEngines.openaiCompatible`.
-- `services/shell-config-service.js` — exposes
-  `getLocalEngines()` / `updateLocalEngineOpenAICompatible(patch)`.
+- `services/shell-config-local-engine-actions.js` (mixed onto
+  `ShellConfigService` in `services/shell-config-service.js`) — exposes
+  `getLocalEngines()` / `saveSetupEndpoint({ engineType, port, apiUrl })`.
 
 ### Option 1 — default port
 
@@ -136,11 +137,13 @@ can still route through Ollama by model name.
 
 ### Option 2 — custom port or remote host
 
-Persist an explicit URL via the shell-config service:
+Persist an explicit URL via the shell-config service (`saveSetupEndpoint` in
+`services/shell-config-local-engine-actions.js`):
 
 ```js
 // In an electron console or a one-off node script:
-service.updateLocalEngineOpenAICompatible({
+service.saveSetupEndpoint({
+  engineType: 'openai-compatible',
   port: 9100,
   apiUrl: 'http://127.0.0.1:9100/v1',
 });

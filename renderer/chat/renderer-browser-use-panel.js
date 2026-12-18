@@ -352,12 +352,13 @@
 
     // Opens beside the chat without taking the keyboard. It takes the column from the
     // Artifacts list, which is often just left open, but never from a panel opened for something else.
+    // userAsked: true tells Chat's right drawer to open the Browser view rather than parking it as a rail badge.
     function openQuietly(sessionId) {
       if (sessionId !== focusedSession() || closedByUser.has(sessionId)) return;
       const showing = panelEl.classList?.contains('hidden') === false;
       if (showing && panelEl.dataset.artifactReviewMode !== 'artifact') return;
       if (showing) restoreArtifacts.add(sessionId);
-      open({ focus: false });
+      open({ focus: false, userAsked: true });
     }
 
     function maybeReopen(sessionId) {

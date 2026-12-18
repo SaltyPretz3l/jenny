@@ -44,7 +44,7 @@ def test_the_fixture_covers_every_entry_of_every_list() -> None:
     names = {str(entry["name"]).lower() for entry in _FIXTURE["basenames"]}
     directories = {str(entry["directory"]).lower() for entry in _FIXTURE["directories"]}
     assert set(_LIST["directory_names"]) | set(_LIST["profile_directory_names"]) <= directories
-    assert set(_LIST["exact_names"]) <= names
+    assert set(_LIST["exact_names"]) | set(_LIST["allowed_exact_names"]) <= names
     for glob in [*_LIST["basename_globs"], *_LIST["broad_basename_globs"]]:
         assert any(fnmatch.fnmatchcase(name, glob) for name in names), glob
 
@@ -147,12 +147,17 @@ def test_a_list_that_is_not_an_array_of_lower_case_names_fails_closed(
     _assert_fails_closed(_matcher_for(tmp_path, {**_LIST, **override}))
 
 
-def test_the_two_optional_lists_may_be_empty(tmp_path: Path) -> None:
-    empty: dict[str, object] = {"profile_directory_names": [], "broad_basename_globs": []}
+def test_the_optional_lists_may_be_empty(tmp_path: Path) -> None:
+    empty: dict[str, object] = {
+        "profile_directory_names": [],
+        "broad_basename_globs": [],
+        "allowed_exact_names": [],
+    }
     matcher = _matcher_for(tmp_path, {**_LIST, **empty})
     assert matcher.is_sensitive_basename("notes.txt") is False
     assert matcher.is_sensitive_basename_broad("my-secret.txt") is False
     assert matcher.is_sensitive_basename_broad(".env") is True
+    assert matcher.is_sensitive_basename(".env.example") is True
     assert matcher.is_sensitive_profile_directory_name(".config") is False
     assert matcher.is_sensitive_profile_directory_name(".ssh") is True
 

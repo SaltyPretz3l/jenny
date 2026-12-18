@@ -442,58 +442,45 @@ test('filterDeletedArtifacts is a no-op with no deletions and tolerates malforme
   assert.deepEqual(filterDeletedArtifacts(null, ['session-1::artifact-a'], 'session-1'), []);
 });
 
-test('file-write tool results carry the structured diff and target path for the panel', () => {
-  const diff = {
-    path: 'workspace/hellodemo.md',
-    status: 'created',
-    additions: 9,
-    deletions: 0,
-    truncated: false,
-    hunks: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 1, lines: ['+# Hello Demo!'] }],
-  };
+test('file writes and plain tool results stay in the chat, not the artifact panel', () => {
+  const result = (callId, toolName, outputText, metadata) => ({
+    id: `tool-result-${callId}`,
+    role: 'tool',
+    kind: 'tool_result',
+    timestamp: '2026-05-16T12:00:01.000Z',
+    tool_result: { call_id: callId, tool_name: toolName, summary: toolName, output_text: outputText, is_error: false, ...(metadata ? { metadata } : {}) },
+  });
+  const diff = { path: 'workspace/hellodemo.md', status: 'created', additions: 1, deletions: 0, truncated: false, hunks: [] };
+  const artifacts = buildArtifactsFromMessages([
+    result('call-write', 'write_file', 'Wrote 275 bytes to workspace/hellodemo.md', { path: 'workspace/hellodemo.md', diff }),
+    result('call-read', 'read_file', 'path: notes.md\n\n# Notes'),
+    result('call-run', 'run_command', 'listing'),
+    result('call-json', 'search', '{"matches":[]}'),
+  ], { sessionId: 'session-1' });
+
+  assert.deepEqual(artifacts, []);
+});
+
+test('a tool result carrying a Mermaid diagram keeps its panel entry', () => {
   const artifacts = buildArtifactsFromMessages([
     {
-      id: 'tool-result-write',
+      id: 'tool-result-diagram',
       role: 'tool',
       kind: 'tool_result',
       timestamp: '2026-05-16T12:00:01.000Z',
       tool_result: {
-        call_id: 'call-write',
-        tool_name: 'write_file',
-        summary: 'Write workspace/hellodemo.md',
-        output_text: 'Wrote 275 bytes to workspace/hellodemo.md',
+        call_id: 'call-diagram',
+        tool_name: 'run_command',
+        summary: 'Draw flow',
+        output_text: '{"mermaid":"flowchart TD\\n  A --> B"}',
         is_error: false,
-        metadata: { path: 'workspace/hellodemo.md', bytes_written: 275, diff },
       },
     },
   ], { sessionId: 'session-1' });
 
   assert.equal(artifacts.length, 1);
   assert.equal(artifacts[0].sourceKind, 'tool_result');
-  assert.deepEqual(artifacts[0].diff, diff);
-  assert.equal(artifacts[0].filePath, 'workspace/hellodemo.md');
-});
-
-test('tool results without file metadata project a null diff and empty path', () => {
-  const artifacts = buildArtifactsFromMessages([
-    {
-      id: 'tool-result-plain',
-      role: 'tool',
-      kind: 'tool_result',
-      timestamp: '2026-05-16T12:00:01.000Z',
-      tool_result: {
-        call_id: 'call-plain',
-        tool_name: 'run_command',
-        summary: 'Run dir',
-        output_text: 'listing',
-        is_error: false,
-      },
-    },
-  ], { sessionId: 'session-1' });
-
-  assert.equal(artifacts.length, 1);
-  assert.equal(artifacts[0].diff, null);
-  assert.equal(artifacts[0].filePath, '');
+  assert.equal(artifacts[0].tool.callId, 'call-diagram');
 });
 
 /* ── 2026-10-31 session review: a revised artifact keeps one card ── */

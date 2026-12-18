@@ -112,7 +112,7 @@ function registerAuxiliaryIpcHandlers({
   registerEngineSettingsIpcHandlers(ipcMainLike, {
     backendService, shellConfigService, offlineIntelligenceService, processRef, log, ipcAuthorization,
   });
-  registerUiSettingsIpcHandlers(ipcMainLike, { shellConfigService, ipcAuthorization });
+  registerUiSettingsIpcHandlers(ipcMainLike, { shellConfigService, log, ipcAuthorization });
   registerTuningIpcHandlers(ipcMainLike, {
     backendService, shellConfigService, modelTuningService, engineTuningService, log, ipcAuthorization,
   });

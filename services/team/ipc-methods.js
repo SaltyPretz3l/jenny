@@ -311,6 +311,7 @@ const METHODS = Object.freeze({
   // Row 223 Phase 3: a project's sub-channel, and "Continue in Project Chat" (services/team/chat-collab.js).
   chatPsubCreate: { fields: { ...PROJECT, name: wireText(1, 160), topic: wireText(0, 1000) }, optional: ['topic'] },
   chatPromote: { fields: { ...PROJECT, channel_id: projectChannelId, root_id: isMessageId, title: promoteTitle, note: promoteNote } },
+  chatAskJenny: { fields: { ...CHANNEL, message_id: isMessageId } },
   // Slice 2c renderer: chat attachments (services/team/chat-attachments.js).
   chatUpload: { fields: { ...CHANNEL, upload_id: uploadId, name: fileName, type: fileType, bytes: isByteContainer }, optional: ['type'] },
   chatUploadCancel: { fields: { ...TEAM, upload_id: uploadId } },
@@ -392,6 +393,7 @@ const METHODS = Object.freeze({
   conversationMessageEdit: { fields: { ...ROOM, message_id: messageRef, text: messageText } },
   conversationMessageDelete: { fields: { ...ROOM, message_id: messageRef } },
   conversationMessageReact: { fields: { ...ROOM, message_id: messageRef, key: reactionKey, on: boolean } },
+  conversationMessageAskJenny: { fields: { ...ROOM, message_id: messageRef } },
   conversationTyping: { fields: { ...ROOM } },
   conversationQueueEdit: { fields: { ...ROOM, queue_id: queueId, prompt: messageText } },
   conversationQueueRemove: { fields: { ...ROOM, queue_id: queueId } },

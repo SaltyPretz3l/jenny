@@ -2,27 +2,47 @@
 
 .toast-viewport {
   position: fixed;
-  top: calc(var(--titlebar-height) + var(--space-8));
-  inset-inline-end: var(--space-10);
+  top: auto;
+  bottom: var(--toast-inset-bottom, var(--space-8));
+  inset-inline-end: var(--toast-inset-end, var(--space-8));
   z-index: var(--z-toast);
   display: grid;
   justify-items: end;
-  gap: var(--space-4);
-  width: min(380px, calc(100vw - var(--space-16)));
+  gap: var(--space-3);
+  width: min(320px, calc(100vw - var(--space-16)));
   pointer-events: none;
 }
 
-/* A live browser page paints above everything, so a toast waits beside it, not on it. */
-:root:has(.artifact-review-panel[data-artifact-review-mode="browser"]:not(.hidden)) .toast-viewport {
-  inset-inline-end: calc(420px + var(--space-10));
+/* Chat view (TOASTS_BOTTOM_RIGHT_SPEC D3 B): clear the permanent 38 px right
+ * icon rail horizontally and lift above the composer row vertically. The toast
+ * controller measures live composer and Browser-drawer geometry into
+ * --toast-inset-bottom and --toast-inset-end; these values are the fallbacks. */
+:root[data-active-view="chat"] .toast-viewport {
+  bottom: var(--toast-inset-bottom, 124px);
+  inset-inline-end: var(--toast-inset-end, calc(var(--chat-rail-width, 38px) + var(--space-6)));
 }
 
-/* Split view (gate §C/D14, 2026-09-26): with two panes the stack starts below
- * pane 1's header row, so a sticky toast never covers its close button. The
- * toast controller measures that row into --toast-split-top on each render;
- * the constant is the fallback. Other views (IDE, Settings) keep the default. */
-:root[data-active-view="chat"]:has(#chatView[data-pane-count="2"]) .toast-viewport {
-  top: var(--toast-split-top, calc(var(--titlebar-height) + var(--space-8) + 32px));
+/* Team view (JB-097): lift above the Team composer and approval dock; live
+ * geometry overrides --toast-inset-bottom through renderer-toast-insets.js. */
+:root[data-active-view="team"] .toast-viewport {
+  bottom: var(--toast-inset-bottom, 124px);
+  inset-inline-end: var(--space-8);
+}
+
+/* Workspace (IDE): lift above the open chat dock's composer and approval dock
+ * via live --toast-inset-bottom (renderer-toast-utils.js), falling back to
+ * clearing .ide-statusbar along the bottom edge when chat is closed. */
+:root[data-active-view="ide"] .toast-viewport {
+  bottom: var(--toast-inset-bottom, calc(26px + var(--space-6)));
+  inset-inline-end: var(--space-8);
+}
+
+/* Board view: lift above the open personal or team chat composer and approval
+ * dock via live --toast-inset-bottom (renderer-toast-utils.js), falling back
+ * to the standard corner inset when the chat column is closed. */
+:root[data-active-view="board"] .toast-viewport {
+  bottom: var(--toast-inset-bottom, var(--space-8));
+  inset-inline-end: var(--space-8);
 }
 
 .toast-viewport:empty {
@@ -38,25 +58,32 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: start;
-  gap: var(--space-4);
+  gap: var(--space-3);
   width: fit-content;
   min-width: 240px;
   max-width: 100%;
-  padding-block: var(--space-5);
-  padding-inline-start: var(--space-6);
-  padding-inline-end: var(--space-5);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  padding-block: var(--space-4);
+  padding-inline-start: var(--space-5);
+  padding-inline-end: var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-base);
   background: var(--surface-toast-background);
-  box-shadow: var(--shadow-elevated);
+  box-shadow: var(--shadow-elevation-3);
   animation: toast-in var(--motion-duration-regular) var(--motion-ease-emphasis);
+}
+
+/* Uniform column width inside the app toast stack; Team inline notices keep
+ * their own width rules (.team-copied, .team-notice .inv-toast). */
+.toast-viewport .inv-toast {
+  width: 100%;
+  min-width: 0;
 }
 
 .inv-toast__mark {
   flex: none;
-  width: 16px;
-  height: 16px;
-  margin-top: 1px;
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
   color: color-mix(in srgb, var(--state-info) 55%, var(--text-primary));
 }
 
@@ -77,8 +104,8 @@
 }
 
 .inv-toast__eyebrow {
-  margin: 0 0 var(--space-1);
-  color: color-mix(in srgb, var(--text-secondary) 75%, var(--text-primary));
+  margin: 0 0 1px;
+  color: var(--text-muted);
   font-size: var(--font-size-caption);
   font-weight: 500;
 }
@@ -86,18 +113,18 @@
 .inv-toast__message {
   margin: 0;
   color: var(--text-primary);
-  font-size: var(--font-size-body);
+  font-size: var(--font-size-footnote);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
 .inv-toast__dismiss {
   flex: none;
-  width: 26px;
-  height: 26px;
-  margin-block: -4px 0;
+  width: 22px;
+  height: 22px;
+  margin-block: -2px 0;
   margin-inline-start: 0;
-  margin-inline-end: -4px;
+  margin-inline-end: -2px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -124,8 +151,8 @@
 .inv-toast__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-6);
-  margin-top: var(--space-3);
+  gap: var(--space-5);
+  margin-top: var(--space-2);
 }
 
 .inv-toast__action {
@@ -183,26 +210,26 @@
   animation-play-state: paused;
 }
 
+/* Caps the top of the bottom-right stack (D1 A): quiet overflow count and
+ * optional Clear all action. */
 .toast-viewport__overflow {
   pointer-events: none;
   width: 100%;
   margin: 0;
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--border-subtle);
+  padding-top: 0;
+  padding-bottom: var(--space-2);
+  border-top: 0;
   color: var(--text-muted);
-  font-size: var(--font-size-footnote);
+  font-size: var(--font-size-caption);
   text-align: end;
 }
 
-/* With Clear all the line is a quiet footer: the hidden count, then the action. */
 .toast-viewport__overflow--actions {
   pointer-events: auto;
   display: flex;
   justify-content: flex-end;
   align-items: baseline;
   gap: var(--space-6);
-  padding-top: var(--space-2);
-  border-top: 0;
 }
 
 .inv-toast.toast-exiting {
@@ -213,7 +240,7 @@
 @keyframes toast-in {
   from {
     opacity: 0;
-    transform: translateY(-6px);
+    transform: translateY(6px);
   }
 
   to {
@@ -225,7 +252,7 @@
 @keyframes toast-out {
   to {
     opacity: 0;
-    transform: translateY(-6px);
+    transform: translateY(6px);
   }
 }
 
@@ -242,8 +269,11 @@
 /* With no animation to wait on, the controller removes the node synchronously
  * rather than listening for an animationend that never fires. */
 @media (prefers-reduced-motion: reduce) {
-  .inv-toast {
+  .inv-toast,
+  .inv-toast__dismiss,
+  .inv-toast__action {
     animation: none;
+    transition: none;
   }
 
   /* The countdown carries information and moves no content, so it stays;

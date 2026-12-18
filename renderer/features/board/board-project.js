@@ -81,9 +81,12 @@
       try { return String((switcher && typeof switcher.projectById === 'function' && switcher.projectById(id) || {}).name || ''); } catch (_error) { return ''; }
     }
 
+    const canOpenMenu = () => Boolean(switcher && typeof switcher.openSwitcher === 'function');
+    const openMenu = (anchorEl) => (canOpenMenu() ? switcher.openSwitcher(anchorEl) : null);
+
     // check(): reads the switcher again. It tells its listeners when the list changes, not when the Workspace
     // folder it compares the list with becomes known, which at launch can be after a Board that opened first.
-    return { start, stop, get: shown, nameOf, check: update, pick };
+    return { start, stop, get: shown, nameOf, check: update, pick, canOpenMenu, openMenu };
   }
 
   return { createProjectTracker, GENERAL_PROJECT_ID };

@@ -126,7 +126,7 @@
       case 'idle': return ['success', jt('settings.team.gpu.idle', 'Sharing. Nobody’s request is running.'), pause];
       case 'serving': {
         return ['success', servingText(sharing),
-          vm.confirm === 'share-off' ? '' : pause + act('teamShareStopNow', 'share-stop-running', jt('settings.team.gpu.stopNow', 'Stop now'), id, 'secondary', vm)];
+          pause + act('teamShareStopNow', 'share-stop-running', jt('settings.team.gpu.stopNow', 'Stop now'), id, 'secondary', vm)];
       }
       case 'finishing': return ['warning', jt('settings.team.gpu.finishing', 'Finishing a request, then sharing stops'),
         act('teamShareStopNow', 'share-stop', jt('settings.team.gpu.stopNow', 'Stop now'), id, 'secondary', vm)];
@@ -269,9 +269,48 @@
     ctx.render();
   }
 
-  function confirmHtml(label, sentence, buttons) {
-    return '<div class="team-set-confirm" role="group" aria-label="' + escapeHtml(label) + '"><p>' + escapeHtml(sentence) + '</p>'
-      + '<div class="team-set-inline">' + buttons.join('') + '</div></div>';
+  function modalSpec(vm, data, ctx, m) {
+    if (vm.confirm !== 'share-on' && vm.confirm !== 'share-off') return null;
+    const team = pickTeam(data);
+    if (!team || team.role === 'read_only') return null;
+    const sharing = sharingOf(data, team);
+    const id = team.team_id;
+    const restoreFocus = m.focusAny(['#teamShareGpu', '#teamGroup-share']);
+    if (vm.confirm === 'share-on' && vm.forceLocal !== true && !(sharing && sharing.state !== 'finishing')) {
+      const label = jt('settings.team.gpu.start', 'Start sharing');
+      return {
+        key: 'share-on',
+        tone: 'default',
+        title: label,
+        summary: jt('settings.team.gpu.notice', 'While you share, this PC sees the prompts and replies of the requests it answers, in plain text, and so does the team’s host. Jenny keeps none of them on this PC.'),
+        actions: [m.cancel('share'), m.action('share-start', label, { variant: 'primary', busyKey: 'share' })],
+        initialFocus: 'cancel',
+        canClose: () => !vm.isBusy('share'),
+        onAction: (actId) => { if (actId === 'share-start') { void setShare(ctx, id, true, true); return true; } },
+        restoreFocus,
+      };
+    }
+    if (vm.confirm === 'share-off' && sharing && sharing.state === 'serving') {
+      return {
+        key: 'share-off',
+        tone: 'default',
+        title: jt('settings.team.gpu.stopSharing', 'Stop sharing'),
+        summary: jt('settings.team.gpu.offQuestion', 'A request from the team is running on this PC. Stop sharing when it finishes, or stop it now? If you stop it now, that reply ends early and its sender can try other hardware.'),
+        actions: [
+          m.cancel('share'),
+          m.action('share-stop', jt('settings.team.gpu.stopNow', 'Stop now'), { variant: 'danger', busyKey: 'share' }),
+          m.action('share-after', jt('settings.team.gpu.stopAfter', 'Stop after it'), { variant: 'primary', busyKey: 'share' }),
+        ],
+        initialFocus: 'cancel',
+        canClose: () => !vm.isBusy('share'),
+        onAction: (actId) => {
+          if (actId === 'share-after') { void share(ctx, 'shareSet', { team_id: id, on: false }, { refocus: true }); return true; }
+          if (actId === 'share-stop') { void share(ctx, 'shareStop', { team_id: id }, { refocus: true }); return true; }
+        },
+        restoreFocus,
+      };
+    }
+    return null;
   }
 
   function shareGroup(vm, data) {
@@ -282,7 +321,7 @@
     const readOnly = team.role === 'read_only';
     const id = team.team_id;
     const toggle = inv().toggleSwitch({ id: 'teamShareGpu', domId: 'teamShareGpu', bare: true, labelledBy: 'teamShareTitle', describedBy: 'teamShareHelp',
-      checked: !readOnly && (Boolean(sharing && sharing.state !== 'finishing') || vm.confirm === 'share-on'), disabled: readOnly || vm.isBusy('share') || vm.forceLocal === true,
+      checked: !readOnly && Boolean(sharing && sharing.state !== 'finishing'), disabled: readOnly || vm.isBusy('share') || vm.forceLocal === true,
       ...(vm.forceLocal === true ? { tooltip: words.forceLocalText() } : {}) });
     const picker = teams.length > 1 ? inv().selectField({ id: 'teamShareTeam', ariaLabel: jt('settings.team.gpu.pickTeam', 'Team to share with'), value: id,
       options: teams.map((t) => ({ value: t.team_id, label: words.teamName(t) })) }) : '';
@@ -290,12 +329,6 @@
       : jt('settings.team.gpu.help', 'When you are not using it, this PC’s model answers requests from people in the team. Your own chats always go first.');
     let body = inv().settingsField({ id: 'teamShareRow', variant: 'row', titleId: 'teamShareTitle', helpId: 'teamShareHelp', help, controlHtml: picker + toggle,
       label: jt('settings.team.gpu.shareWith', 'Share with {team}', { team: words.teamName(team) }) });
-    if (!readOnly && vm.confirm === 'share-on') {
-      body += confirmHtml(jt('settings.team.gpu.start', 'Start sharing'),
-        jt('settings.team.gpu.notice', 'While you share, this PC sees the prompts and replies of the requests it answers, in plain text, and so does the team’s host. Jenny keeps none of them on this PC.'),
-        [view.button(vm, 'share-start', jt('settings.team.gpu.start', 'Start sharing'), { variant: 'primary', ids: { teamId: id }, busyKey: 'share' }),
-          view.button(vm, 'share-cancel', jt('settings.team.cancel', 'Cancel'), { busyKey: 'share' })]);
-    }
     const line = sharing && !readOnly ? stateLine(vm, team, sharing) : null;
     if (line) {
       body += '<div class="team-share-state"' + (sharing.state === 'serving' ? ' data-serving' : '') + '>'
@@ -304,13 +337,6 @@
       if (OFFERING.has(sharing.state)) body += offersLine(team, sharing);
     }
     if (!readOnly) body += ollamaRow(vm, team, sharing);
-    if (sharing && !readOnly && vm.confirm === 'share-off') {
-      body += confirmHtml(jt('settings.team.gpu.stopSharing', 'Stop sharing'),
-        jt('settings.team.gpu.offQuestion', 'A request from the team is running on this PC. Stop sharing when it finishes, or stop it now? If you stop it now, that reply ends early and its sender can try other hardware.'),
-        [view.button(vm, 'share-after', jt('settings.team.gpu.stopAfter', 'Stop after it'), { variant: 'primary', ids: { teamId: id }, busyKey: 'share' }),
-          view.button(vm, 'share-stop', jt('settings.team.gpu.stopNow', 'Stop now'), { variant: 'danger', ids: { teamId: id }, busyKey: 'share' }),
-          view.button(vm, 'share-cancel', jt('settings.team.cancel', 'Cancel'), { busyKey: 'share' })]);
-    }
     return view.group('share', jt('settings.team.gpu.heading', 'Share this PC’s GPU'), { body: body + view.note(vm.errors.share) + view.note(vm.errors.ollama) });
   }
 
@@ -396,7 +422,7 @@
     if (!answer) return;
     ctx.setConfirm(ask ? 'share-on' : '');
     ctx.render();
-    focusSwitch();
+    if (!ask) focusSwitch();
   }
 
   async function share(ctx, method, payload, { refocus = false } = {}) {
@@ -449,6 +475,7 @@
     const track = target && target.closest && target.closest('[data-inv-toggle="teamShareGpu"]');
     if (track) {
       if (!track.disabled) switchClicked(ctx);
+      if (typeof event.stopPropagation === 'function') event.stopPropagation();
       ctx.render(true); // the shared toggle handler flips the switch it was given; the page draws the state
       return true;
     }
@@ -524,5 +551,5 @@
     ticker = null;
   }
 
-  return { shareGroup, ownerGroups, onClick, onChange, after, reset, get _ticking() { return ticker !== null; } };
+  return { shareGroup, ownerGroups, modalSpec, onClick, onChange, after, reset, get _ticking() { return ticker !== null; } };
 });

@@ -125,16 +125,6 @@ def _replace_texts(
             message="old_string and new_string are identical. Nothing to suggest.",
             error_code=CMP_TOOL_EXECUTION_FAILED,
         )
-    if hides_file_text(relative_path):
-        # Matching never writes, so a suggestion would test guesses about the text, and its diff
-        # would carry the old lines.
-        return failure_result(
-            message=(
-                f"{relative_path} is a credentials or key file, so Jenny does not suggest changes "
-                "to its text (sensitive_path). Describe the change to the user instead."
-            ),
-            error_code=CMP_TOOL_POLICY_DENIED,
-        )
     try:
         existing = load_existing_text_state_for_mutation(
             path=resolved,
@@ -179,6 +169,17 @@ def propose_change_tool(  # noqa: PLR0911 - one refusal per validation stage.
         workspace.ensure_scratch_dir_safe(relative_path)
     except ToolExecutionFailure as error:
         return failure_result(message=error.message, error_code=error.code)
+
+    if hides_file_text(relative_path) or hides_file_text(path):
+        # Row 214 S7: neither create nor replace suggestions store real hunks or text for a
+        # credentials or key file.
+        return failure_result(
+            message=(
+                f"{relative_path} is a credentials or key file, so Jenny does not suggest changes "
+                "to its text (sensitive_path). Describe the change to the user instead."
+            ),
+            error_code=CMP_TOOL_POLICY_DENIED,
+        )
 
     live = parse_live_context(arguments.get(LIVE_SUGGESTIONS_ARG))
     bounded = batch_refusal(live, relative_path)

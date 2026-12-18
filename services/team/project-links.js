@@ -43,8 +43,12 @@ const isGit = (value) => isPlainObject(value) && Object.keys(value).length === 2
   && (value.branch === null || (typeof value.branch === 'string' && value.branch.length > 0 && value.branch.length <= MAX_BRANCH_CHARS));
 
 // A stored link with its optional notes checked: a malformed note is dropped, the record kept.
+const { isSnapshotId } = require('./ipc-methods-changes');
+const validMark = (mark) => mark === '' || isSnapshotId(mark);
+
 function tidy(link) {
-  const { last, git, ...core } = link;
+  const { last, git, host_mark: mark, ...core } = link;
+  if (validMark(mark)) core.host_mark = mark;
   return { ...core, ...(isLast(last) ? { last: { ...last } } : {}), ...(isGit(git) ? { git: { ...git } } : {}) };
 }
 
@@ -109,7 +113,7 @@ function createProjectLinks({ userDataPath, log = () => {}, clock = Date.now }) 
    * Remembers the folder and what was sent (`base`: Map or entries of path -> a hash or { sha256, size, mtime_ms }), and
    * moves the link's time. `last` and `git`: undefined keeps the record's own, null clears it. False when it could not be kept.
    */
-  function set(teamId, projectId, { folderPath, folder, leaveOut, last, git }, base) {
+  function set(teamId, projectId, { folderPath, folder, leaveOut, last, git, hostMark }, base) {
     if (!known(teamId, projectId)) return false;
     const state = read(teamId);
     if (!state.writable) return false;
@@ -117,6 +121,7 @@ function createProjectLinks({ userDataPath, log = () => {}, clock = Date.now }) 
     const note = (given, existing, valid) => (given === undefined ? existing : given !== null && valid(given) ? given : undefined);
     const kept = { last: note(last, was?.last, isLast), git: note(git, was?.git, isGit) };
     const link = { project_id: projectId, path: folderPath, folder, leave_out: leaveOut === true, updated_at: clock(),
+      ...(validMark(hostMark) ? { host_mark: hostMark } : {}),
       ...(kept.last ? { last: { ...kept.last } } : {}), ...(kept.git ? { git: { ...kept.git } } : {}) };
     if (!isLink(link) || !writeBase(teamId, projectId, base)) return false;
     state.links.delete(projectId);

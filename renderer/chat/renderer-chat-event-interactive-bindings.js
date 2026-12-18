@@ -20,9 +20,13 @@
   // all degrade to exactly today's clipboard-only menu.
   const SPELLCHECK_SUGGESTION_LIMIT = 5;
   const SPELLCHECK_WAIT_MS = 30;
-  // The attribute is the opt-in: text-field.js emits it only for an explicit boolean,
-  // and attribute selectors match the literal attribute, not the inherited IDL property.
+  // Kept for inventory/test compatibility; bindTextFieldContextMenu matches any editable text field
+  // via EDITABLE_FIELD_SELECTOR and gates spellcheck suggestions per field and setting.
   const SPELLCHECK_FIELD_SELECTOR = 'textarea[spellcheck="true"], input[spellcheck="true"]';
+  const EDITABLE_FIELD_SELECTOR = 'textarea, input';
+  const NON_TEXT_INPUT_TYPES = new Set([
+    'hidden', 'password', 'checkbox', 'radio', 'file', 'range', 'color', 'button', 'submit', 'reset', 'image',
+  ]);
 
   function normalizeSpellcheckContext(payload, receivedAt) {
     if (!payload || typeof payload !== 'object') return { word: '', suggestions: [], at: receivedAt };
@@ -196,8 +200,8 @@
     ];
   }
 
-  // This is not buildComposerClipboardItems: image/oversize paste gating belongs only
-  // to the composer, while other opted-in text fields insert clipboard text directly.
+  // Generic text-field clipboard items; fields with data-composer-image-paste="true"
+  // try clipboard image paste first before falling back to plain text.
   function buildTextFieldClipboardItems(options) {
     const { field, doc, view } = options || {};
     const hasSelection = field.selectionStart !== field.selectionEnd;
@@ -205,6 +209,8 @@
       field.focus();
       doc.execCommand(command, false, value);
     };
+    const pasteText = () => view.navigator.clipboard.readText()
+      .then((text) => doc.execCommand('insertText', false, text));
     return [
       { label: jt('chat.interactive.cut', 'Cut'), shortcutHint: 'Ctrl+X', disabled: !hasSelection, action: () => exec('cut') },
       { label: jt('common.copy', 'Copy'), shortcutHint: 'Ctrl+C', disabled: !hasSelection, action: () => exec('copy') },
@@ -213,8 +219,10 @@
         shortcutHint: 'Ctrl+V',
         action: () => {
           field.focus();
-          return view.navigator.clipboard.readText()
-            .then((text) => doc.execCommand('insertText', false, text));
+          if (field.dataset && field.dataset.composerImagePaste === 'true') {
+            return pasteClipboardImages(field, view).then((handled) => (handled ? null : pasteText()));
+          }
+          return pasteText();
         },
       },
       { separator: true },
@@ -226,12 +234,27 @@
     ];
   }
 
-  function resolveSpellcheckField(event, { selector = SPELLCHECK_FIELD_SELECTOR } = {}) {
+  function isTextInputField(field) {
+    const tag = String(field.tagName || '').toLowerCase();
+    if (tag !== 'input') return true;
+    const type = String(field.type || (typeof field.getAttribute === 'function' ? field.getAttribute('type') : '') || 'text').toLowerCase();
+    return !NON_TEXT_INPUT_TYPES.has(type);
+  }
+
+  function isSpellcheckOptedOut(field) {
+    if (!field) return true;
+    const attr = typeof field.getAttribute === 'function' ? field.getAttribute('spellcheck') : null;
+    if (typeof attr === 'string') return attr.toLowerCase() === 'false';
+    return field.spellcheck === false;
+  }
+
+  function resolveEditableField(event, { selector = EDITABLE_FIELD_SELECTOR } = {}) {
     if (!event || !event.target || event.defaultPrevented === true
         || typeof event.target.closest !== 'function') return null;
     try {
       const field = event.target.closest(selector);
       if (!field || field.disabled === true || field.readOnly === true
+          || !isTextInputField(field)
           || typeof field.closest !== 'function'
           || field.closest('[data-ctx-menu-owner]')) return null;
       return field;
@@ -391,8 +414,7 @@
         });
     };
     const handler = (event) => {
-      if (isEnabled && isEnabled() !== true) return;
-      const field = resolveSpellcheckField(event);
+      const field = resolveEditableField(event);
       if (!field) return;
       // Never preventDefault(): only an uncancelled event reaches Blink's
       // ContextMenuController; keyboard events without coordinates use the field box.
@@ -430,6 +452,11 @@
           onActionError,
         });
       };
+      const spellcheckAllowed = (!isEnabled || isEnabled() === true) && !isSpellcheckOptedOut(field);
+      if (!spellcheckAllowed) {
+        open(null);
+        return;
+      }
       tracker.wait(clickedAt).then(open, () => open(null));
     };
     if (typeof registerListener === 'function') {
@@ -629,6 +656,7 @@
   }
 
   return {
+    EDITABLE_FIELD_SELECTOR,
     SPELLCHECK_FIELD_SELECTOR,
     SPELLCHECK_SUGGESTION_LIMIT,
     SPELLCHECK_WAIT_MS,
@@ -640,6 +668,7 @@
     buildTextFieldClipboardItems,
     createSpellcheckContextTracker,
     normalizeSpellcheckContext,
-    resolveSpellcheckField,
+    resolveEditableField,
+    resolveSpellcheckField: resolveEditableField,
   };
 });

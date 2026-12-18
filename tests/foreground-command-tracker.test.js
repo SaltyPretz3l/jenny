@@ -1,0 +1,144 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { createBackgroundJobTracker } = require('../services/main/background-job-tracker');
+const {
+  createForegroundCommandTracker,
+  FOREGROUND_JOB_PREFIX,
+  isForegroundJobId,
+} = require('../services/main/foreground-command-tracker');
+
+test('foreground command promotes after threshold, exposes live output, stops via cancelToolCall, and clears on finish', async (t) => {
+  const timers = [];
+  const bridgeEvents = [];
+  const cancelledCalls = [];
+
+  const bgTracker = createBackgroundJobTracker({
+    sendBridgeEvent: (event, payload) => bridgeEvents.push({ event, payload }),
+    nowImpl: () => 1_700_000_000_000,
+  });
+  const fgTracker = createForegroundCommandTracker({
+    onChange: (sessionIds) => bgTracker.notifyForegroundChanged(sessionIds),
+    cancelToolCall: (info) => {
+      cancelledCalls.push(info);
+      return true;
+    },
+    nowImpl: () => 1_700_000_000_000,
+    setTimeoutImpl: (cb, ms) => {
+      const entry = { cb, ms, cleared: false };
+      timers.push(entry);
+      return entry;
+    },
+    clearTimeoutImpl: (entry) => {
+      if (entry) entry.cleared = true;
+    },
+    promoteDelayMs: 4000,
+    enabledImpl: () => true,
+  });
+  bgTracker.attachForegroundTracker(fgTracker);
+  t.after(() => bgTracker.dispose());
+
+  // Background run_command is ignored by the foreground tracker.
+  assert.equal(
+    fgTracker.startCommand({
+      sessionId: 'sess_1',
+      requestId: 'stream_1',
+      toolCallId: 'call_bg',
+      toolName: 'run_command',
+      toolInput: { command: 'sleep 10', run_in_background: true },
+    }),
+    false
+  );
+
+  // Foreground run_command starts unpromoted until 4 s elapse.
+  assert.equal(
+    fgTracker.startCommand({
+      sessionId: 'sess_1',
+      requestId: 'stream_1',
+      toolCallId: 'call_fg_1',
+      toolName: 'run_command',
+      toolInput: { command: 'python -c "while True: pass"' },
+    }),
+    true
+  );
+  assert.equal(bgTracker.getState().jobs.length, 0);
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].ms, 4000);
+
+  // Append live output before promotion.
+  fgTracker.appendOutput({
+    toolCallId: 'call_fg_1',
+    lines: [{ stream: 'stdout', text: 'line 1' }],
+    partial: 'working...',
+  });
+
+  // Fire promotion timer.
+  timers[0].cb();
+  const stateAfterPromote = bgTracker.getState();
+  assert.equal(stateAfterPromote.jobs.length, 1);
+  const job = stateAfterPromote.jobs[0];
+  assert.equal(job.jobId, `${FOREGROUND_JOB_PREFIX}call_fg_1`);
+  assert.equal(isForegroundJobId(job.jobId), true);
+  assert.equal(job.foreground, true);
+  assert.equal(job.state, 'running');
+  assert.equal(job.command, 'python -c "while True: pass"');
+
+  // readOutput serves live output tail.
+  const out = bgTracker.readOutput(job.jobId);
+  assert.equal(out.ok, true);
+  assert.equal(out.live, true);
+  assert.equal(out.text, 'line 1\nworking...');
+
+  // killJob routes to cancelToolCall without touching OS PIDs.
+  const killRes = await bgTracker.killJob(job.jobId);
+  assert.equal(killRes.ok, true);
+  assert.deepEqual(cancelledCalls, [{
+    sessionId: 'sess_1',
+    toolCallId: 'call_fg_1',
+    requestId: 'stream_1',
+  }]);
+  assert.equal(bgTracker.getState().jobs[0].state, 'killing');
+
+  // finishCommand removes it completely (never enters Finished).
+  assert.equal(fgTracker.finishCommand('call_fg_1'), true);
+  assert.equal(bgTracker.getState().jobs.length, 0);
+  assert.equal(bgTracker.readOutput(job.jobId).ok, false);
+});
+
+test('foreground command tracker clears on stream end and honors kill switch', (t) => {
+  let changes = 0;
+  const disabled = createForegroundCommandTracker({
+    enabledImpl: () => false,
+    onChange: () => { changes += 1; },
+  });
+  t.after(() => disabled.dispose());
+  assert.equal(
+    disabled.startCommand({
+      sessionId: 'sess_1',
+      toolCallId: 'call_x',
+      toolName: 'python_execute',
+      toolInput: { code: 'print(1)' },
+    }),
+    false
+  );
+  assert.equal(changes, 0);
+
+  const tracker = createForegroundCommandTracker({
+    promoteDelayMs: 0,
+    enabledImpl: () => true,
+    onChange: () => { changes += 1; },
+  });
+  t.after(() => tracker.dispose());
+  tracker.startCommand({
+    sessionId: 'sess_2',
+    requestId: 'stream_2',
+    toolCallId: 'call_py',
+    toolName: 'python_execute',
+    toolInput: { code: 'import time\ntime.sleep(99)' },
+  });
+  assert.equal(tracker.listPromoted('sess_2').length, 1);
+  assert.equal(tracker.clearStream({ sessionId: 'sess_2', requestId: 'stream_2' }), 1);
+  assert.equal(tracker.listPromoted('sess_2').length, 0);
+});

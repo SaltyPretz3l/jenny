@@ -19,7 +19,27 @@ function exactOf(item) {
   if (!exact) return null;
   const fields = exact.fields.filter((field) => field && typeof field.text === 'string');
   const text = fields.length === 1 ? fields[0].text : fields.map((field) => `${field.name}: ${field.text}`).join('\n');
-  return { fields, text, complete: exact.complete === true && fields.length > 0 };
+  return {
+    fields,
+    text,
+    complete: exact.complete === true && fields.length > 0,
+    sensitive: exact.sensitive === true,
+    hidden: exact.hidden && typeof exact.hidden === 'object' ? exact.hidden : null,
+  };
+}
+
+function hiddenSummaryText(hidden, jt) {
+  const base = jt('remote.pwa.diff.hidden', 'Contents hidden (sensitive file).');
+  if (!hidden || typeof hidden !== 'object') return base;
+  if (hidden.kind === 'edit' && Number.isSafeInteger(hidden.edits)) {
+    return jt('remote.pwa.approval.hiddenEdit', 'Contents hidden (sensitive file): {edits} edits, +{added} −{removed}.', {
+      edits: hidden.edits, added: Number.isSafeInteger(hidden.added_lines) ? hidden.added_lines : 0, removed: Number.isSafeInteger(hidden.removed_lines) ? hidden.removed_lines : 0,
+    });
+  }
+  if (Number.isSafeInteger(hidden.lines)) {
+    return jt('remote.pwa.approval.hiddenWrite', 'Contents hidden (sensitive file): {lines} lines.', { lines: hidden.lines });
+  }
+  return base;
 }
 
 function itemKey(item) {
@@ -68,9 +88,11 @@ function describeItem(item, jt, { formatTime = formatClock } = {}) {
   }
   const parked = item.kind === 'parked';
   const diff = !parked && item.diff && typeof item.diff === 'object' ? item.diff : null;
-  const file = diff ? baseName(diff.path_label) : '';
   const exact = exactOf(item);
-  const detail = exact ? exact.text : (parked ? String(item.preview || '') : String(item.summary || ''));
+  const exactPath = exact?.fields.find((field) => field.name === 'file_path' || field.name === 'path')?.text || '';
+  const file = diff ? baseName(diff.path_label) : (exact?.sensitive ? baseName(exactPath) : '');
+  const detail = exact ? (exact.sensitive ? hiddenSummaryText(exact.hidden, jt) : exact.text)
+    : (parked ? String(item.preview || '') : String(item.summary || ''));
   const tool = INLINE_TOOLS[item.tool_name] || '';
   let what;
   if (tool === 'command') what = jt('remote.pwa.inbox.runCommand', 'Run a command');
@@ -249,5 +271,5 @@ function createInboxView({ state, transport, nav, jt }) {
 }
 
 module.exports = {
-  createInboxView, describeItem, exactOf, itemKey, answerRequest, sendAnswer, noticeText, refusalText, toolWords,
+  createInboxView, describeItem, exactOf, hiddenSummaryText, itemKey, answerRequest, sendAnswer, noticeText, refusalText, toolWords,
 };

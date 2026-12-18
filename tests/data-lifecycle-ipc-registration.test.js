@@ -227,14 +227,24 @@ test('workspace review IPC routes require bounded absolute archive authority and
   assert.equal(normalizeWorkspaceRestoreOptions({ archivePath: path.resolve('archive'), reviewId: '' }, { requireReview: true }), null);
   const registrations = new Map();
   const trusted = trustedSender();
+  const archivePath = path.resolve('reviewed.jenny-archive');
+  const service = createService();
+  service.findRestoreCandidates = () => ({ ok: true, candidates: [{ archivePath }] });
   registerDataLifecycleIpcHandlers({ handle: (channel, handler) => registrations.set(channel, handler) }, {
-    service: createService(),
+    service,
     dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
     getMainWindow: () => trusted.window,
   });
   const previewArchive = await registrations.get(getBridgeChannel('dataLifecycle.previewWorkspaceArchive', 'invoke'))(trusted.event);
   assert.equal(previewArchive.reviewId, 'review-archive');
-  const archivePath = path.resolve('reviewed.jenny-archive');
+  // JB-088: unlisted archive paths are refused before reaching the service.
+  const unlisted = await registrations.get(getBridgeChannel('dataLifecycle.previewWorkspaceRestore', 'invoke'))(
+    trusted.event,
+    { archivePath }
+  );
+  assert.equal(unlisted.ok, false);
+  assert.equal(unlisted.error.reason, 'restore_source_not_chosen');
+  await registrations.get(getBridgeChannel('dataLifecycle.findRestoreCandidates', 'invoke'))(trusted.event);
   const previewRestore = await registrations.get(getBridgeChannel('dataLifecycle.previewWorkspaceRestore', 'invoke'))(
     trusted.event,
     { archivePath }

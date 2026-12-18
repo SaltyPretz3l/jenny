@@ -353,3 +353,76 @@ test('dispose removes both listeners and clears the timer', async () => {
   assert.deepEqual(t.calls.revert, []);
   assert.equal(t.q('.projects-confirm'), null);
 });
+
+test('row 202 S2: two-way switch toggles to Recent changes, renders Put back and Clear confirm strip', async (t) => {
+  const segmentedControl = require('../renderer/inventory/segmented-control.js');
+  const dom = new JSDOM(
+    '<!doctype html><html><body><section id="host" class="settings-card" data-settings-section="changes"></section></body></html>',
+    { pretendToBeVisual: true, url: 'http://localhost/' }
+  );
+  const doc = dom.window.document;
+  const host = doc.getElementById('host');
+  const recentState = {
+    status: 'ok',
+    entries: [
+      { id: 'r1', dayKey: '2026-12-17', dayLabel: 'Today', timeLabel: '14:02', settingId: 'defaultRunModeSelect', pageLabel: 'Permissions', label: 'Default run mode', before: 'ask', after: 'auto', beforeText: 'Ask', afterText: 'Auto', who: 'you', canPutBack: true },
+      { id: 'r2', dayKey: '2026-12-17', dayLabel: 'Today', timeLabel: '13:40', settingId: 'use24HourTime', pageLabel: 'General', label: '24-hour time', before: false, after: true, beforeText: 'Off', afterText: 'On', who: 'jenny', canPutBack: false },
+    ],
+  };
+  const calls = { putBack: [], cleared: 0, views: [], reveal: [] };
+  const page = createChangedSettingsPage({
+    host,
+    getModel: () => makeModel([]),
+    getRecentModel: () => ({
+      entries: recentState.entries,
+      days: recentState.entries.length ? [{ dayKey: '2026-12-17', dayLabel: 'Today', entries: recentState.entries }] : [],
+      count: recentState.entries.length,
+    }),
+    getLimitsStatus: () => 'ok',
+    getLogStatus: () => recentState.status,
+    revertHtml: () => '',
+    revert: () => Promise.resolve(),
+    putBack: (entry) => { calls.putBack.push(entry.id); return Promise.resolve(); },
+    clearLog: () => { calls.cleared += 1; recentState.entries = []; return Promise.resolve(); },
+    onViewChange: (view) => calls.views.push(view),
+    reveal: (id) => calls.reveal.push(id),
+    copy: () => Promise.resolve(),
+    copyText: () => '',
+    retryLimits: () => {},
+    inventory: { actionButton, statusRow, segmentedControl },
+  });
+  t.after(() => page.dispose());
+  page.render();
+
+  const recentBtn = host.querySelector('[data-inv-segmented="changesViewSwitch"] [data-value="recent"]');
+  assert.ok(recentBtn, 'two-way switch is rendered');
+  recentBtn.click();
+  assert.deepEqual(calls.views, ['recent']);
+  assert.equal(page.getView(), 'recent');
+  assert.equal(host.querySelector('.settings-changed-day').textContent, 'Today');
+  const rows = host.querySelectorAll('.settings-changed-row--log');
+  assert.equal(rows.length, 2);
+  assert.match(rows[0].querySelector('.settings-changed-where').textContent, /Permissions · changed by you/);
+  assert.match(rows[1].querySelector('.settings-changed-where').textContent, /General · changed by Jenny/);
+  assert.ok(rows[0].querySelector('[data-changed-putback="r1"]'));
+  assert.equal(rows[1].querySelector('[data-changed-putback]'), null);
+
+  rows[0].querySelector('[data-changed-putback="r1"]').click();
+  await settle();
+  assert.deepEqual(calls.putBack, ['r1']);
+
+  host.querySelector('[data-action="changed-log-clear"]').click();
+  const cancel = host.querySelector('[data-action="changed-log-clear-cancel"]');
+  assert.ok(cancel);
+  assert.equal(doc.activeElement, cancel, 'Clear confirm opens with Cancel in focus');
+  cancel.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(host.querySelector('.projects-confirm'), null);
+  assert.equal(doc.activeElement, host.querySelector('[data-action="changed-log-clear"]'));
+
+  host.querySelector('[data-action="changed-log-clear"]').click();
+  host.querySelector('[data-action="changed-log-clear-confirm"]').click();
+  await settle();
+  assert.equal(calls.cleared, 1);
+  assert.match(host.querySelector('.settings-changed-empty-log').textContent, /No changes recorded yet\./);
+  page.dispose();
+});

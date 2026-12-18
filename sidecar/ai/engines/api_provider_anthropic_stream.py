@@ -297,7 +297,7 @@ class MessageFolder:
         raw = "".join(state.parts).strip()
         try:
             arguments = json.loads(raw) if raw else {}
-        except ValueError:
+        except (ValueError, RecursionError):
             arguments = None
         if not isinstance(arguments, dict):
             return ToolCallRequest(
@@ -410,7 +410,7 @@ def _iter_events(
 def _decode_event(raw: str, event_name: str) -> dict[str, Any] | None:
     try:
         event = json.loads(raw.strip())
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(event, dict):
         return None

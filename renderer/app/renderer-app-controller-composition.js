@@ -63,8 +63,9 @@
     errorCenterStore: ctx.errorCenterStore,
   }) || null;
   if (healthPillController) {
-    ctx.registerRendererCleanup(() => healthPillController.dispose?.());
-    healthPillController.refresh?.({ silent: true }).catch(() => null);
+    ctx.window.rendererHealthPillSync = (status) => healthPillController.syncFromBackendStatus?.(status);
+    ctx.registerRendererCleanup(() => { ctx.window.rendererHealthPillSync = null; healthPillController.dispose?.(); });
+    if (ctx.state?.backend?.phase) healthPillController.syncFromBackendStatus?.(ctx.state.backend);
   }
   /* Row 229 C7/C8: Remote Control's popover row and added-phone toast; a lazy module started once the app is idle.
    * The popover closes through the pill (its own toggle), since the health pill controller has no close method. */

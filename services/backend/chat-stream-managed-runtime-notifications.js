@@ -52,6 +52,7 @@ const KNOWN_NOTIFICATION_METHODS = new Set([
   'turn.event',
   'chat.thinking',
   'agent.progress',
+  'subagent.message_status',
   'chat.question_batch',
   'chat.phase_started',
   'chat.phase_completed',
@@ -181,19 +182,24 @@ function handleNotification(ctx, notification, {
     return;
   }
   if (notification.method === 'agent.progress') {
-    const agentStatus = normalizeAgentProgressNotification(params, {
+    const rawStatus = normalizeAgentProgressNotification(params, {
       streamId,
       sessionId: resolvedSessionId,
       requestId: streamId,
     });
-    if (!agentStatus
-      || !coordinateWorkLifecycle(adapter, { ...agentStatus, requestId: ctx.turnId || streamId })) {
+    if (!rawStatus) return;
+    const agentStatus = service?.subagentControl?.observeAgentStatus?.(ctx, rawStatus) || rawStatus;
+    if (!coordinateWorkLifecycle(adapter, { ...agentStatus, requestId: ctx.turnId || streamId })) {
       return;
     }
     emitChatStream({
       ...ctx.eventBase,
       ...agentStatus,
     }, { channel: 'control' });
+    return;
+  }
+  if (notification.method === 'subagent.message_status') {
+    service?.subagentControl?.observeMessageStatus?.(ctx, params);
     return;
   }
   if (notification.method === 'chat.question_batch') {
@@ -271,6 +277,9 @@ function handleNotification(ctx, notification, {
   }
   if (notification.method === 'tool.result') {
     touchProgress();
+    if (params.metadata && typeof params.metadata === 'object') {
+      service?.subagentControl?.enrichToolResultMetadata?.(ctx, params.metadata);
+    }
     // W2-2 background-job registration (idempotent with the canonical-bridge
     // call site above — the tracker dedupes by job id).
     noteBackgroundJobFromToolResult(service, ctx, params, toolContext?.workspaceRoot);

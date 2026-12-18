@@ -179,3 +179,18 @@ def test_clean_stop_native_tool_call_with_dict_arguments_still_executes(monkeypa
 
     assert [call.arguments for call in result.tool_calls] == [{"path": "b"}]
     assert result.finish_reason == "tool_calls"
+
+
+def test_jb076_ollama_streams_skip_non_object_json_frames(monkeypatch) -> None:
+    from sidecar.ai.engines.ollama_runtime import stream as ollama_stream
+
+    ok_line = json.dumps({"message": {"content": "hello"}, "done": True, "done_reason": "stop"}).encode() + b"\n"
+    _patch_urlopen(monkeypatch, [b"[1, 2, 3]\n", b"null\n", ok_line])
+    engine = FakeEngine()
+    events = list(ollama_stream(engine, prompt="hi"))
+    assert "".join(e.text for e in events if getattr(e, "kind", None) == "content") == "hello"
+
+    _patch_urlopen(monkeypatch, [b"\"str\"\n", b"null\n", _tool_call_done_line({"path": "b"}, done_reason="stop")])
+    engine2 = FakeEngine()
+    result = _drain(stream_with_tools(engine2, prompt="go", tools=[{"function": {"name": "danger"}}]))
+    assert [call.arguments for call in result.tool_calls] == [{"path": "b"}]

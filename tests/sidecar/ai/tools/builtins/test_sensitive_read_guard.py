@@ -433,3 +433,125 @@ def test_the_decision_follows_the_real_path_and_the_spelled_path(tmp_path: Path)
         inside_a_credentials_folder,
         str(inside_a_credentials_folder / "a.txt"),
     )
+
+
+# -- row 214 S7: git_diff / git_show and .env templates ---------------------------------------
+
+
+def test_git_diff_and_git_show_redact_sensitive_files_and_allow_env_templates(
+    tmp_path: Path, flags  # type: ignore[no-untyped-def]
+) -> None:
+    import subprocess
+
+    from sidecar.ai.tools.builtins.git_ops import git_diff_tool, git_show_tool
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
+    (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / ".env").write_text("API_KEY=initial-secret-1\n", encoding="utf-8")
+    (repo / ".env.example").write_text("API_KEY=placeholder\n", encoding="utf-8")
+    (repo / "kubeconfig").write_text("token: kube-secret-1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "initial"], cwd=repo, check=True)
+
+    (repo / "app.py").write_text("x = 2\n", encoding="utf-8")
+    (repo / ".env").write_text("API_KEY=updated-secret-2\n", encoding="utf-8")
+    (repo / ".env.example").write_text("API_KEY=example-2\n", encoding="utf-8")
+    (repo / "kubeconfig").write_text("token: kube-secret-2\n", encoding="utf-8")
+    guard = WorkspaceGuard(str(tmp_path))
+
+    # Unfiltered git_diff keeps app.py and .env.example, omits .env and kubeconfig hunks.
+    diff_out = git_diff_tool({"cwd": "repo"}, guard)
+    assert "x = 2" in diff_out
+    assert "example-2" in diff_out
+    assert "updated-secret-2" not in diff_out
+    assert "kube-secret-2" not in diff_out
+    assert "diff omitted: credentials or key file (sensitive_path)" in diff_out
+
+    # Explicit path on a sensitive file is refused; .env.example is allowed.
+    for blocked in (".env", "kubeconfig"):
+        with pytest.raises(ToolExecutionFailure) as exc:
+            git_diff_tool({"cwd": "repo", "path": blocked}, guard)
+        assert exc.value.code == CMP_TOOL_POLICY_DENIED
+        assert "sensitive_path" in exc.value.message
+        with pytest.raises(ToolExecutionFailure) as show_exc:
+            git_show_tool({"cwd": "repo", "ref": "HEAD", "path": blocked}, guard)
+        assert show_exc.value.code == CMP_TOOL_POLICY_DENIED
+
+    assert "example-2" in git_diff_tool({"cwd": "repo", "path": ".env.example"}, guard)
+    assert "placeholder" in git_show_tool({"cwd": "repo", "ref": "HEAD", "path": ".env.example"}, guard)
+
+    # Unfiltered git_show omits sensitive patches from the commit.
+    show_out = git_show_tool({"cwd": "repo", "ref": "HEAD"}, guard)
+    assert "x = 1" in show_out
+    assert "placeholder" in show_out
+    assert "initial-secret-1" not in show_out
+    assert "kube-secret-1" not in show_out
+    assert "diff omitted: credentials or key file (sensitive_path)" in show_out
+
+    # Guard kill switch restores raw git_diff and git_show output.
+    flags(sensitive_path_guard=False)
+    assert "updated-secret-2" in git_diff_tool({"cwd": "repo", "path": ".env"}, guard)
+    assert "initial-secret-1" in git_show_tool({"cwd": "repo", "ref": "HEAD", "path": ".env"}, guard)
+
+
+def test_git_show_ref_colon_path_and_edge_cases_are_blocked_or_redacted(tmp_path: Path) -> None:
+    import subprocess
+
+    from sidecar.ai.tools.builtins.git_ops import git_diff_tool, git_show_tool
+    from sidecar.ai.tools.builtins.git_tool_args import (
+        _unquote_git_path,
+        redact_sensitive_git_patch,
+    )
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
+    (repo / ".ssh").mkdir()
+    (repo / ".ssh" / "known_hosts").write_text("host.example canary-ssh-1\n", encoding="utf-8")
+    (repo / ".env").write_text("CANARY_ENV=blob-ref-1\n", encoding="utf-8")
+    (repo / "notes.txt").write_text("hello\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "seed"], cwd=repo, check=True)
+    make_dir_link(repo / "shortcut", repo / ".ssh")
+    (repo / "extra.ovpn").write_text("canary-untracked-ovpn\n", encoding="utf-8")
+    (repo / "plain.txt").write_text("plain\n", encoding="utf-8")
+    guard = WorkspaceGuard(str(tmp_path))
+
+    # <rev>:<path>, :<path>, :0:<path>, tree specs, and linked folder specs in ref are all refused.
+    for blocked_ref in (
+        "HEAD:.env",
+        ":.env",
+        ":0:.env",
+        "HEAD:./.env",
+        "HEAD:.ssh",
+        "HEAD:shortcut/known_hosts",
+    ):
+        with pytest.raises(ToolExecutionFailure) as exc:
+            git_show_tool({"cwd": "repo", "ref": blocked_ref}, guard)
+        assert exc.value.code == CMP_TOOL_POLICY_DENIED, blocked_ref
+
+    # Untracked listing drops sensitive names (extra.ovpn) while keeping plain.txt.
+    no_changes = git_diff_tool({"cwd": "repo"}, guard)
+    assert "plain.txt" in no_changes
+    assert "extra.ovpn" not in no_changes
+
+    # Patch redaction handles renames from .env, C-quoted paths, and out-of-range octal escapes.
+    sample_patch = (
+        'diff --git "a/dir with space/.env" "b/dir with space/renamed.txt"\n'
+        "similarity index 100%\n"
+        'rename from "dir with space/.env"\n'
+        'rename to "dir with space/renamed.txt"\n'
+        "@@ -1 +1 @@\n"
+        "-CANARY_RENAME_1\n"
+        "+CANARY_RENAME_1\n"
+    )
+    redacted = redact_sensitive_git_patch(sample_patch, repo_root=repo, workspace_root=tmp_path)
+    assert "CANARY_RENAME_1" not in redacted
+    assert "diff omitted: credentials or key file (sensitive_path)" in redacted
+    assert _unquote_git_path('"\\400safe.txt"') == "400safe.txt"

@@ -43,6 +43,7 @@ PARENT_LOSS_DRAIN_SECONDS = 3.0
 _WINDOWS_SYNCHRONIZE = 0x00100000
 _WINDOWS_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _WINDOWS_WAIT_OBJECT_0 = 0x0
+_WINDOWS_ERROR_ACCESS_DENIED = 5
 
 
 def _windows_process_is_alive(pid: int) -> bool:
@@ -57,12 +58,16 @@ def _windows_process_is_alive(pid: int) -> bool:
     kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
     kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
 
+    ctypes.set_last_error(0)
     handle = kernel32.OpenProcess(
         _WINDOWS_SYNCHRONIZE | _WINDOWS_PROCESS_QUERY_LIMITED_INFORMATION,
         0,
         pid,
     )
     if not handle:
+        if ctypes.get_last_error() == _WINDOWS_ERROR_ACCESS_DENIED:
+            # Mirrors POSIX PermissionError: process exists, ACL denied access.
+            return True
         # The pid no longer resolves to a process object => gone.
         return False
     try:

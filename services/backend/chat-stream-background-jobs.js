@@ -14,6 +14,7 @@
 // one definition the tracker, the delete purges and the data-usage plans share.
 const BACKGROUND_JOB_ID_PATTERN = /^[0-9a-f]{12}$/;
 const JOB_READ_TOOLS = new Set(['check_background_job', 'stop_background_job']);
+const FOREGROUND_TRACKED_TOOLS = new Set(['run_command', 'run_temp_script', 'python_execute']);
 // The status JSON leads with its state; a router-truncated result keeps the head.
 const SETTLED_STATE_PATTERN = /"state"\s*:\s*"(?:completed|failed)"/;
 
@@ -47,10 +48,47 @@ function createLiveWorkspaceRoot(service, executionAuthority) {
   };
 }
 
+function noteForegroundCommandStart(service, ctx, params) {
+  if (!service || typeof service.emit !== 'function') return false;
+  const toolName = String(params?.tool_name || '').trim();
+  if (!FOREGROUND_TRACKED_TOOLS.has(toolName)) return false;
+  const toolInput = params?.tool_input && typeof params.tool_input === 'object' && !Array.isArray(params.tool_input)
+    ? params.tool_input : {};
+  if (toolName === 'run_command' && toolInput.run_in_background === true) return false;
+  const toolCallId = String(params?.tool_call_id || '').trim();
+  const sessionId = String(ctx?.resolvedSessionId || ctx?.sessionId || '').trim();
+  if (!toolCallId || !sessionId) return false;
+  service.emit('foreground-command-started', {
+    sessionId,
+    requestId: String(ctx?.streamId || ctx?.requestId || '').trim(),
+    toolCallId,
+    toolName,
+    toolInput,
+  });
+  return true;
+}
+
+function noteForegroundCommandChunk(service, { toolCallId, lines, partial } = {}) {
+  if (!service || typeof service.emit !== 'function') return false;
+  const callId = String(toolCallId || '').trim();
+  if (!callId) return false;
+  service.emit('foreground-command-chunk', { toolCallId: callId, lines, partial });
+  return true;
+}
+
+function noteForegroundCommandEnd(service, toolCallId) {
+  if (!service || typeof service.emit !== 'function') return false;
+  const callId = String(toolCallId || '').trim();
+  if (!callId) return false;
+  service.emit('foreground-command-ended', { toolCallId: callId });
+  return true;
+}
+
 function noteBackgroundJobFromToolResult(service, ctx, params, workspaceRoot = '') {
   if (!service || typeof service.emit !== 'function') {
     return false;
   }
+  noteForegroundCommandEnd(service, params?.tool_call_id);
   if (noteBackgroundJobRead(service, params)) {
     return false;
   }
@@ -101,4 +139,7 @@ module.exports = {
   createLiveWorkspaceRoot,
   noteBackgroundJobRead,
   noteBackgroundJobFromToolResult,
+  noteForegroundCommandChunk,
+  noteForegroundCommandEnd,
+  noteForegroundCommandStart,
 };

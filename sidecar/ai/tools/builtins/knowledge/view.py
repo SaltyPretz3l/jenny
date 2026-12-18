@@ -32,6 +32,7 @@ from sidecar.ai.tools.builtins.knowledge.roots import (
     KnowledgeRoot,
     bound_snippet,
     build_sources,
+    refuse_sensitive_read,
     resolve_knowledge_path,
     rich_adapters,
 )
@@ -72,6 +73,10 @@ def knowledge_view_tool(
             message=f"path must point to a file: {display}",
             retryable=False,
         )
+    raw_requested = str(arguments.get("path") or "").strip()
+    refuse_sensitive_read(resolved, root.path, display, external=True)
+    if raw_requested:
+        refuse_sensitive_read(resolved, root.path, raw_requested, external=True)
     adapter_key = _ADAPTER_BY_EXTENSION.get(resolved.suffix.lower())
     requested = arguments.get("locator")
     locator, verdict, kind = locator_check(requested, resolved)

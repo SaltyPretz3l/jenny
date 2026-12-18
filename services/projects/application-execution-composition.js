@@ -81,7 +81,11 @@ function initializeSessionExecutionAuthority(service) {
     // Agent tasks follow their chat between projects (and back on Undo).
     onSessionProjectChanged: ({ sessionId, projectId }) => {
       service.chatWorkspace?.notifyCoordinationChanged?.(sessionId);
+      service.subagentControl?.invalidateSession?.(sessionId, 'project_changed');
       return service.configService?.restampAgentTasksForSession?.(sessionId, projectId);
+    },
+    onProjectRootChanged: (projectId) => {
+      service.subagentControl?.invalidateProject?.(projectId, 'project_root_changed');
     },
     // A deleted project takes its note with it (nothing restores a deleted project);
     // its remaining agent tasks (rail-added, or from chats deleted earlier) move to General.
@@ -97,6 +101,7 @@ function initializeSessionExecutionAuthority(service) {
         boards: () => { void service.getBoardService?.()?.moveProjectBoards?.(projectId); },
         // Row 197: a live run of the project stops and its saved run command goes. Settles after this returns.
         runView: () => { void service.runView?.onProjectDeleted?.(projectId); },
+        subagents: () => { service.subagentControl?.invalidateProject?.(projectId, 'project_deleted'); },
       };
       for (const [step, run] of Object.entries(steps)) {
         try {

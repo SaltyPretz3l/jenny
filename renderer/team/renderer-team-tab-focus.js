@@ -28,6 +28,7 @@
 
   const SWITCH_ID = 'teamTabSwitch';
   const CONTROLS = '[data-team-action], [data-team-tab-action], [data-team-channel], [data-team-notice]';
+  const NAV_ROWS = '[data-team-tab-action="overview"], [data-team-channel], [data-team-project-row], [data-team-tab-action="gpu"], [data-team-tab-action="person-message"]:not(:disabled)';
   const FRAME_REGIONS = '[data-team-region="timeline"], [data-team-region="composer"], [data-team-region="thread"], [data-team-region="search"], [data-team-region="picker"], [data-team-region="project"]';
 
   const LAUNCH_FALLBACKS = ['[data-team-tab-action="section-fold"][data-section="directs"]', '[data-team-tab-action="back"]', '#' + SWITCH_ID];
@@ -133,18 +134,37 @@
         if (cycleRegions(event.shiftKey)) event.preventDefault();
         return;
       }
-      if (frame() && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && (event.key === 'f' || event.key === 'F')) {
+      const f = frame();
+      if (f && (event.ctrlKey || event.metaKey) && !event.altKey && (event.key === 'f' || event.key === 'F')) {
         event.preventDefault();
-        // Row 175 item 8: inside an open project conversation Ctrl+F finds in it (its own keys do the same); elsewhere it focuses the search.
-        const shown = frame().project;
-        if (!(shown && typeof shown.openFind === 'function' && shown.openFind())) focusSearch(event.target);
+        // Row 259 (D4 A): Ctrl+Shift+F focuses Team-wide sidebar search from any surface; Ctrl+F opens inline find (Project Chat or Channel/DM), falling back to sidebar search.
+        if (event.shiftKey) { focusSearch(event.target); return; }
+        const shown = f.project;
+        if (shown && typeof shown.openFind === 'function' && shown.openFind()) return;
+        const cf = f.channelFind;
+        if (cf && typeof cf.open === 'function' && cf.open()) return;
+        focusSearch(event.target);
         return;
       }
-      const row = event.target && event.target.closest ? event.target.closest('[data-team-channel], [data-team-project-row]') : null;
+      if (f && event.key === 'F3' && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        const cf = f.channelFind;
+        if (cf && typeof cf.isOpen === 'function' && cf.isOpen()) {
+          event.preventDefault();
+          cf.step(event.shiftKey ? -1 : 1);
+          return;
+        }
+        const shown = f.project;
+        if (shown && typeof shown.stepFind === 'function' && shown.stepFind(event.shiftKey ? -1 : 1)) {
+          event.preventDefault();
+          return;
+        }
+      }
+      const row = event.target && event.target.closest ? event.target.closest(NAV_ROWS) : null;
       if (row && event.altKey && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-        // The rows under a folded project are not shown, so they are skipped.
-        const list = Array.from(container().querySelectorAll('[data-team-channel], [data-team-project-row]'))
-          .filter((el) => el === row || !el.closest('.team-proj[data-open="false"] .team-proj__kids'));
+        // The rows under a folded project or hidden region are not shown, so they are skipped.
+        const scope = (f && f.panel) || container();
+        const list = Array.from(scope.querySelectorAll(NAV_ROWS))
+          .filter((el) => el === row || (!el.disabled && !el.closest('.team-proj[data-open="false"] .team-proj__kids') && !el.closest('[hidden]')));
         const index = list.indexOf(row) + (event.key === 'ArrowUp' ? -1 : 1);
         event.preventDefault();
         (list[Math.max(0, Math.min(index, list.length - 1))] || row).focus();

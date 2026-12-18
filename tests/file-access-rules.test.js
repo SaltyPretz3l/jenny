@@ -8,7 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const {
-  FileAccessRuleStore, expandHome, inspectExternalTarget, isSameOrWithin,
+  FileAccessRuleStore, expandHome, inspectExternalTarget, inspectExternalTargetAsync, isSameOrWithin,
 } = require('../services/tools/file-access-rules');
 const inspectExternalFile = (target, options = {}) => inspectExternalTarget(target, { ...options, kind: 'file' });
 const PATH_CASES = require('./fixtures/file-access-path-cases.json').cases;
@@ -161,32 +161,33 @@ test('Settings IPC lists, picks, saves and removes; refusals resolve instead of 
   const picks = [{ canceled: true, filePaths: [] }, { canceled: false, filePaths: [guide] }, { canceled: false, filePaths: [inside] }];
   const handlers = fileAccessHandlers({ toolPermissionStore, backendService, pickFile: async () => picks.shift() });
 
-  assert.deepEqual(await handlers['tools.pickFileAccessTarget']({}, { kind: 'file' }), { ok: false, cancelled: true });
-  const picked = await handlers['tools.pickFileAccessTarget']({}, { kind: 'file' });
+  assert.deepEqual(await handlers['tools.pickFileAccessTarget']({}, { projectId: 'project_alpha', kind: 'file' }), { ok: false, cancelled: true });
+  const picked = await handlers['tools.pickFileAccessTarget']({}, { projectId: 'project_alpha', kind: 'file' });
   assert.deepEqual(picked, { ok: true, kind: 'file', path: guide, name: 'guide.md' });
   const saved = handlers['tools.saveFileAccessRule']({}, { projectId: 'project_alpha', path: picked.path, expectedRevision: 0 });
   assert.equal(saved.ok, true);
   assert.equal(saved.revision, 1);
   const again = handlers['tools.saveFileAccessRule']({}, { projectId: 'project_alpha', path: guide, expectedRevision: 1 });
-  assert.equal(again.error.code, 'already_allowed');
-  assert.equal(again.rule.id, saved.rule.id);
+  assert.equal(again.error.code, 'not_offered');
   // Save takes only a path main offered (a pick, or a removed rule for Undo).
   assert.equal(handlers['tools.saveFileAccessRule']({}, { projectId: 'project_alpha', path: path.join(reference, 'sibling.md'), expectedRevision: 1 }).error.code, 'not_offered');
-  await handlers['tools.pickFileAccessTarget']({}, { kind: 'file' });
+  await handlers['tools.pickFileAccessTarget']({}, { projectId: 'project_alpha', kind: 'file' });
   assert.equal(handlers['tools.saveFileAccessRule']({}, { projectId: 'project_alpha', path: inside, expectedRevision: 1 }).error.code, 'inside_project');
-  assert.equal(handlers['tools.saveFileAccessRule']({}, { projectId: 'nope', path: guide, expectedRevision: 1 }).error.code, 'project_unavailable');
-  const listed = handlers['tools.listFileAccessRules']({}, { projectId: 'project_alpha' });
+  assert.equal(handlers['tools.saveFileAccessRule']({}, { projectId: 'nope', path: guide, expectedRevision: 1 }).error.code, 'not_offered');
+  const listed = await handlers['tools.listFileAccessRules']({}, { projectId: 'project_alpha' });
   assert.equal(listed.ok, true);
   assert.equal(listed.rules.length, 1);
   assert.equal(handlers['tools.removeFileAccessRule']({}, { id: saved.rule.id, expectedRevision: 0 }).error.code, 'stale_revision');
   const removed = handlers['tools.removeFileAccessRule']({}, { id: saved.rule.id, expectedRevision: 1 });
   assert.equal(removed.ok, true);
   assert.equal(removed.rule.path, guide);
+  // Undo is also bound to the original project.
+  assert.equal(handlers['tools.saveFileAccessRule']({}, { projectId: 'project_beta', path: guide, expectedRevision: 2 }).error.code, 'not_offered');
   // Undo: the removed rule's path is offered again.
   assert.equal(handlers['tools.saveFileAccessRule']({}, { projectId: 'project_alpha', path: guide, expectedRevision: 2 }).ok, true);
   // No store on this host.
   const none = fileAccessHandlers({ toolPermissionStore: {}, backendService, pickFile: null });
-  assert.equal(none['tools.listFileAccessRules']({}, { projectId: 'project_alpha' }).error.code, 'unavailable');
+  assert.equal((await none['tools.listFileAccessRules']({}, { projectId: 'project_alpha' })).error.code, 'unavailable');
   assert.equal((await none['tools.pickFileAccessTarget']()).error.code, 'unavailable');
 });
 
@@ -272,9 +273,11 @@ test('Settings IPC picks a folder with the folder picker and saves it only as a 
   const asked = [];
   const handlers = fileAccessHandlers({ toolPermissionStore, backendService,
     pickFile: async (options) => { asked.push(options.properties[0]); return { canceled: false, filePaths: [reference] }; } });
-  const picked = await handlers['tools.pickFileAccessTarget']({}, { kind: 'folder' });
+  const picked = await handlers['tools.pickFileAccessTarget']({}, { projectId: 'project_alpha', kind: 'folder' });
   assert.deepEqual(picked, { ok: true, kind: 'folder', path: reference, name: 'Reference' });
   assert.deepEqual(asked, ['openDirectory']);
+  assert.equal(handlers['tools.saveFileAccessRule']({}, { projectId: 'project_beta', path: reference,
+    kind: 'folder', expectedRevision: 0 }).error.code, 'not_offered');
   // Offered as a folder, so it is never saved as a file rule.
   assert.equal(handlers['tools.saveFileAccessRule']({}, { projectId: 'project_alpha', path: reference, kind: 'file', expectedRevision: 0 }).error.code,
     'not_offered');
@@ -293,4 +296,304 @@ test('defaultDecisions gives each saved tool its default without a rule', () => 
   assert.equal(decisions.write_file, 'ask');
   assert.equal(decisions.run_command, 'ask');
   assert.equal(Object.hasOwn(decisions, '*'), false);
+});
+
+test('protected roots stop saved grants including relocated profile subfolders', () => {
+  const { base, reference, authority, storePath } = layout();
+  const old = new FileAccessRuleStore(storePath);
+  old.save({ authority, kind: 'folder', targetPath: reference, expectedRevision: 0 });
+  const userDataPath = path.join(reference, 'profile');
+  const store = new FileAccessRuleStore(storePath, { userDataPath });
+  assert.equal(store.list(authority.project_id)[0].status, 'needs_review');
+  assert.ok(!store.findCovering({ projectAuthority: authority, requestedPath: path.join(reference, 'guide.md') }).rule);
+  for (const target of [base, reference, userDataPath, path.join(userDataPath, 'sessions')]) {
+    assert.equal(inspectExternalTarget(target, { kind: 'folder', userDataPath }).reason, 'too_broad');
+  }
+  for (const file of ['profile/sessions/chat.json', '.config/gh/hosts.yml', '.codex/auth.json', 'Cookies']) {
+    assert.equal(inspectExternalTarget(path.join(reference, file), { userDataPath }).reason, 'too_broad');
+  }
+  assert.equal(inspectExternalTarget(reference, { kind: 'folder', homeDir: reference }).reason, 'too_broad');
+  assert.ok(inspectExternalTarget(path.join(reference, 'guide.md'), { homeDir: reference }).ok);
+});
+
+test('home ancestors and platform settings roots are never reference folders', () => {
+  for (const [platform, homeDir, folders] of [
+    ['win32', 'C:/Users/Owner', ['C:/Users', 'C:/Users/OWNER/AppData', 'C:/Users/Owner/AppData/Roaming']],
+    ['darwin', '/Users/owner', ['/Users', '/Users/owner/Library/Application Support']],
+    ['linux', '/home/owner', ['/home', '/home/owner/.config']],
+  ]) {
+    for (const folder of folders) {
+      assert.equal(inspectExternalTarget(folder, { platform, homeDir, kind: 'folder' }).reason, 'too_broad');
+    }
+  }
+});
+
+test('JB-070: credential subfolders, LOCALAPPDATA and other Jenny profiles are refused', () => {
+  const winCases = [
+    ['folder', 'C:/Users/Owner/AppData/Roaming/GitHub CLI'],
+    ['file', 'C:/Users/Owner/AppData/Roaming/GitHub CLI/hosts.yml'],
+    ['folder', 'C:/Users/Owner/AppData/Local/Google/Chrome/User Data'],
+    ['file', 'C:/Users/Owner/AppData/Local/Google/Chrome/User Data/Local State'],
+    ['folder', 'C:/Users/Owner/AppData/Roaming/Mozilla/Firefox/Profiles/default'],
+    ['file', 'C:/Users/Owner/AppData/Roaming/Mozilla/Firefox/Profiles/default/logins.json'],
+    ['folder', 'D:/CustomLocal/Google/Chrome/User Data'],
+    ['folder', 'C:/Users/Owner/AppData/Roaming/jenny-server'],
+    ['folder', 'C:/Users/Owner/AppData/Roaming/Jenny Server'],
+    ['folder', 'C:/Users/Owner/AppData/Roaming/Opera Software/Opera Stable'],
+    ['file', 'C:/Users/Owner/AppData/Roaming/jenny-cli/cli.json'],
+  ];
+  for (const [kind, target] of winCases) {
+    assert.equal(inspectExternalTarget(target, {
+      platform: 'win32', homeDir: 'C:/Users/Owner',
+      appDataPath: 'C:/Users/Owner/AppData/Roaming', localAppDataPath: 'D:/CustomLocal', kind,
+    }).reason, 'too_broad', target);
+  }
+  for (const [platform, homeDir, kind, target] of [
+    ['darwin', '/Users/owner', 'folder', '/Users/owner/Library/Keychains'],
+    ['darwin', '/Users/owner', 'file', '/Users/owner/Library/Keychains/login.keychain-db'],
+    ['darwin', '/Users/owner', 'folder', '/Users/owner/Library/Application Support/Google/Chrome'],
+    ['darwin', '/Users/owner', 'folder', '/Users/owner/Library/Application Support/jenny-team'],
+    ['linux', '/home/owner', 'folder', '/home/owner/.local/share/keyrings'],
+    ['linux', '/home/owner', 'file', '/home/owner/.local/share/keyrings/login.keyring'],
+    ['linux', '/home/owner', 'folder', '/home/owner/.mozilla/firefox'],
+    ['linux', '/home/owner', 'folder', '/home/owner/.jenny-cli'],
+  ]) {
+    assert.equal(inspectExternalTarget(target, { platform, homeDir, kind }).reason, 'too_broad', target);
+  }
+  const { reference } = layout();
+  const otherProfile = path.join(reference, 'other-jenny');
+  fs.mkdirSync(otherProfile, { recursive: true });
+  fs.writeFileSync(path.join(otherProfile, 'profile-owner.json'), '{"host_mode":"server"}');
+  const noteInside = path.join(otherProfile, 'notes.md');
+  fs.writeFileSync(noteInside, 'hello');
+  assert.equal(inspectExternalTarget(otherProfile, { kind: 'folder' }).reason, 'too_broad');
+  assert.equal(inspectExternalTarget(reference, { kind: 'folder' }).reason, 'too_broad');
+  assert.equal(inspectExternalTarget(noteInside, { kind: 'file' }).reason, 'too_broad');
+});
+
+test('JB-090: mapped network drives and subst drives report exact reasons and clear messages (sync and async)', async () => {
+  const dirStat = { isDirectory: () => true, isFile: () => false, isSymbolicLink: () => false };
+  const linkStat = { isDirectory: () => false, isFile: () => false, isSymbolicLink: () => true };
+
+  // Mapped network drive: Z:\Ref resolves to \\server\share\Ref.
+  const mappedFs = {
+    realpathSync: { native: () => '\\\\server\\share\\Ref' },
+    lstatSync: () => dirStat,
+    promises: { realpath: async () => '\\\\server\\share\\Ref', lstat: async () => dirStat },
+  };
+  assert.equal(inspectExternalTarget('Z:\\Ref', { kind: 'folder', platform: 'win32', fsImpl: mappedFs }).reason, 'network_or_device_path');
+  assert.equal((await inspectExternalTargetAsync('Z:\\Ref', { kind: 'folder', platform: 'win32', fsImpl: mappedFs })).reason, 'network_or_device_path');
+
+  // Substituted local drive: S:\Ref resolves to C:\Backing\Ref with no symlink along S:\Ref.
+  const substFs = {
+    realpathSync: { native: () => 'C:\\Backing\\Ref' },
+    lstatSync: () => dirStat,
+    promises: { realpath: async () => 'C:\\Backing\\Ref', lstat: async () => dirStat },
+  };
+  assert.equal(inspectExternalTarget('S:\\Ref', { kind: 'folder', platform: 'win32', fsImpl: substFs }).reason, 'subst_drive');
+  assert.equal((await inspectExternalTargetAsync('S:\\Ref', { kind: 'folder', platform: 'win32', fsImpl: substFs })).reason, 'subst_drive');
+
+  // Cross-drive junction: S:\junc\Ref has a symlink component, so it stays link_in_path.
+  const junctionFs = {
+    realpathSync: { native: () => 'C:\\Backing\\Ref' },
+    lstatSync: (p) => (p.toLowerCase() === 's:\\junc' ? linkStat : dirStat),
+    promises: { realpath: async () => 'C:\\Backing\\Ref', lstat: async (p) => (p.toLowerCase() === 's:\\junc' ? linkStat : dirStat) },
+  };
+  assert.equal(inspectExternalTarget('S:\\junc\\Ref', { kind: 'folder', platform: 'win32', fsImpl: junctionFs }).reason, 'link_in_path');
+  assert.equal((await inspectExternalTargetAsync('S:\\junc\\Ref', { kind: 'folder', platform: 'win32', fsImpl: junctionFs })).reason, 'link_in_path');
+
+  // Store.save surfaces plain-English messages for mapped drives, subst drives, and links.
+  const { authority, storePath } = layout();
+  const mappedStore = new FileAccessRuleStore(storePath, { platform: 'win32', fsImpl: mappedFs });
+  assert.throws(() => mappedStore.save({ authority, targetPath: 'Z:\\Ref', kind: 'folder', expectedRevision: 0 }),
+    (err) => err.code === 'invalid_target' && /mapped network drives/i.test(err.message));
+  const substStore = new FileAccessRuleStore(storePath, { platform: 'win32', fsImpl: substFs });
+  assert.throws(() => substStore.save({ authority, targetPath: 'S:\\Ref', kind: 'folder', expectedRevision: 0 }),
+    (err) => err.code === 'invalid_target' && /substituted drive/i.test(err.message));
+  const junctionStore = new FileAccessRuleStore(storePath, { platform: 'win32', fsImpl: junctionFs });
+  assert.throws(() => junctionStore.save({ authority, targetPath: 'S:\\junc\\Ref', kind: 'folder', expectedRevision: 0 }),
+    (err) => err.code === 'invalid_target' && /symlinks.*junctions/i.test(err.message));
+});
+
+test('JB-090: listAsync, findCoveringAsync, IPC list, and withExternalReadGrant avoid sync disk probes', async () => {
+  const { reference, authority, storePath, project } = layout();
+  const guide = path.join(reference, 'guide.md');
+  const writer = new FileAccessRuleStore(storePath);
+  const rule = writer.save({ authority, targetPath: guide, expectedRevision: 0 });
+
+  let syncCalls = 0;
+  let asyncCalls = 0;
+  const trackingFs = {
+    realpathSync: { native: (...args) => { syncCalls += 1; return fs.realpathSync.native(...args); } },
+    lstatSync: (...args) => { syncCalls += 1; return fs.lstatSync(...args); },
+    readdirSync: (...args) => { syncCalls += 1; return fs.readdirSync(...args); },
+    promises: {
+      realpath: (...args) => { asyncCalls += 1; return fs.promises.realpath(...args); },
+      lstat: (...args) => { asyncCalls += 1; return fs.promises.lstat(...args); },
+      readdir: (...args) => { asyncCalls += 1; return fs.promises.readdir(...args); },
+    },
+  };
+  const store = new FileAccessRuleStore(storePath, { fsImpl: trackingFs });
+  const listed = await store.listAsync('project_alpha', { rootPaths: [project], rootId: authority.root_id });
+  assert.deepEqual(listed, [{ id: rule.id, kind: 'file', path: guide, name: 'guide.md', status: 'ok' }]);
+  assert.equal(syncCalls, 0);
+  assert.ok(asyncCalls > 0);
+
+  asyncCalls = 0;
+  const covered = await store.findCoveringAsync({ projectAuthority: authority, requestedPath: guide });
+  assert.equal(covered.rule.id, rule.id);
+  assert.equal(syncCalls, 0);
+  assert.ok(asyncCalls > 0);
+
+  asyncCalls = 0;
+  const { deps } = grantDeps(store, authority);
+  const granted = { schema_version: 1, status: 'granted', operation_id: 'call_async' };
+  const wrapped = withExternalReadGrant(() => granted, () => deps);
+  const result = await wrapped({ phase: 'check', tool_name: 'read_file', arguments: { path: guide } });
+  assert.deepEqual(result.external_read, { version: 1, kind: 'file', path: guide });
+  assert.equal(syncCalls, 0);
+  assert.ok(asyncCalls > 0);
+});
+
+test('JB-090 review: async list snapshots revision, bounds concurrency, and async grants re-verify rule and authority', async () => {
+  const { reference, authority, storePath, project } = layout();
+  const files = Array.from({ length: 10 }, (_, index) => {
+    const file = path.join(reference, `note-${index}.md`);
+    fs.writeFileSync(file, `note ${index}\n`);
+    return file;
+  });
+  const seed = new FileAccessRuleStore(storePath);
+  let rev = 0;
+  const saved = files.map((file) => seed.save({ authority, targetPath: file, expectedRevision: rev++ }));
+
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let releaseFirst;
+  const firstPaused = new Promise((resolve) => { releaseFirst = resolve; });
+  let pauseFirst = false;
+  const controlledFs = {
+    realpathSync: fs.realpathSync,
+    lstatSync: fs.lstatSync,
+    readdirSync: fs.readdirSync,
+    promises: {
+      realpath: async (target) => {
+        inFlight += 1;
+        if (inFlight > maxInFlight) maxInFlight = inFlight;
+        try {
+          if (pauseFirst) {
+            pauseFirst = false;
+            await firstPaused;
+          } else {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+          }
+          return await fs.promises.realpath(target);
+        } finally {
+          inFlight -= 1;
+        }
+      },
+      lstat: (...args) => fs.promises.lstat(...args),
+      readdir: (...args) => fs.promises.readdir(...args),
+    },
+  };
+  const store = new FileAccessRuleStore(storePath, { fsImpl: controlledFs });
+
+  // Bounded concurrency (<= 4) and preserved order across 10 rules.
+  const listed = await store.listAsync('project_alpha', { rootPaths: [project], rootId: authority.root_id });
+  assert.deepEqual(listed.map((row) => row.id), saved.map((row) => row.id));
+  assert.ok(maxInFlight > 1 && maxInFlight <= 4, `expected bounded concurrency 2..4, got ${maxInFlight}`);
+
+  // Revision captured before await: removing a rule mid-list leaves the listed revision at the pre-removal snapshot.
+  const handlers = fileAccessHandlers({
+    toolPermissionStore: { fileAccessRules: store },
+    backendService: { projectAuthority: { captureProject: () => authority } },
+    pickFile: null,
+  });
+  pauseFirst = true;
+  const listPromise = handlers['tools.listFileAccessRules']({}, { projectId: 'project_alpha' });
+  await new Promise(setImmediate);
+  const removed = handlers['tools.removeFileAccessRule']({}, { id: saved[9].id, expectedRevision: store.revision });
+  assert.equal(removed.ok, true);
+  releaseFirst();
+  const listedResult = await listPromise;
+  assert.equal(listedResult.revision, removed.revision - 1);
+  assert.equal(listedResult.rules.length, 10);
+
+  // Mid-probe rule removal in findCoveringAsync refuses the grant instead of returning a revoked rule.
+  let releaseRevoke;
+  const revokeGate = new Promise((resolve) => { releaseRevoke = resolve; });
+  const revokeFs = {
+    realpathSync: fs.realpathSync,
+    lstatSync: fs.lstatSync,
+    readdirSync: fs.readdirSync,
+    promises: {
+      realpath: async (target) => { await revokeGate; return fs.promises.realpath(target); },
+      lstat: (...args) => fs.promises.lstat(...args),
+      readdir: (...args) => fs.promises.readdir(...args),
+    },
+  };
+  const revokeStore = new FileAccessRuleStore(storePath, { fsImpl: revokeFs });
+  const coverPromise = revokeStore.findCoveringAsync({ projectAuthority: authority, requestedPath: files[0] });
+  await new Promise(setImmediate);
+  revokeStore.remove({ id: saved[0].id, expectedRevision: revokeStore.revision });
+  releaseRevoke();
+  const revokedResult = await coverPromise;
+  assert.equal(revokedResult.rule, null);
+  assert.equal(revokedResult.reason, 'rule_revoked');
+
+  // Mid-probe authority rebind in withExternalReadGrant refuses to attach external_read.
+  let releaseRebind;
+  const rebindGate = new Promise((resolve) => { releaseRebind = resolve; });
+  const rebindFs = {
+    realpathSync: fs.realpathSync,
+    lstatSync: fs.lstatSync,
+    readdirSync: fs.readdirSync,
+    promises: {
+      realpath: async (target) => { await rebindGate; return fs.promises.realpath(target); },
+      lstat: (...args) => fs.promises.lstat(...args),
+      readdir: (...args) => fs.promises.readdir(...args),
+    },
+  };
+  const rebindStore = new FileAccessRuleStore(storePath, { fsImpl: rebindFs });
+  let currentAuthority = { ...authority, root_revision: 1 };
+  const granted = { schema_version: 1, status: 'granted', operation_id: 'call_rebind' };
+  const wrapped = withExternalReadGrant(() => granted, () => ({
+    rules: rebindStore,
+    captureProject: () => currentAuthority,
+    sessionAuthority: () => currentAuthority,
+    log: () => {},
+  }));
+  const grantPromise = wrapped({ phase: 'check', tool_name: 'read_file', arguments: { path: files[1] } });
+  await new Promise(setImmediate);
+  currentAuthority = { ...authority, root_id: 'root_rebound', root_revision: 2 };
+  releaseRebind();
+  const grantAnswer = await grantPromise;
+  assert.equal(grantAnswer.external_read, undefined);
+});
+
+test('JB-102: covered reads skip child readdir scans and block deep portable Jenny profiles', async () => {
+  const { reference, authority, storePath } = layout();
+  const deepProfile = path.join(reference, 'a', 'b', 'portable-jenny');
+  fs.mkdirSync(deepProfile, { recursive: true });
+  fs.writeFileSync(path.join(deepProfile, 'profile-owner.json'), '{"host_mode":"desktop"}');
+  const deepFile = path.join(deepProfile, 'sessions.db');
+  fs.writeFileSync(deepFile, 'secret');
+  const cleanFile = path.join(reference, 'guide.md');
+  let readdirCalls = 0;
+  const countingFs = {
+    realpathSync: fs.realpathSync, lstatSync: fs.lstatSync, readdirSync: fs.readdirSync,
+    promises: {
+      realpath: (...a) => fs.promises.realpath(...a),
+      lstat: (...a) => fs.promises.lstat(...a),
+      readdir: (...a) => { readdirCalls += 1; return fs.promises.readdir(...a); },
+    },
+  };
+  const store = new FileAccessRuleStore(storePath, { fsImpl: countingFs });
+  store.save({ authority, kind: 'folder', targetPath: reference, expectedRevision: 0 });
+  const ok = await store.findCoveringAsync({ projectAuthority: authority, requestedPath: cleanFile });
+  assert.equal(ok.reason, 'rule_matched');
+  assert.equal(readdirCalls, 0);
+  const blocked = await store.findCoveringAsync({ projectAuthority: authority, requestedPath: deepFile });
+  assert.equal(blocked.rule, null);
+  assert.equal(blocked.reason, 'too_broad');
+  assert.equal(readdirCalls, 0);
 });

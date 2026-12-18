@@ -91,7 +91,7 @@
   z-index: var(--z-popover);
   overflow: hidden;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--surface-popover-background);
   box-shadow: var(--shadow-elevation-3);
 }

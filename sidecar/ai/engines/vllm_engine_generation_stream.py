@@ -177,9 +177,10 @@ def _decode_sse_line(line: str) -> Any:
     if data_str.strip() == _SSE_DONE_SENTINEL:
         return _SSE_DONE
     try:
-        return json.loads(data_str)
-    except json.JSONDecodeError:
+        value = json.loads(data_str)
+    except (json.JSONDecodeError, RecursionError):
         return _SSE_SKIP
+    return value if isinstance(value, dict) else _SSE_SKIP
 
 
 def _emit_thinking(
@@ -233,20 +234,20 @@ def _emit_content(
         # Provider already separated reasoning into native reasoning_content;
         # keep visible content verbatim so literal tags in code stay intact.
         visible_text = content
+    elif reasoning_parser is not None and not state.native_thinking_seen:
+        parsed_reasoning, parsed_visible = reasoning_parser.feed(content)
+        reasoning_text = engine._sanitize_thinking(parsed_reasoning)
+        visible_text = state.content_sanitizer.sanitize(
+            parsed_visible, engine._sanitize_content
+        )
+        if reasoning_text and reasoning_parser.used_markers:
+            engine._log_reasoning_parser_fallback(
+                parser_mode="stream_fallback",
+                reasoning_chars=len(reasoning_text),
+                visible_chars=len(visible_text),
+            )
     else:
         visible_text = state.content_sanitizer.sanitize(content, engine._sanitize_content)
-        if reasoning_parser is not None and not state.native_thinking_seen:
-            parsed_reasoning, parsed_visible = reasoning_parser.feed(content)
-            reasoning_text = engine._sanitize_thinking(parsed_reasoning)
-            visible_text = state.content_sanitizer.sanitize(
-                parsed_visible, engine._sanitize_content
-            )
-            if reasoning_text and reasoning_parser.used_markers:
-                engine._log_reasoning_parser_fallback(
-                    parser_mode="stream_fallback",
-                    reasoning_chars=len(reasoning_text),
-                    visible_chars=len(visible_text),
-                )
     if reasoning_text and (yield from _emit_thinking(engine, state, reasoning_text)):
         return True
     if visible_text:
@@ -264,6 +265,8 @@ def _consume_frame(  # noqa: PLR0913 - the turn's per-frame collaborators.
     metrics: Any,
 ) -> Generator[Any, None, bool]:
     """Handle one decoded frame; True when the line loop must stop."""
+    if not isinstance(chunk, dict):
+        return False
     probe.note_frame(chunk)
     if str(chunk.get("object") or "") == FINISH_REASON_PROVIDER_ERROR:
         # In-band error frame: terminal, but not success.
@@ -287,7 +290,9 @@ def _consume_frame(  # noqa: PLR0913 - the turn's per-frame collaborators.
     choices = chunk.get("choices")
     if not isinstance(choices, list) or not choices:
         return False
-    delta = choices[0].get("delta", {}) if isinstance(choices[0], dict) else {}
+    delta = choices[0].get("delta") if isinstance(choices[0], dict) else None
+    if not isinstance(delta, dict):
+        return False
     if has_generated_delta(chunk):
         engine._record_first_chunk()
     if (yield from _emit_native_reasoning(engine, state, extract_reasoning_delta(delta))):

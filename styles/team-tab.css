@@ -227,10 +227,12 @@
 }
 
 .team-head {
+  box-sizing: border-box;
   display: flex;
   flex: none;
   align-items: center;
   gap: var(--space-5);
+  inline-size: 100%;
   min-height: 46px;
   padding: var(--space-4) var(--space-9);
   border-bottom: 1px solid var(--line);

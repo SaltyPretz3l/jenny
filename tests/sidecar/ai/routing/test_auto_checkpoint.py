@@ -712,3 +712,16 @@ def test_an_approved_read_only_batch_binds_nothing(monkeypatch):
     )
 
     assert "restore_point" not in loop_run.runtime.__dict__
+
+
+def test_maybe_create_auto_checkpoint_skips_rpc_when_workspace_root_is_empty(monkeypatch):
+    calls = []
+    monkeypatch.setattr(_auto_ckpt, "execute_electron_tool", calls.append)
+    loop_run = _make_loop_run()
+    loop_run.request_context = SimpleNamespace(execution_context=SimpleNamespace(root_path=None))
+
+    maybe_create_auto_checkpoint(loop_run, _mutating_remaining())
+
+    assert calls == []
+    assert loop_run.checkpoint_created is True
+    assert loop_run.restore_point == {"kind": "none", "reason": "unavailable"}

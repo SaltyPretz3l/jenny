@@ -58,9 +58,9 @@ test('the closed lists: rate limits and the manager hold end nothing; the lease 
   assert.ok(VIEW_ENDING.has('session_not_found'));
   assert.deepEqual(Object.keys(projectConversations).sort(), ['CONVERSATION_LIMITS', 'ROOM_METHODS', 'VIEW_ENDING', 'createProjectConversations']);
   assert.deepEqual(ROOM_METHODS, ['conversationMessagePost', 'conversationMessageEdit', 'conversationMessageDelete',
-    'conversationMessageReact', 'conversationTyping', 'conversationQueueEdit', 'conversationQueueRemove', 'conversationQueueReorder',
+    'conversationMessageReact', 'conversationMessageAskJenny', 'conversationTyping', 'conversationQueueEdit', 'conversationQueueRemove', 'conversationQueueReorder',
     'conversationThreadRead', 'conversationThreadPost', 'conversationThreadEdit', 'conversationThreadDelete', 'conversationThreadReact',
-    'conversationStatus']); // row 223 Phase 7: the list grows by the conversation status call
+    'conversationStatus']); // row 259: Send to Jenny joins the room calls
 });
 
 test('no control command is ever sent: open, close and close-all only view; the timers are the viewing ones', async () => {

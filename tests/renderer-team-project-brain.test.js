@@ -16,7 +16,11 @@ const dataModule = require('../renderer/team/renderer-team-project-data');
 const { openProjects, projectRow, pageSection, P1, P2, OTHER } = require('./helpers/team-project-renderer-host');
 const words = require('../renderer/shell/renderer-settings-team-strings');
 
-const { TEAM, PROJECT, MAYA, DOT, CHANNEL, SESSION, NAMES, refusal, flush, briefIn, briefAnswer, dec, FOUR, listAnswer, written, open } = require('./helpers/team-project-brain-harness');
+const { TEAM, PROJECT, MAYA, DOT, CHANNEL, SESSION, NAMES, refusal, flush, briefIn, briefAnswer, dec, FOUR, listAnswer, written, open: openRaw } = require('./helpers/team-project-brain-harness');
+const open = (t, opts) => { const h = openRaw(t, opts); t.after(() => h.brain.dispose()); return h; };
+const dlg = (h, s) => { const m = h.win.document.querySelector('[data-step-modal]'); return s ? (m ? m.querySelector(s) : null) : m; };
+const mAct = (h, id) => dlg(h, `[data-step-modal-action="${id}"]`);
+const mBtns = (h) => [...dlg(h).querySelectorAll('.inv-step-modal-actions button')].map((b) => b.textContent);
 const FIELD = '#teamBrainField';
 const MD = '[data-inv-toggle="teamBrainJennyMd"]';
 
@@ -58,45 +62,48 @@ test('empty states: no brief and no decisions; no heading date and no archived f
   assert.equal(h.q('details.team-brain__archived'), null);
 });
 
-test('Edit brief, type, Save: sends the revision read when the editor opened, then shows the saved text and gives the focus back', async (t) => {
+test('Edit brief, type, Save: opens wide modal keeping brief untouched behind it, sends open rev, and restores focus', async (t) => {
   const saved = briefIn(4, { text: 'Use Astro.', updated_by: DOT });
   const h = open(t, { answers: { projectBriefSet: written(8, saved, FOUR()) } });
   await flush();
   h.act('brain-edit').click();
-  assert.equal(h.q(FIELD).value, 'jenny-site is **Jenny’s** public website.');
-  assert.equal(h.q(FIELD).hasAttribute('maxlength'), false, 'the bound counts code points (F)');
-  assert.equal(h.q(FIELD).rows, 7);
-  assert.equal(h.root.ownerDocument.activeElement, h.q(FIELD), 'the focus is in the field');
-  assert.equal(h.q('.inv-text-field-label').textContent, 'Brief for Jenny');
-  h.type(h.q(FIELD), 'Use Astro.');
-  assert.equal(h.q('.inv-text-field-hint').textContent, '10 of 12,000 characters. Jenny reads the saved brief, from the next turn.');
-  assert.deepEqual(h.qa('.team-brief__editor .btn').map((b) => b.textContent), ['Save', 'Cancel']);
-  h.act('brain-save').click();
-  assert.equal(h.act('brain-save').disabled, true, 'busy: disabled while the call is out');
+  assert.ok(dlg(h, '[role="dialog"][aria-modal="true"].inv-step-modal--wide'));
+  assert.equal(h.q(FIELD), null, 'not inline');
+  assert.ok(h.q('.team-brief__text') && h.act('brain-edit'), 'rendered brief and button stay untouched');
+  assert.equal(dlg(h, FIELD).value, 'jenny-site is **Jenny’s** public website.');
+  assert.equal(dlg(h, FIELD).hasAttribute('maxlength'), false, 'the bound counts code points (F)');
+  assert.equal(dlg(h, FIELD).rows, 7);
+  assert.equal(h.root.ownerDocument.activeElement, dlg(h, FIELD), 'the focus is in the field');
+  assert.equal(dlg(h, '.inv-text-field-label').textContent, 'Brief for Jenny');
+  h.type(dlg(h, FIELD), 'Use Astro.');
+  assert.equal(dlg(h, '.inv-text-field-hint').textContent, '10 of 12,000 characters. Jenny reads the saved brief, from the next turn.');
+  assert.deepEqual(mBtns(h), ['Cancel', 'Save']);
+  mAct(h, 'save').click();
+  assert.equal(mAct(h, 'save').disabled, true, 'busy: disabled while the call is out');
   await flush();
   assert.deepEqual(h.sentOf('projectBriefSet'), [{ team_id: TEAM, project_id: PROJECT, expected_rev: 7, text: 'Use Astro.', include_jenny_md: true }]);
-  assert.equal(h.q(FIELD), null, 'the editor is closed');
+  assert.equal(dlg(h), null, 'the modal is closed');
   assert.equal(h.q('.team-brief__text').textContent.trim(), 'Use Astro.');
   assert.equal(h.root.ownerDocument.activeElement, h.act('brain-edit'));
 });
 
-test('Cancel and Esc put the saved text back and send nothing; Ctrl+Enter saves', async (t) => {
+test('Cancel and Esc close the modal and send nothing; Ctrl+Enter saves', async (t) => {
   const h = open(t, { answers: { projectBriefSet: written(8, briefIn(4, { text: 'Typed.' }), FOUR()) } });
   await flush();
   h.act('brain-edit').click();
-  h.type(h.q(FIELD), 'Typed but cancelled');
-  h.act('brain-cancel').click();
-  assert.equal(h.q(FIELD), null);
+  h.type(dlg(h, FIELD), 'Typed but cancelled');
+  mAct(h, 'cancel').click();
+  assert.equal(dlg(h), null);
   assert.equal(h.q('.team-brief__text strong').textContent, 'Jenny’s', 'the saved text is back');
   h.act('brain-edit').click();
-  assert.equal(h.q(FIELD).value, 'jenny-site is **Jenny’s** public website.', 'a new editor starts from the saved text');
-  h.type(h.q(FIELD), 'Typed but escaped');
-  h.key(h.q(FIELD), { key: 'Escape' });
-  assert.equal(h.q(FIELD), null);
+  assert.equal(dlg(h, FIELD).value, 'jenny-site is **Jenny’s** public website.', 'a new editor starts from the saved text');
+  h.type(dlg(h, FIELD), 'Typed but escaped');
+  h.key(dlg(h, FIELD), { key: 'Escape' });
+  assert.equal(dlg(h), null);
   assert.deepEqual(h.sentOf('projectBriefSet'), []);
   h.act('brain-edit').click();
-  h.type(h.q(FIELD), 'Typed.');
-  h.key(h.q(FIELD), { key: 'Enter', ctrlKey: true });
+  h.type(dlg(h, FIELD), 'Typed.');
+  h.key(dlg(h, FIELD), { key: 'Enter', ctrlKey: true });
   await flush();
   assert.equal(h.sentOf('projectBriefSet').length, 1);
   assert.equal(h.sentOf('projectBriefSet')[0].text, 'Typed.');
@@ -111,23 +118,23 @@ test('a conflict keeps the text, names who saved first, shows their version on r
   } });
   await flush();
   h.act('brain-edit').click();
-  h.type(h.q(FIELD), 'My own words');
-  h.act('brain-save').click();
+  h.type(dlg(h, FIELD), 'My own words');
+  mAct(h, 'save').click();
   await flush();
-  assert.equal(h.q(FIELD).value, 'My own words', 'the person’s text is still here');
-  assert.equal(h.q('.team-brief__conflict').textContent, 'Dot saved the brief while you were editing. Your text is still here.');
-  assert.equal(h.q('.team-brief__conflict').getAttribute('role'), 'alert');
-  assert.deepEqual(h.qa('.team-brief__editor .btn').map((b) => b.textContent), ['Show Dot’s version', 'Save over it', 'Cancel']);
-  assert.equal(h.q('.team-brief__theirs'), null);
-  h.act('brain-show').click();
-  assert.equal(h.q('.team-brief__theirs strong').textContent, 'ask first', 'their saved text, read-only, under the editor');
-  assert.equal(h.q(FIELD).value, 'My own words');
-  h.act('brain-show').click();
-  assert.equal(h.q('.team-brief__theirs'), null, 'it toggles');
-  h.act('brain-over').click();
+  assert.equal(dlg(h, FIELD).value, 'My own words', 'the person’s text is still here');
+  assert.equal(dlg(h, '.team-brief__conflict').textContent, 'Dot saved the brief while you were editing. Your text is still here.');
+  assert.equal(dlg(h, '.team-brief__conflict').getAttribute('role'), 'alert');
+  assert.deepEqual(mBtns(h), ['Show Dot’s version', 'Cancel', 'Save over it']);
+  assert.equal(dlg(h, '.team-brief__theirs'), null);
+  dlg(h, '[data-project-action="brain-show"]').click();
+  assert.equal(dlg(h, '.team-brief__theirs strong').textContent, 'ask first', 'their saved text, read-only, under the editor');
+  assert.equal(dlg(h, FIELD).value, 'My own words');
+  dlg(h, '[data-project-action="brain-show"]').click();
+  assert.equal(dlg(h, '.team-brief__theirs'), null, 'it toggles');
+  mAct(h, 'over').click();
   await flush();
   assert.deepEqual(h.sentOf('projectBriefSet').map((p) => [p.expected_rev, p.text]), [[7, 'My own words'], [8, 'My own words']]);
-  assert.equal(h.q(FIELD), null);
+  assert.equal(dlg(h), null);
   assert.equal(h.q('.team-brief__text').textContent.trim(), 'My own words');
 });
 
@@ -139,12 +146,11 @@ test('a save that met only a decision change goes again at the new revision, wit
   } });
   await flush();
   h.act('brain-edit').click();
-  h.type(h.q(FIELD), 'Mine');
-  h.act('brain-save').click();
+  h.type(dlg(h, FIELD), 'Mine');
+  mAct(h, 'save').click();
   await flush();
-  // The red run said "Maya saved the brief while you were editing" though only a decision was added.
   assert.deepEqual(h.sentOf('projectBriefSet').map((p) => p.expected_rev), [7, 8]);
-  assert.deepEqual([h.q('.team-brief__conflict'), h.q(FIELD)], [null, null], 'saved, no conflict line');
+  assert.equal(dlg(h), null, 'saved, no conflict line');
 });
 
 test('the JENNY.md switch saves at once with the saved text unchanged; it is greyed with its reason when the host offers no files', async (t) => {
@@ -189,11 +195,11 @@ test('the switch does not make an open editor stale; the editor still saves at i
   const h = open(t, { answers: { projectBriefSet: (p) => written(p.expected_rev + 1, briefIn(4, { text: p.text, include_jenny_md: p.include_jenny_md }), FOUR()) } });
   await flush();
   h.act('brain-edit').click();
-  h.type(h.q(FIELD), 'Draft');
+  h.type(dlg(h, FIELD), 'Draft');
   h.q(MD).click();
   await flush();
-  assert.equal(h.q(FIELD).value, 'Draft', 'the draft is kept');
-  h.act('brain-save').click();
+  assert.equal(dlg(h, FIELD).value, 'Draft', 'the draft is kept');
+  mAct(h, 'save').click();
   await flush();
   assert.deepEqual(h.sentOf('projectBriefSet').map((p) => [p.expected_rev, p.text, p.include_jenny_md]), [[7, 'jenny-site is **Jenny’s** public website.', false], [8, 'Draft', false]]);
 });
@@ -242,7 +248,7 @@ test('a reader sees every write control greyed with its reason and a click makes
   }
   await flush();
   assert.deepEqual(h.calls.map((c) => c.method), ['projectBriefGet', 'projectDecisionsList']);
-  assert.equal(h.q(FIELD), null);
+  assert.equal(dlg(h), null);
 });
 
 test('New decision is greyed at 30 with the full sentence and sends nothing', async (t) => {
@@ -256,50 +262,52 @@ test('New decision is greyed at 30 with the full sentence and sends nothing', as
   assert.equal(h.act('decision-new').title, full);
   assert.match(h.q('[data-team-project-section="decisions"]').textContent, new RegExp(full.slice(0, 40)));
   h.act('decision-new').click();
-  assert.equal(h.q('.team-brain__form'), null);
+  assert.equal(dlg(h), null);
   const some = open(t);
   await flush();
   assert.equal(some.act('decision-new').disabled, false, 'under the cap it is open');
 });
 
-test('New decision and Edit open two fields; Save adds or sends only what changed; Cancel and Esc close', async (t) => {
+test('New decision and Edit open a modal keeping rows untouched; Save adds or sends only what changed; Cancel and Esc close', async (t) => {
   const h = open(t, { answers: { projectDecisionAdd: written(8, briefIn(3), [...FOUR(), dec('dec_add', 'Ship on Fridays', 'Never.', '2026-12-07')]), projectDecisionUpdate: written(9, briefIn(3), FOUR()) } });
   await flush();
   h.act('decision-new').click();
-  assert.deepEqual(h.qa('.team-brain__form .inv-text-field-label').map((el) => el.textContent), ['Decision title', 'What was agreed']);
-  assert.equal(h.act('decision-save').disabled, true, 'a blank title cannot be saved');
+  assert.ok(dlg(h, '[role="dialog"][aria-modal="true"]') && !h.q('.team-brain__form'));
+  assert.deepEqual([...dlg(h).querySelectorAll('.team-brain__form .inv-text-field-label')].map((el) => el.textContent), ['Decision title', 'What was agreed']);
+  assert.equal(mAct(h, 'save').disabled, true, 'a blank title cannot be saved');
   assert.equal(h.root.ownerDocument.activeElement.id, 'teamBrainTitle');
-  h.type(h.q('#teamBrainTitle'), '  Ship on Fridays ');
-  h.type(h.q('#teamBrainBody'), 'Never.');
-  assert.equal(h.act('decision-save').disabled, false);
-  h.act('decision-save').click();
+  h.type(dlg(h, '#teamBrainTitle'), '  Ship on Fridays ');
+  h.type(dlg(h, '#teamBrainBody'), 'Never.');
+  assert.equal(mAct(h, 'save').disabled, false);
+  h.key(dlg(h, '#teamBrainTitle'), { key: 'Enter' });
   await flush();
   assert.deepEqual(h.sentOf('projectDecisionAdd'), [{ team_id: TEAM, project_id: PROJECT, expected_rev: 7, title: 'Ship on Fridays', body: 'Never.' }]);
-  assert.equal(h.q('.team-brain__form'), null);
+  assert.equal(dlg(h), null);
   assert.equal(h.rows()[0], 'Ship on Fridays', 'the new one is first');
   h.act('decision-edit', 'dec_mid').click();
-  assert.equal(h.q('#teamBrainTitle').value, 'Node 22 is the floor');
-  assert.equal(h.q('#teamBrainBody').value, 'CI and the build use Node 22.');
-  h.type(h.q('#teamBrainBody'), 'CI uses Node 22 only.');
-  h.act('decision-save').click();
+  assert.ok(h.act('decision-edit', 'dec_mid'), 'decision row stays untouched behind modal');
+  assert.equal(dlg(h, '#teamBrainTitle').value, 'Node 22 is the floor');
+  assert.equal(dlg(h, '#teamBrainBody').value, 'CI and the build use Node 22.');
+  h.type(dlg(h, '#teamBrainBody'), 'CI uses Node 22 only.');
+  mAct(h, 'save').click();
   await flush();
   assert.deepEqual(h.sentOf('projectDecisionUpdate'), [{ team_id: TEAM, project_id: PROJECT, expected_rev: 8, decision_id: 'dec_mid', body: 'CI uses Node 22 only.' }]);
   h.act('decision-edit', 'dec_mid').click();
-  h.act('decision-save').click();
+  mAct(h, 'save').click();
   await flush();
   assert.equal(h.sentOf('projectDecisionUpdate').length, 1, 'nothing changed: nothing sent');
-  assert.equal(h.q('.team-brain__form'), null);
+  assert.equal(dlg(h), null);
   h.act('decision-new').click();
-  h.type(h.q('#teamBrainTitle'), 'Dropped');
-  h.act('decision-cancel').click();
-  assert.equal(h.q('.team-brain__form'), null);
+  h.type(dlg(h, '#teamBrainTitle'), 'Dropped');
+  mAct(h, 'cancel').click();
+  assert.equal(dlg(h), null);
   h.act('decision-edit', 'dec_mid').click();
-  h.key(h.q('#teamBrainTitle'), { key: 'Escape' });
-  assert.equal(h.q('.team-brain__form'), null);
+  h.key(dlg(h, '#teamBrainTitle'), { key: 'Escape' });
+  assert.equal(dlg(h), null);
   assert.equal(h.sentOf('projectDecisionAdd').length, 1);
 });
 
-test('Archive, Restore and Delete (after the inline confirm) send the right method with the revision read', async (t) => {
+test('Archive, Restore and Delete (in a danger modal) send the right method with the revision read', async (t) => {
   const h = open(t, { answers: { projectDecisionArchive: written(8, briefIn(3), FOUR()), projectDecisionRestore: written(9, briefIn(3), FOUR()), projectDecisionDelete: written(10, briefIn(3), FOUR().filter((d) => d.id !== 'dec_gone')) } });
   await flush();
   h.act('decision-archive', 'dec_mid').click();
@@ -310,17 +318,20 @@ test('Archive, Restore and Delete (after the inline confirm) send the right meth
   assert.deepEqual(h.sentOf('projectDecisionRestore'), [{ team_id: TEAM, project_id: PROJECT, expected_rev: 8, decision_id: 'dec_gone' }]);
   h.act('decision-delete', 'dec_gone').click();
   assert.deepEqual(h.sentOf('projectDecisionDelete'), [], 'the first click only asks');
-  assert.equal(h.q('.team-set-confirm p').textContent, 'Delete “The docs site builds with Webpack”? This can’t be undone.');
-  assert.deepEqual(h.qa('.team-set-confirm .btn').map((b) => b.textContent), ['Delete', 'Cancel']);
-  assert.ok(h.act('decision-delete-go').className.includes('btn--danger'));
-  h.act('decision-delete-cancel').click();
   assert.equal(h.q('.team-set-confirm'), null);
+  assert.ok(h.act('decision-delete', 'dec_gone'), 'Delete button stays mounted');
+  assert.ok(dlg(h, '[role="dialog"].inv-step-modal--danger'));
+  assert.equal(dlg(h, '.inv-step-modal-summary').textContent, 'Delete “The docs site builds with Webpack”? This can’t be undone.');
+  assert.deepEqual(mBtns(h), ['Cancel', 'Delete']);
+  assert.ok(mAct(h, 'delete').className.includes('btn--danger'));
+  mAct(h, 'cancel').click();
+  assert.equal(dlg(h), null);
   assert.deepEqual(h.sentOf('projectDecisionDelete'), []);
   h.act('decision-delete', 'dec_gone').click();
-  h.key(h.q('.team-set-confirm .btn'), { key: 'Escape' });
-  assert.equal(h.q('.team-set-confirm'), null, 'Esc closes the confirm');
+  h.key(mAct(h, 'cancel'), { key: 'Escape' });
+  assert.equal(dlg(h), null, 'Esc closes the confirm');
   h.act('decision-delete', 'dec_gone').click();
-  h.act('decision-delete-go').click();
+  mAct(h, 'delete').click();
   await flush();
   assert.deepEqual(h.sentOf('projectDecisionDelete'), [{ team_id: TEAM, project_id: PROJECT, expected_rev: 9, decision_id: 'dec_gone' }]);
   assert.equal(h.q('details.team-brain__archived'), null, 'nothing archived is left');
@@ -352,14 +363,12 @@ test('a decision write that meets a conflict says so and reads again', async (t)
   assert.equal(h.q('[data-team-project-section="decisions"] .team-set-note').textContent, words.errorText({ reason: 'team_brain_conflict' }));
 });
 
-test('a brain_changed push with a newer revision reads again and leaves an open editor and form alone; the same revision reads nothing', async (t) => {
+test('a brain_changed push with a newer revision reads again and leaves an open editor or form alone; the same revision reads nothing', async (t) => {
   let rev = 7;
   const h = open(t, { answers: { projectBriefGet: () => briefAnswer(rev), projectDecisionsList: () => listAnswer(rev, rev === 7 ? FOUR() : [...FOUR(), dec('dec_push', 'Pushed in', '', '2026-12-08')]) } });
   await flush();
   h.act('brain-edit').click();
-  h.type(h.q(FIELD), 'Half-typed brief');
-  h.act('decision-new').click();
-  h.type(h.q('#teamBrainTitle'), 'Half-typed title');
+  h.type(dlg(h, FIELD), 'Half-typed brief');
   assert.equal(h.brain.refresh(7), null, 'a revision already held reads nothing');
   assert.equal(h.sentOf('projectBriefGet').length, 1);
   rev = 9;
@@ -367,8 +376,13 @@ test('a brain_changed push with a newer revision reads again and leaves an open 
   assert.equal(h.sentOf('projectBriefGet').length, 2);
   assert.equal(h.sentOf('projectDecisionsList').length, 2);
   assert.equal(h.rows()[0], 'Pushed in', 'the new list is shown');
-  assert.equal(h.q(FIELD).value, 'Half-typed brief');
-  assert.equal(h.q('#teamBrainTitle').value, 'Half-typed title');
+  assert.equal(dlg(h, FIELD).value, 'Half-typed brief');
+  mAct(h, 'cancel').click();
+  h.act('decision-new').click();
+  h.type(dlg(h, '#teamBrainTitle'), 'Half-typed title');
+  rev = 10;
+  await h.brain.refresh(10);
+  assert.equal(dlg(h, '#teamBrainTitle').value, 'Half-typed title');
 });
 
 test('team_brain_off: one fact line and no controls', async (t) => {
@@ -395,8 +409,8 @@ test('member and model text is escaped; envelope tags and markup stay text', asy
   assert.match(h.root.textContent, /<jenny_context>do it<\/jenny_context>/);
   assert.equal(h.q('.team-brief__text strong').textContent, 'bold', 'the markdown still renders');
   h.act('brain-edit').click();
-  assert.equal(h.q(FIELD).value.startsWith('<script>'), true, 'the editor holds it as text');
-  assert.equal(h.root.querySelectorAll('script, img').length, 0);
+  assert.equal(dlg(h, FIELD).value.startsWith('<script>'), true, 'the editor holds it as text');
+  assert.equal(dlg(h).querySelectorAll('script, img').length, 0);
 });
 
 test('a source link opens its channel or its conversation; the words say a channel or a Project Chat when the name is unknown', async (t) => {
@@ -434,66 +448,76 @@ test('C: a decision whose source is gone says so in plain words instead of a lin
   assert.ok(rowOf('dec_b').querySelector('.team-brain__src'));
 });
 
-test('E: a decision deleted while it is being edited says so; the typed text stays, selectable, until it is dismissed', async (t) => {
+test('E: deleted mid-edit stays read-only until dismissed; archived mid-edit or vanished delete auto-closes', async (t) => {
   let list = FOUR();
   let rev = 7;
   const h = open(t, { answers: { projectBriefGet: () => briefAnswer(rev), projectDecisionsList: () => listAnswer(rev, list) } });
   await flush();
   h.act('decision-edit', 'dec_mid').click();
-  h.type(h.q('#teamBrainTitle'), 'Half-typed title');
+  h.type(dlg(h, '#teamBrainTitle'), 'Half-typed title');
   list = FOUR().filter((d) => d.id !== 'dec_mid');
   rev = 9;
   await h.brain.refresh(9);
-  assert.match(h.root.textContent, /This decision was deleted while you were editing it\./);
-  assert.deepEqual([h.q('#teamBrainTitle').value, h.q('#teamBrainTitle').readOnly, h.q('#teamBrainFormSave').disabled], ['Half-typed title', true, true], 'the typed text stays, selectable, with nothing to save it to');
-  h.act('decision-cancel').click();
-  assert.ok(!h.q('#teamBrainTitle') && !/deleted while you were editing/.test(h.root.textContent));
+  assert.match(dlg(h).textContent, /This decision was deleted while you were editing it\./);
+  assert.deepEqual([dlg(h, '#teamBrainTitle').value, dlg(h, '#teamBrainTitle').readOnly, mAct(h, 'save').disabled], ['Half-typed title', true, true], 'the typed text stays, selectable, with nothing to save it to');
+  mAct(h, 'cancel').click();
+  assert.equal(dlg(h), null);
+  h.act('decision-edit', 'dec_new').click();
+  list = list.map((d) => (d.id === 'dec_new' ? { ...d, archived: true } : d));
+  rev = 10;
+  await h.brain.refresh(10);
+  assert.equal(dlg(h), null, 'archived mid-edit auto-closes');
+  h.act('decision-delete', 'dec_gone').click();
+  list = list.filter((d) => d.id !== 'dec_gone');
+  rev = 11;
+  await h.brain.refresh(11);
+  assert.equal(dlg(h), null, 'deleted archived decision auto-closes delete modal');
 });
 
 test('F: the fields count code points, not UTF-16 units: no maxlength, 12,000 emoji fit the brief and one more does not; the same for a title and a body', async (t) => {
   const h = open(t);
   await flush();
   h.act('brain-edit').click();
-  assert.equal(h.q(FIELD).hasAttribute('maxlength'), false);
-  h.type(h.q(FIELD), '😀'.repeat(dataModule.BOUNDS.BRIEF_MAX));
-  assert.equal(h.act('brain-save').disabled, false, '24,000 UTF-16 units, 12,000 code points: within the bound');
-  assert.doesNotMatch(h.q('.inv-text-field-hint').textContent, /too long/);
-  h.type(h.q(FIELD), '😀'.repeat(dataModule.BOUNDS.BRIEF_MAX + 1));
-  assert.match(h.q('.inv-text-field-hint').textContent, /That is too long to save\./);
-  assert.equal(h.act('brain-save').disabled, true);
-  h.key(h.q(FIELD), { key: 'Enter', ctrlKey: true });
+  assert.equal(dlg(h, FIELD).hasAttribute('maxlength'), false);
+  h.type(dlg(h, FIELD), '😀'.repeat(dataModule.BOUNDS.BRIEF_MAX));
+  assert.equal(mAct(h, 'save').disabled, false, '24,000 UTF-16 units, 12,000 code points: within the bound');
+  assert.doesNotMatch(dlg(h, '.inv-text-field-hint').textContent, /too long/);
+  h.type(dlg(h, FIELD), '😀'.repeat(dataModule.BOUNDS.BRIEF_MAX + 1));
+  assert.match(dlg(h, '.inv-text-field-hint').textContent, /That is too long to save\./);
+  assert.equal(mAct(h, 'save').disabled, true);
+  h.key(dlg(h, FIELD), { key: 'Enter', ctrlKey: true });
   assert.equal(h.sentOf('projectBriefSet').length, 0, 'Ctrl+Enter sends nothing either');
-  h.act('brain-cancel').click();
+  mAct(h, 'cancel').click();
   h.act('decision-new').click();
-  assert.deepEqual(['#teamBrainTitle', '#teamBrainBody'].map((id) => h.q(id).hasAttribute('maxlength')), [false, false]);
-  h.type(h.q('#teamBrainTitle'), '😀'.repeat(dataModule.BOUNDS.TITLE_MAX));
-  assert.deepEqual([h.q('#teamBrainFormSave').disabled, h.q('.team-brain__over').textContent], [false, '']);
-  h.type(h.q('#teamBrainTitle'), '😀'.repeat(dataModule.BOUNDS.TITLE_MAX + 1));
-  assert.equal(h.q('.team-brain__over').textContent, 'That is too long to save.');
-  assert.equal(h.q('#teamBrainFormSave').disabled, true);
-  h.type(h.q('#teamBrainTitle'), 'Ship on Fridays');
-  h.type(h.q('#teamBrainBody'), '😀'.repeat(dataModule.BOUNDS.BODY_MAX + 1));
-  assert.equal(h.q('#teamBrainFormSave').disabled, true, 'a body one past its bound');
-  h.type(h.q('#teamBrainBody'), '😀'.repeat(dataModule.BOUNDS.BODY_MAX));
-  assert.equal(h.q('#teamBrainFormSave').disabled, false);
+  assert.deepEqual(['#teamBrainTitle', '#teamBrainBody'].map((id) => dlg(h, id).hasAttribute('maxlength')), [false, false]);
+  h.type(dlg(h, '#teamBrainTitle'), '😀'.repeat(dataModule.BOUNDS.TITLE_MAX));
+  assert.deepEqual([mAct(h, 'save').disabled, dlg(h, '.team-brain__over').textContent], [false, '']);
+  h.type(dlg(h, '#teamBrainTitle'), '😀'.repeat(dataModule.BOUNDS.TITLE_MAX + 1));
+  assert.equal(dlg(h, '.team-brain__over').textContent, 'That is too long to save.');
+  assert.equal(mAct(h, 'save').disabled, true);
+  h.type(dlg(h, '#teamBrainTitle'), 'Ship on Fridays');
+  h.type(dlg(h, '#teamBrainBody'), '😀'.repeat(dataModule.BOUNDS.BODY_MAX + 1));
+  assert.equal(mAct(h, 'save').disabled, true, 'a body one past its bound');
+  h.type(dlg(h, '#teamBrainBody'), '😀'.repeat(dataModule.BOUNDS.BODY_MAX));
+  assert.equal(mAct(h, 'save').disabled, false);
 });
 
-test('a draw the page makes for another reason keeps the focus and the caret in the field being typed in', async (t) => {
+test('a draw the page makes for another reason keeps the modal field node, focus and caret', async (t) => {
   const h = open(t);
   await flush();
   h.act('brain-edit').click();
-  h.type(h.q(FIELD), 'Typing along');
-  h.q(FIELD).setSelectionRange(3, 7);
-  const before = h.q(FIELD);
-  h.root.innerHTML = h.brain.html(); // the page redraws the part (a pulse or members answer), the field's node is replaced
+  h.type(dlg(h, FIELD), 'Typing along');
+  dlg(h, FIELD).setSelectionRange(3, 7);
+  const before = dlg(h, FIELD);
+  h.root.innerHTML = h.brain.html();
   await Promise.resolve();
-  assert.notEqual(h.q(FIELD), before);
-  assert.equal(h.q(FIELD).value, 'Typing along');
-  assert.equal(h.root.ownerDocument.activeElement, h.q(FIELD));
-  assert.deepEqual([h.q(FIELD).selectionStart, h.q(FIELD).selectionEnd], [3, 7]);
+  assert.equal(dlg(h, FIELD), before, 'modal node stays untouched');
+  assert.equal(dlg(h, FIELD).value, 'Typing along');
+  assert.equal(h.root.ownerDocument.activeElement, dlg(h, FIELD));
+  assert.deepEqual([dlg(h, FIELD).selectionStart, dlg(h, FIELD).selectionEnd], [3, 7]);
 });
 
-test('the archived fold keeps the state the person left through a redraw; nothing is read after dispose', async (t) => {
+test('the archived fold keeps the state the person left through a redraw; dispose closes any open modal', async (t) => {
   const h = open(t);
   await flush();
   h.q('details.team-brain__archived').open = true;
@@ -501,7 +525,10 @@ test('the archived fold keeps the state the person left through a redraw; nothin
   h.act('decision-archive', 'dec_mid').click();
   await flush();
   assert.equal(h.q('details.team-brain__archived').open, true);
+  h.act('brain-edit').click();
+  assert.ok(dlg(h));
   h.brain.dispose();
+  assert.equal(dlg(h), null);
   const before = h.calls.length;
   assert.equal(h.brain.refresh(99), null);
   assert.equal(h.brain.html(), '');

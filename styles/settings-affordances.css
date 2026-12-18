@@ -23,7 +23,7 @@
   gap: var(--space-3);
   min-height: 22px;
   padding: var(--space-1) var(--space-5);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-xs);
   border: 1px solid var(--settings-shell-muted-border);
   background: color-mix(in srgb, var(--settings-shell-muted-bg) 64%, transparent);
   color: var(--text-secondary);

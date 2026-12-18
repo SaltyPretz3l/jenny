@@ -13,6 +13,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const { createInputWatch } = require('./input-watch');
 const { createPageExtras } = require('./page-extras');
+const { createPageFullScreen } = require('./page-fullscreen');
 const { READER_WORLD_ID } = require('./page-reader-script');
 
 const OFFSCREEN_X = -32000;
@@ -194,6 +195,7 @@ function createPageHost({
   }
 
   function requestPermission(permission) {
+    if (permission === 'fullscreen') return !parked && !disposing;
     if (isUserHolding() && BY_HAND_PERMISSIONS.has(permission)) return true;
     if (Object.hasOwn(NOTED_PERMISSIONS, permission)) setNote({ kind: 'permission', what: NOTED_PERMISSIONS[permission] });
     return false;
@@ -340,6 +342,8 @@ function createPageHost({
     listen('zoom-changed', (_event, direction) => zoom(direction === 'in' ? 'in' : 'out'));
     listen('context-menu', (_event, params) => onContextMenu?.(params));
     listen('render-process-gone', () => onCrash?.());
+    listen('enter-html-full-screen', () => fullScreen.enter());
+    listen('leave-html-full-screen', () => fullScreen.leave(false));
     listen('before-input-event', (event, input) => watch.onKey(event, input));
     listen('before-mouse-event', (event, mouse) => watch.onMouse(event, mouse));
   }
@@ -348,6 +352,10 @@ function createPageHost({
     if (disposing) return;
     view.setBounds({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
   }
+
+  const fullScreen = createPageFullScreen({
+    window, attempt, isActive: () => !disposing && !parked, setBounds, getHomeRect: () => homeRect,
+  });
 
   const extras = createPageExtras({
     webContents, getActionContents: () => actionContents, worldId: READER_WORLD_ID, armView: (options) => armView(options),
@@ -418,6 +426,7 @@ function createPageHost({
   }
 
   function detach() {
+    fullScreen.leave(true);
     attempt(() => extras.dispose());
     for (const hook of REQUEST_HOOKS) attempt(() => browserSession.webRequest[hook](null));
     attempt(() => browserSession.setPermissionRequestHandler(null));
@@ -478,7 +487,7 @@ function createPageHost({
     await kickFrame();
     // The panel may have opened or moved meanwhile, and then the page stays where the panel put it.
     // Stop can leave this running with nobody waiting on it, so it must not throw.
-    attempt(() => setBounds(homeRect));
+    attempt(() => (fullScreen.isActive() ? fullScreen.sync() : setBounds(homeRect)));
     return true;
   }
 
@@ -523,11 +532,13 @@ function createPageHost({
       extras.place();
       parked = false;
       homeRect = { ...bounds };
-      setBounds(homeRect);
+      if (fullScreen.isActive()) fullScreen.sync();
+      else setBounds(homeRect);
     },
     offscreen: (size) => {
       // A hidden page must not keep the keyboard: whatever the user types next is for the app.
       if (attempt(() => webContents.isFocused?.())) attempt(() => window.webContents?.focus?.());
+      fullScreen.leave(true);
       extras.park();
       parked = true;
       homeRect = offscreenRect(size);

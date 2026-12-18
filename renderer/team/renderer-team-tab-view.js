@@ -171,7 +171,7 @@
 
   // The direct conversation with exactly this one other person, or undefined.
   function directWith(vm, memberId) {
-    return vm.directs.find((channel) => { const ids = channels.others(channel, vm.team.member_id); return ids.length === 1 && ids[0] === memberId; });
+    return (vm.directs || []).find((channel) => { const ids = channels.others(channel, vm.team.member_id); return ids.length === 1 && ids[0] === memberId; });
   }
 
   // The presence dot of a two-person conversation's other person (its fact as the tooltip), else ''. `named`: the
@@ -288,20 +288,28 @@
       + (folded ? '' : '<ul class="team-list" data-team-people-list>' + (people || []).map((member) => personLink(vm, member, known)).join('') + '</ul>') + note + '</div>';
   }
 
-  // "Jump to" in the search (row 221 D4 A): the names this list holds, each with the list's own row for it: the
-  // channels, the projects with their channels and conversations, then the other people. Matched on this PC; a row
-  // is drawn (`html()`) only when its name matches.
+  // "Jump to" in the search (row 221 D4 A; row 259 C8): the names this list holds, each with the list's own row for it: the
+  // channels, direct conversations, projects with their channels and conversations, then other people without a 1:1 DM.
   function jumpNames(vm) {
     const row = (channel, options) => channelRow(vm, channel, options);
     const known = Boolean(vm.presence);
     const where = jt('team.search.whereChannel', 'Channel');
+    const dmWhere = jt('team.search.whereDm', 'Direct message');
+    const directRows = (vm.directs || []).map((channel) => {
+      const ids = channels.others(channel, vm.team.member_id);
+      const lead = personDot(vm, ids) || '<span class="team-row__glyph" aria-hidden="true">' + escapeHtml(String(ids.length + 1)) + '</span>';
+      const name = vm.titleOf(channel.channel_id);
+      return { name, html: () => row(channel, { lead, name, title: projectColumn.withFacts(name, dmWhere), className: ' team-dm-row', meta: dmWhere }) };
+    });
     return [
       ...vm.channels.map((channel) => {
         const name = '#' + vm.channelName(channel.channel_id);
         return { name, html: () => row(channel, { meta: where, title: projectColumn.withFacts(name, where) }) };
       }),
+      ...directRows,
       ...projectColumn.jumpEntries(vm.projects, { channelRow: row }),
-      ...(peopleOf(vm) || []).filter((member) => member.member_id !== vm.team.member_id).map((member) => ({ name: String(member.display_name || ''), html: () => personButton(vm, member, known) })),
+      ...(peopleOf(vm) || []).filter((member) => member.member_id !== vm.team.member_id && !directWith(vm, member.member_id))
+        .map((member) => ({ name: String(member.display_name || ''), html: () => personButton(vm, member, known) })),
     ];
   }
 
@@ -437,7 +445,7 @@
     const level = notifyText(vm.notify);
     const bell = jt('team.chat.notify.label', 'Notifications: {level}', { level });
     const back = vm.searching ? jt('team.search.back', 'Back to the results') : jt('team.chat.back', 'Back to the list');
-    const search = jt('team.search.allButton', 'Search messages (Ctrl+F)'); // it searches every channel, as Ctrl+F does
+    const search = vm.direct ? jt('team.find.dmButton', 'Find in conversation (Ctrl+F)') : jt('team.find.channelButton', 'Find in channel (Ctrl+F)');
     const options = jt('team.channels.menu.label', 'Channel options');
     const manage = !vm.direct && vm.row && (vm.row.kind === 'team' || vm.row.kind === 'channel' || vm.row.kind === 'project' || vm.row.kind === 'project_sub') ? inv().actionButton({ plain: true, className: 'team-icon-btn', domId: channelMenu.BUTTON_ID,
       ariaLabel: options, title: options, ariaHaspopup: 'menu', ariaExpanded: Boolean(vm.channelUi && vm.channelUi.menuOpen), dataset: { 'team-tab-action': 'channel-menu' }, trustedHtml: channelMenu.DOTS }) : '';

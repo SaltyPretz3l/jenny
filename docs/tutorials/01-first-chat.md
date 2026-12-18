@@ -1,6 +1,6 @@
 ---
 kind: tutorial
-last_reviewed: 2026-10-03
+last_reviewed: 2026-12-16
 ---
 
 # 01 — First chat with Jenny
@@ -59,7 +59,7 @@ direction change. Translations may fall back to English for newer labels.
   if a read or save fails, retry instead of assuming the setting was applied.
 
 You can finish optional steps later and reopen setup from **Settings →
-Profile, data & updates → Run setup again**. Reopening
+Readiness → Setup** (**Open setup** / **Resume setup**). Reopening
 setup does not delete conversations.
 
 ## 3. Send a message
@@ -82,17 +82,18 @@ to inspect current work and its available controls.
 Start with **Ask** and review each approval's target and consequences. Actual
 approval behavior follows the tool's policy; read-only inspection does not
 necessarily ask. Saved Always allow choices can be reviewed and removed under
-Settings > Tools > Approval rules. A path-bearing decision can be scoped to its
+**Settings → Permissions → Saved rules**. A path-bearing decision can be scoped to its
 path; a pathless tool decision can apply to the whole tool.
 
 **Auto** remembers its warning acknowledgement in your app profile, so resuming
 a conversation does not repeat it, and displays an Auto indicator. It is not
 permission to leave the app unattended: the idle guard and safety modes still
-apply, and some calls always require approval. Settings > Tools exposes these
-controls. The inactivity guard defaults Off; enabling it selects a 1–120 minute
-threshold. Ordinary approval waits time out after ten minutes, while an
-inactivity-guard approval can wait up to four hours. The automatic approval
-streak cap defaults to 50 consecutive approvals (0 disables the cap).
+apply, and some calls always require approval. **Settings → Permissions**
+(**While Auto runs**) exposes these controls. The inactivity guard defaults Off;
+enabling it selects a 1–120 minute threshold. Ordinary approval waits time out
+after ten minutes, while an inactivity-guard approval can wait up to four hours.
+The automatic approval streak cap (**Auto-approval limit**) defaults to 250
+consecutive approvals (maximum 500; 0 or empty disables the cap).
 
 **Plan** is for inspection and proposals. It does not authorize ordinary project
 edits or commands; the existing narrow plan-document capability is separate.

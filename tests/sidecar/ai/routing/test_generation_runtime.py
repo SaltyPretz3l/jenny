@@ -77,6 +77,7 @@ def _reset_engine_liveness_state() -> None:
     with engine_liveness._state.lock:
         engine_liveness._state.last_activity_monotonic = None
         engine_liveness._state.active_generations = 0
+        engine_liveness._state.request_activity_monotonic.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -781,6 +782,40 @@ def test_stream_generate_with_tools_never_defers_while_a_sibling_generation_is_i
     assert result.finish_reason == "timeout"
     assert runtime.stall_phase == "inactivity"
     assert engine.stream.closed.is_set()
+
+
+def test_stream_generate_with_tools_concurrent_liveness_bounds_deferral_and_honors_per_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # With a sibling in flight, per-request activity gives unambiguous deferral
+    # so a healthy concurrent stream completes instead of stalling.
+    engine = _SilentComposeEngine(gap_seconds=0.25)
+    events: list[object] = []
+    runtime = LoopRuntime(
+        emit=events.append,
+        request_id="req_liveness_concurrent_ok",
+        streaming=True,
+        chunk_inactivity_seconds=0.08,
+        model_load_grace_seconds=5.0,
+    )
+    monkeypatch.setattr(generation_runtime_stream, "_ENGINE_LIVENESS_RECHECK_SECONDS", 0.05)
+    engine_liveness.begin_generation()  # healthy sibling
+    engine_liveness.record_request_activity("req_liveness_concurrent_ok")
+    result, _emitted = stream_generate_with_tools(
+        _liveness_kernel(engine),
+        runtime=runtime,
+        latest_user_content="Compose concurrently.",
+        prompt_messages=[],
+        max_tokens=128,
+        reasoning_effort=None,
+        prompt_cache_enabled=False,
+        system_prompt="You are Jenny.",
+        tool_schemas=[],
+    )
+
+    assert result.finish_reason == "stop"
+    assert runtime.stall_phase is None
+    assert engine_liveness.seconds_since_request_activity("req_liveness_concurrent_ok") is None
 
 
 def test_stream_generate_with_tools_stalls_when_engine_activity_is_stale(

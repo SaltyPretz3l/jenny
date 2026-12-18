@@ -22,7 +22,6 @@ function setupRenderer(t) {
   return toolShellUtils.createToolShellRenderer({
     escapeHtml,
     toolCallUtils,
-    renderDiffHunks: null,
     sanitizeHtmlFragment: null,
   });
 }

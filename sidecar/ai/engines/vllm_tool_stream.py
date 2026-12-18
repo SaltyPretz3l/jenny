@@ -361,14 +361,14 @@ def _stream_tool_response_body(  # noqa: C901, PLR0912, PLR0913, PLR0915 - bound
                 # Server already separated reasoning into reasoning_content;
                 # keep visible deltas verbatim so literal <think> tags in code survive.
                 visible_content = content
+            elif parser is not None and not native_thinking_seen:
+                parsed_reasoning, parsed_visible = parser.feed(content)
+                parsed_reasoning = engine._sanitize_thinking(parsed_reasoning)
+                visible_content = content_sanitizer.sanitize(
+                    parsed_visible, engine._sanitize_content
+                )
             else:
                 visible_content = content_sanitizer.sanitize(content, engine._sanitize_content)
-                if parser is not None and not native_thinking_seen:
-                    parsed_reasoning, parsed_visible = parser.feed(content)
-                    parsed_reasoning = engine._sanitize_thinking(parsed_reasoning)
-                    visible_content = content_sanitizer.sanitize(
-                        parsed_visible, engine._sanitize_content
-                    )
             yield from _emit_tool_thinking(engine, guard, parsed_reasoning, thinking_parts)
             if visible_content:
                 yield from _emit_visible_content(engine, content_parts, holdback, visible_content)

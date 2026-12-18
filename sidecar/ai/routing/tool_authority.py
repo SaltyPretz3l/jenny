@@ -9,6 +9,13 @@ from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.handoff_preparation import HANDOFF_TOOL_NAME, is_handoff_preparation
 
 
+def bind_active_tool_call_id(tool_call_id: str | None) -> Any:
+    """Defer transport_stdio_wake until a tool call actually executes."""
+    from sidecar.ai.mcp.transport_stdio_wake import bind_active_tool_call_id as _bind
+
+    return _bind(tool_call_id)
+
+
 def is_electron_handoff_completion(
     runtime: Any, call: Any, descriptor: Any, electron_server_name: str,
 ) -> bool:
@@ -65,4 +72,8 @@ def admit_scoped_tool_call(  # noqa: PLR0913
         tool_arguments["_jenny_operation_id"] = operation_id
 
 
-__all__ = ["admit_scoped_tool_call", "is_electron_handoff_completion"]
+__all__ = [
+    "admit_scoped_tool_call",
+    "bind_active_tool_call_id",
+    "is_electron_handoff_completion",
+]

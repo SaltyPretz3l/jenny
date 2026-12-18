@@ -18,7 +18,7 @@
   const ENDS = tl.ENDS;
   const SNAPSHOT_FOLLOWS = new Set(['chat_saved', 'renamed', 'preferences', 'message']); // main re-reads after these (project-conversations.js)
 
-  function createIntake({ s, history, typing, nextUp, rulesWatch, approvals, pop, plan, titles, kept, staged, ch, painter, clock, remember, filesChanged, questionsIn, running, authorOf, draw, stopClock, exec, execSoon }) {
+  function createIntake({ s, history, typing, nextUp, rulesWatch, approvals, pop, plan, titles, kept, staged, ch, painter, fastLane, clock, remember, filesChanged, questionsIn, running, authorOf, draw, stopClock, exec, execSoon }) {
     function take(snapshot) {
       // Jenny's messages this snapshot brings: the answer of a turn that ended is among them once it is saved.
       const known = new Set(history.messages().map((m) => m.id));
@@ -49,8 +49,10 @@
       const before = s.stream;
       s.stream = tl.applyStream(s.stream, event, clock()); if (type === 'tool_result' && /^(write|edit)_file$/.test(String(event.event.tool_name))) s.wrote = true;
       // A new turn: its row is the stream's until a snapshot names its saved turn.
-      if (type === 'started') { s.settling = false; s.liveTurn = ''; }
+      if (type === 'started') { s.settling = false; s.liveTurn = ''; s.streamEpoch = (s.streamEpoch || 0) + 1; if (fastLane) fastLane.reset(); }
+      else if (type === 'stream_reset') { s.streamEpoch = (s.streamEpoch || 0) + 1; if (fastLane) fastLane.reset(); }
       else if (ENDS.has(type)) {
+        if (fastLane) fastLane.reset();
         // The reply stays until the snapshot that holds it lands (main reads one at a turn's end).
         if (s.snapshot && s.snapshot.active_turn) s.snapshot = { ...s.snapshot, active_turn: null };
         if (before && !before.ended && before.startedAt && s.liveTurn) { remember(s.thought, s.liveTurn, clock() - before.startedAt); ch.invalidate(); }
@@ -58,6 +60,8 @@
         s.gpu = null;
         s.lastEnd = type; if (s.wrote) { s.wrote = false; filesChanged(); }
         if (s.noteWait) { s.note = ''; s.noteWait = false; }
+      } else if (type === 'delta' && !Array.isArray(event.event && event.event.reasoning) && typeof painter.tryFastText === 'function' && painter.tryFastText()) {
+        return;
       }
       painter.soon();
     }

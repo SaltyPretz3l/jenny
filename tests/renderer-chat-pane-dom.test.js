@@ -72,7 +72,7 @@ const REMAINING_LOOKUP_COUNTS = Object.freeze({
   artifactSplitViewToggle: 2,
   attachmentTray: 1,
   chatContextPanel: 1,
-  chatInput: 11,
+  chatInput: 10,
   chatSelectionOverlayHost: 1,
   chatThreadScroll: 1,
   chatThreadStage: 1,

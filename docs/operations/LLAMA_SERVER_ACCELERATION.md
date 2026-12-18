@@ -545,13 +545,18 @@ indistinguishable from a genuinely old binary.
 
 ## A/B benchmark recipe (owner-run)
 
-GPU idle first (`nvidia-smi` ≈ 0 MB used). Arm A = flag unset; Arm B:
+GPU idle first (`nvidia-smi` ≈ 0 MB used). Because `llama_server_acceleration` is
+default-on, **Arm A (plain baseline)** sets the kill switch
+`$env:JENNY_ENABLE_LLAMA_SERVER_ACCELERATION = '0'`; **Arm B (accelerated)**
+leaves the flag unset (or explicitly sets `'1'`):
 
 ```powershell
+# Arm A (plain baseline): set JENNY_ENABLE_LLAMA_SERVER_ACCELERATION = '0'
+# Arm B (accelerated):    leave unset (default-on) or set to '1'
 $env:JENNY_LLAMA_SERVER_AUTOSTART = 'true'
 $env:JENNY_LLAMA_SERVER_PROFILE   = 'gemma4-12b-qat-accel'
 $env:JENNY_LLAMA_SERVER_MODEL_PATH = 'G:\llmmodels\gguf\gemma4-12b-qat-unsloth\gemma-4-12B-it-qat-UD-Q4_K_XL.gguf'
-$env:JENNY_ENABLE_LLAMA_SERVER_ACCELERATION = '1'
+$env:JENNY_ENABLE_LLAMA_SERVER_ACCELERATION = '0'   # Arm A (plain); remove or set '1' for Arm B
 npm run dev
 ```
 

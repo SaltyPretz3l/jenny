@@ -423,6 +423,7 @@ function createBackendServiceWithDeps({
   // Each job carries its turn's execution root from registration; there is
   // no global-root fallback (a project-bound job would be polled elsewhere).
   const backgroundJobTracker = createBackgroundJobTracker({ sendBridgeEvent, log });
+  require('./foreground-command-tracker').wireForegroundCommandTracker(backendService, backgroundJobTracker, { log });
   backendService.backgroundJobTracker = backgroundJobTracker;
   backendService.on('background-job-started', (info) => backgroundJobTracker.registerJob(info || {}));
   backendService.on('background-job-started', (info) => backendService.sessionRuntime?.workLeases?.noteJobStarted(info || {})); // row 100: the job keeps its work leases until it settles
@@ -461,6 +462,7 @@ function createBackendServiceWithDeps({
   require('./performance-wiring').createPerformanceWiring({
     backendService, shellConfigService, getNinferManager, getLlamaServerManager, sendBridgeEvent, log,
   });
+  require('./subagent-control-wiring').attachSubagentControl(backendService, { sendBridgeEvent, log });
 
   backendService.on('auth-state', (state) => {
     log('INFO', 'auth.state', {

@@ -56,8 +56,10 @@ test('D2 A: the groups, the divider, and the idle chips; the eager 720px wrap is
   assertDeclares(css, '.team-board-chip .inv-chip-label', { 'max-inline-size': '22ch', 'text-overflow': 'ellipsis' }, sheetOf);
 });
 
-test('D2 A: the 380px Tools collapse is kept', () => {
+test('D2 A: the 380px Tools collapse is kept and clears chip inline padding so the icon is not clipped', () => {
   assertDeclares(css, '.team-conv-ctl--tools .composer-tools-chip', { padding: '0' }, container(380));
+  assertDeclares(css, '.team-composer__bar .team-conv-ctl--tools .inv-chip.composer-tools-chip', { 'padding-inline': '0' }, { sheet: SHEET, ...container(380) });
+  assertDeclares(css, '.team-conv-ctl .composer-tool-row:has(button[role="switch"]:disabled)', { cursor: 'default' }, sheetOf);
 });
 
 test('D3 A: one 30px control height, a quiet model pill, a tinted Ask Jenny, a solid primary and the asking cue', () => {
@@ -85,7 +87,7 @@ test('X6: the model picker rises above the box by the distance the script measur
 
 test('S1: the Team log scrolls with the personal chat scrollbar (row 255: the shared slim one) in a stable gutter', () => {
   const log = '.team-scroll';
-  assertDeclares(css, log, { 'scrollbar-gutter': 'stable' });
+  assertDeclares(css, log, { 'scrollbar-gutter': 'stable both-edges' });
   const slim = { sheet: 'renderer/inventory/inventory.css' };
   for (const pseudo of ['::-webkit-scrollbar', '::-webkit-scrollbar-thumb', '::-webkit-scrollbar-thumb:hover']) {
     const rules = css.rulesMatching(new RegExp(pseudo.replace(/[:.-]/g, '\\$&') + '$'), slim);

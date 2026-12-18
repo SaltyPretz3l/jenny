@@ -180,7 +180,7 @@ test('list rows have exactly the row keys; the primary chat is first and filters
   const all = await adapter.handlers['sessions.list'](ACTOR, {});
   assert.deepEqual(all.sessions.map((s) => s.session_id), ['p0', 'a1', 'g1', 'a2']);
   assert.deepEqual(Object.keys(all.sessions[0]).sort(), [
-    'is_primary_jenny', 'is_running', 'last_message_preview', 'model', 'plan_mode', 'project_id', 'run_mode', 'session_id', 'title', 'updated_at', 'waiting_count',
+    'desktop_only_tools', 'is_primary_jenny', 'is_running', 'last_message_preview', 'model', 'plan_mode', 'project_id', 'run_mode', 'session_id', 'title', 'updated_at', 'waiting_count',
   ]);
   const g1 = all.sessions.find((s) => s.session_id === 'g1');
   assert.equal(g1.is_running, true);

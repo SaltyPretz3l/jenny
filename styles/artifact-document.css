@@ -31,7 +31,7 @@
   align-items: center;
   min-height: 24px;
   border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
   padding: 0 var(--space-2);
   background: color-mix(in srgb, var(--surface-toolbar-background) 86%, transparent);
   color: var(--text-secondary);

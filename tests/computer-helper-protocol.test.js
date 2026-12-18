@@ -68,6 +68,10 @@ test('the decoder drops an overlong line, bad JSON and unknown shapes, and goes 
 test('a refused reply keeps a known reason; an unknown reason reads as unidentified; other codes carry none', () => {
   const refused = (reason) => protocol.classifyMessage({ id: 3, ok: false, error: { code: 'refused', reason, message: 'm' } });
   assert.deepEqual(refused('elevated').error, { code: 'refused', message: 'm', reason: 'elevated' });
+  for (const typed of [0, 2, -1, 2001, '2']) {
+    const reply = protocol.classifyMessage({ id: 3, ok: false, error: { code: 'refused', reason: 'focus_unknown', typed } });
+    assert.equal(reply.error.typed, [0, 2].includes(typed) ? typed : undefined);
+  }
   assert.equal(refused('format_disk').error.reason, 'unidentified');
   assert.equal(refused(undefined).error.reason, 'unidentified');
   const other = protocol.classifyMessage({ id: 4, ok: false, error: { code: 'no_such_run', reason: 'elevated', message: '' } });

@@ -54,7 +54,7 @@ from sidecar.runtime.provider_capability_profile import (
 from sidecar.runtime.schema_versions import get_all_schema_versions
 from sidecar.runtime.worker_secrets import BROKERED_SECRET_KEYS, SECRET_CONFIG_KEYS
 
-SERVER_VERSION = "1.13.0"
+SERVER_VERSION = "1.14.2"
 
 _ARCHIVED_CLOUD_ENGINE_TYPES = frozenset({"anthropic", "openai", "gemini"})
 _INSPECTABLE_ENGINE_TYPES = frozenset({"ollama", "openai-compatible"})
@@ -183,11 +183,13 @@ def initialize_response(  # noqa: PLR0913 - initialize transport callbacks are e
 ) -> dict[str, Any]:
     # Imported per call, not at module load: the sidecar's startup import budget.
     from sidecar.runtime import capabilities_mcp
+    from sidecar.runtime import subagent_control_capabilities as _sc_caps
 
     raw_config = _runtime_initialize_config(params)
     secrets = initialize_secrets(params)
     latch_session_messages(brain_container, False)  # a failed re-initialize keeps it closed
     latch_session_handoff(brain_container, False)
+    _sc_caps.reset_subagent_control()
     from sidecar.runtime.owned_process_tracking import configure_managed
     configure_managed(raw_config)
 
@@ -300,6 +302,9 @@ def initialize_response(  # noqa: PLR0913 - initialize transport callbacks are e
         },
     }
     result["result"].update(capabilities_mcp.hosted_files_result(runtime_config, stack.mcp_client))
+    _sc_caps.apply_initialize_subagent_control(
+        result["result"], params, hosted=host_policy_is_enforced(runtime_config)
+    )
     if host_policy_is_enforced(runtime_config):
         # Echo the validated declaration so desktop/host lifecycle code can
         # reject a stale or downgraded sidecar instead of accepting the latest

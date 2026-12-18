@@ -188,6 +188,7 @@ class ProjectApplicationService {
     archiveProjectMemories = null,
     projectDeleteJournal = null,
     onSessionProjectChanged = null,
+    onProjectRootChanged = null,
     onProjectDeleted = null,
   } = {}) {
     if (!projectService || typeof projectService.list !== 'function') {
@@ -226,6 +227,7 @@ class ProjectApplicationService {
       ? onPermissionChanged
       : () => {};
     this._onSessionProjectChanged = typeof onSessionProjectChanged === 'function' ? onSessionProjectChanged : null;
+    this._onProjectRootChanged = typeof onProjectRootChanged === 'function' ? onProjectRootChanged : null;
     this._onProjectDeleted = typeof onProjectDeleted === 'function' ? onProjectDeleted : null;
     this._folderStatus = folderStatus || new ProjectFolderStatus();
     this._choosingRoot = false;
@@ -362,6 +364,7 @@ class ProjectApplicationService {
     if (result.ok && !result.unchanged) {
       this._clearProjectSessionWorktrees(projectId);
       this._folderStatus.invalidate();
+      try { this._onProjectRootChanged?.(projectId); } catch (_error) { /* advisory */ }
     }
     return result;
   }

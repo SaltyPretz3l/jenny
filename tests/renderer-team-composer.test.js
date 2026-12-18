@@ -310,11 +310,11 @@ test('edit in place: own messages only, with the row’s rev; Up opens the last 
   key(h, row(h, 3), 'e');
   assert.equal(editBox(h, 3), null, 'not on someone else’s message');
   row(h, 3).querySelector('[data-team-msg-action="more"]').click();
-  assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', SAVE_GREY, 'Copy with source', PIN_GREY, 'Mark unread'], 'no Edit or Delete on someone else’s message for a member');
+  assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', SAVE_GREY, 'Send to Jenny', 'Copy', 'Copy as Markdown', 'Copy with source', PIN_GREY, 'Mark unread'], 'no Edit or Delete on someone else’s message for a member');
   key(h, doc.activeElement, 'Escape');
   key(h, input(h), 'ArrowUp');
   const box = editBox(h, 2);
-  assert.ok(box, 'Up in an empty composer edits your last message');
+  assert.ok(box && !h.modal(), 'Up in an empty composer edits your last message inline');
   assert.equal(box.value, 'first');
   assert.equal(doc.activeElement, box);
   key(h, box, 'Escape');
@@ -364,20 +364,24 @@ test('delete: your own message through the two-step confirm; Cancel sends nothin
   h.window.confirm = () => { asked += 1; return true; };
   row(h, 1).focus();
   key(h, row(h, 1), 'Delete');
-  assert.equal(h.view.q('.team-confirm'), null, 'a member cannot delete someone else’s message');
+  assert.equal(h.modal(), null, 'a member cannot delete someone else’s message');
   row(h, 2).focus();
   key(h, row(h, 2), 'Delete');
-  const confirm = row(h, 2).querySelector('.team-confirm');
+  const confirm = h.modal('[role="dialog"][aria-modal="true"]');
+  assert.ok(confirm && h.window.document.body.contains(confirm) && !h.view.q('.team-confirm'));
+  assert.equal(h.window.document.activeElement, h.modal('[data-step-modal-action="cancel"]'));
   assert.match(confirm.textContent, /Delete this message\? Its edits, reactions, files and pin go with it\. This cannot be undone\./);
-  confirm.querySelector('[data-team-msg-action="delete-cancel"]').click();
+  h.modal('[data-step-modal-action="cancel"]').click();
   await flush();
-  assert.equal(row(h, 2).querySelector('.team-confirm'), null);
+  assert.equal(h.modal(), null);
+  assert.equal(h.window.document.activeElement, row(h, 2));
   assert.equal(h.sent('chatDelete').length, 0, 'Cancel sends nothing');
   row(h, 2).querySelector('[data-team-msg-action="more"]').click();
-  assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', SAVE_GREY, 'Copy with source', PIN_GREY, 'EditE', 'DeleteDel', 'Mark unread']);
+  assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', SAVE_GREY, 'Send to Jenny', 'Copy', 'Copy as Markdown', 'Copy with source', PIN_GREY, 'EditE', 'DeleteDel', 'Mark unread']);
   pick(h, 'DeleteDel');
-  row(h, 2).querySelector('[data-team-msg-action="delete-confirm"]').click();
+  h.modal('[data-step-modal-action="confirm"]').click();
   await flush();
+  assert.equal(h.modal(), null);
   assert.deepEqual(h.sent('chatDelete').map((call) => call.payload), [{ team_id: OTHER, channel_id: CHAN, message_id: msgId(2) }]);
   assert.equal(asked, 0, 'never window.confirm');
 });
@@ -386,11 +390,11 @@ test('the team owner can delete anyone’s message, through the confirm', async 
   const { h } = await openChat({ teams: [snapshot()], host: hostState(), messages: [message(1)] }); // by Dot; this Jenny is Olive, the owner
   t.after(h.restore);
   row(h, 1).querySelector('[data-team-msg-action="more"]').click();
-  assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', SAVE_GREY, 'Copy with source', PIN_GREY, 'DeleteDel', 'Mark unread'], 'no Edit on someone else’s message');
+  assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', SAVE_GREY, 'Send to Jenny', 'Copy', 'Copy as Markdown', 'Copy with source', PIN_GREY, 'DeleteDel', 'Mark unread'], 'no Edit on someone else’s message');
   key(h, h.window.document.activeElement, 'Escape');
   row(h, 1).focus();
   key(h, row(h, 1), 'Delete');
-  row(h, 1).querySelector('[data-team-msg-action="delete-confirm"]').click();
+  h.modal('[data-step-modal-action="confirm"]').click();
   await flush();
   assert.deepEqual(h.sent('chatDelete').map((call) => call.payload.message_id), [msgId(1)]);
 });
@@ -423,18 +427,18 @@ test('single keys act only on a focused message: never in a text field, never wh
   key(h, input(h), 'Delete');
   type(h, 'e');
   key(h, input(h), 'e');
-  assert.equal(h.view.q('.team-confirm, .team-edit__input'), null, 'not from the composer');
+  assert.equal(h.modal() || h.view.q('.team-confirm, .team-edit__input'), null, 'not from the composer');
   row(h, 1).focus();
   key(h, row(h, 1), 'e');
   key(h, editBox(h, 1), 'Delete');
-  assert.equal(h.view.q('.team-confirm'), null, 'not from the edit box');
+  assert.equal(h.modal() || h.view.q('.team-confirm'), null, 'not from the edit box');
   key(h, editBox(h, 1), 'Escape');
   row(h, 2).focus();
   key(h, row(h, 2), 'ContextMenu');
   assert.ok(menu(h), 'the context-menu key opens More');
   key(h, row(h, 2), 'e');
   key(h, row(h, 2), 'Delete');
-  assert.equal(h.view.q('.team-confirm, .team-edit__input'), null, 'not while the menu is open');
+  assert.equal(h.modal() || h.view.q('.team-confirm, .team-edit__input'), null, 'not while the menu is open');
   key(h, doc.activeElement, 'Escape');
   assert.equal(menu(h), null, 'Esc closes the menu first');
   row(h, 2).focus();
@@ -448,12 +452,12 @@ test('a read-only member’s action row offers Mark unread only, and E and Delet
   const { h } = await openChat({ teams: [memberTeam({ role: 'read_only' })], messages: [message(1)] });
   t.after(h.restore);
   row(h, 1).querySelector('[data-team-msg-action="more"]').click();
-  assert.deepEqual(menuLabels(h), ['Add reactionRead-only members cannot react.', 'PinRead-only members cannot pin.P', SAVE_GREY, 'Copy with source', PIN_GREY, 'Mark unread'], 'greyed with the reason (2b-2)');
+  assert.deepEqual(menuLabels(h), ['Add reactionRead-only members cannot react.', 'PinRead-only members cannot pin.P', SAVE_GREY, 'Send to JennyRead-only members can’t ask Jenny.', 'Copy', 'Copy as Markdown', 'Copy with source', PIN_GREY, 'Mark unread'], 'greyed with the reason (2b-2)');
   key(h, h.window.document.activeElement, 'Escape');
   row(h, 1).focus();
   key(h, row(h, 1), 'e');
   key(h, row(h, 1), 'Delete');
-  assert.equal(h.view.q('.team-confirm, .team-edit__input'), null);
+  assert.equal(h.modal() || h.view.q('.team-confirm, .team-edit__input'), null);
 });
 
 // ------------------------------------------------------------------ review round (2a-5b)
@@ -507,6 +511,7 @@ test('an open edit is kept: E, Delete, another row’s Edit or Delete and Up in 
   const kept = (how) => {
     assert.equal(editBox(h, 1)?.value, 'one, half edited', how);
     assert.equal(doc.activeElement, editBox(h, 1), how);
+    assert.equal(h.modal(), null, how);
     assert.equal(h.view.qa('.team-edit__input, .team-confirm').length, 1, how);
   };
   for (const name of ['e', 'Delete']) { row(h, 2).focus(); key(h, row(h, 2), name); kept(name); }
@@ -522,12 +527,12 @@ test('a message whose edit or delete is still queued offers neither Edit nor Del
   t.after(h.restore);
   for (const seq of [1, 2]) {
     row(h, seq).querySelector('[data-team-msg-action="more"]').click();
-    assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', SAVE_GREY, 'Copy with source', PIN_GREY, 'Mark unread'], 'message ' + seq);
+    assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', SAVE_GREY, 'Send to Jenny', 'Copy', 'Copy as Markdown', 'Copy with source', PIN_GREY, 'Mark unread'], 'message ' + seq);
     key(h, h.window.document.activeElement, 'Escape');
     row(h, seq).focus();
     key(h, row(h, seq), 'e');
     key(h, row(h, seq), 'Delete');
-    assert.equal(h.view.q('.team-confirm, .team-edit__input'), null, 'message ' + seq);
+    assert.equal(h.modal() || h.view.q('.team-confirm, .team-edit__input'), null, 'message ' + seq);
   }
 });
 

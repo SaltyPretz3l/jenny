@@ -360,7 +360,7 @@
   align-items: center;
   gap: 5px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-base);
   padding: 4px 10px;
   background: var(--surface-popover-background, var(--bg-panel));
   color: var(--text-primary);

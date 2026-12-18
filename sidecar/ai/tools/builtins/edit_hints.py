@@ -17,7 +17,6 @@ import logging
 import re
 from typing import Any
 
-from sidecar.ai.tools.builtins import structured_diff
 from sidecar.ai.tools.builtins.filesystem_common import guard_enabled
 
 MAX_EXCERPT_LINES = 7
@@ -138,6 +137,9 @@ def summary_only_diff(
     Counts come from the same computation a visible file gets and are dropped to 0
     when it fails; nothing it produced beyond the counts and status is kept.
     """
+    # Loaded on first use: the sidecar's start does not need structured_diff.
+    from sidecar.ai.tools.builtins import structured_diff
+
     try:
         counted = structured_diff.compute_structured_diff(
             path, old_text, new_text, status=status, logger=logger

@@ -246,7 +246,7 @@
 .chat-review__chip {
   padding: var(--space-1) var(--space-4);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-xs);
   background: color-mix(in srgb, var(--text-primary) 6%, transparent);
   color: var(--text-secondary);
   font: inherit;

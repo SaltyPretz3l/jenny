@@ -12,7 +12,7 @@ An installed Jenny ships the command in a bin folder next to the app:
 - Linux (deb): /opt/Jenny/resources/bin/jenny
 - macOS (experimental): /Applications/Jenny.app/Contents/Resources/bin/jenny
 
-On Windows, open Settings > Profile, data and updates > About and Updates. The Command-line tool row shows the folder. Add to PATH appends it to your user Path (never the system Path), and Remove from PATH takes it out. Open a new terminal afterwards. Uninstalling Jenny removes the entry. On Linux and macOS the row shows an export line to add to your shell profile; on Linux that directory must come before the desktop launcher also called jenny. The AppImage moves on every launch, so the deb is the supported Linux route. From a source checkout, run npm link or node cli/main.js.
+On Windows, open Settings > System > About. The Command-line tool row shows the folder. Add to PATH appends it to your user Path (never the system Path), and Remove from PATH takes it out. Open a new terminal afterwards. Uninstalling Jenny removes the entry. On Linux and macOS the row shows an export line to add to your shell profile; on Linux that directory must come before the desktop launcher also called jenny. The AppImage moves on every launch, so the deb is the supported Linux route. From a source checkout, run npm link or node cli/main.js.
 
 No separate Node install is needed; the shim runs the installed Jenny as Node.
 
@@ -23,17 +23,17 @@ No separate Node install is needed; the shim runs the installed Jenny as Node.
 - jenny sessions list, show and rm: list, read and remove CLI sessions. Use --all and --limit with list.
 - jenny config list, get and set: read and write the CLI settings file; an empty value removes the key. list --show-origin shows which layer set each value.
 - jenny mcp serve: serve Jenny to another agent over MCP.
-- jenny doctor: run read-only checks.
+- jenny doctor [--team] [--json]: run read-only checks (with --team, also checks this PC for a team).
 - jenny completion bash, zsh or powershell: shell completion.
 - jenny help, jenny -V.
 
-Useful options: -c to continue the most recent session, -r with a session id to resume one, -m for the model, --engine (ollama by default, vllm, or openai-compatible on a loopback address), --output-format (text, json or stream-json), --permission-mode (ask by default, or plan; auto is refused), --allowed-tools and --disallowed-tools, run budgets (--max-turns, --max-output-tokens, --max-inference-requests), --timeout (default 600 seconds), --cwd for the workspace folder (default: the current directory), --profile for a different CLI profile, --json for machine-readable output from sessions, config and doctor, and --no-color. stdout carries data only and stderr carries diagnostics.
+Useful options: -c to continue the most recent session, -r or --session-id with a session id to resume one, -m for the model, --engine (ollama by default, vllm, or openai-compatible on a loopback address), --output-format (text, json or stream-json), --permission-mode (ask by default, or plan; auto is refused), --allowed-tools and --disallowed-tools, run budgets (--max-turns, --max-output-tokens, --max-inference-requests), --timeout (default 600 seconds), --cwd for the workspace folder (default: the current directory), --profile for a different CLI profile, --cancel-on-stdin-close (treat the caller closing a piped stdin as a cancel when the prompt is given as an argument), --json for machine-readable output from sessions, config and doctor, and --no-color. stdout carries data only and stderr carries diagnostics.
 
 ## Permissions
 
 Every run has a permission ceiling built from the tools it names. A tool runs without asking only when the run pre-allows it with --allowed-tools (or JENNY_ALLOWED_TOOLS, or the settings file). Anything not named goes to the ask path. A tool named in --disallowed-tools is refused. The profile's stored policy can only narrow a run, never widen it.
 
-- Print mode and mcp serve have nobody watching, so the ask path is closed: the tool is denied, a question is declined, a plan is not accepted, and the turn ends with exit code 3.
+- Print mode and mcp serve have nobody watching, so the ask path is closed: a denied tool ends with exit code 3 (policy denial), while a declined question or unaccepted plan ends with exit code 4 (human decision or input required).
 - In the interactive loop you are asked: allow once, allow for the rest of this sitting, or deny. Nothing is saved to the profile.
 - Six desktop-only tools run only when the command line names them exactly, and a glob never covers them: delete_file, move_file, run_command, run_temp_script, python_execute and worktree_delete.
 
@@ -55,7 +55,7 @@ The profile defaults to %APPDATA%\jenny-cli on Windows and ~/.jenny-cli elsewher
 
 ## jenny doctor
 
-jenny doctor (or --json) runs read-only checks and exits 0 when all pass: the Node runtime and versions, whether it is running from source or an installed copy, the sidecar, the workspace folder, whether the profile can be locked (busy means another CLI holds it), and the resolved engine, model and permission mode. The engine is reported, not contacted.
+jenny doctor (with optional --team or --json) runs read-only checks and exits 0 when all pass: the Node runtime and versions, whether it is running from source or an installed copy, the sidecar, the workspace folder, whether the profile can be locked (busy means another CLI holds it), and the resolved engine, model and permission mode. With --team, it also checks whether this PC is ready to host or join a team. The engine is reported, not contacted.
 
 ## Known limits
 

@@ -377,6 +377,20 @@ function createAssetCommands({ backend, userDataPath } = {}) {
     return { ok: true, attachment: publicAttachment(attachment) };
   }
 
+  function checkSelectionLimits(attachments) {
+    const images = attachments.filter((attachment) => attachment.kind === 'image');
+    if (images.length > 4 || images.reduce((sum, attachment) => sum + attachment.sizeBytes, 0) > 5 * 1024 * 1024) {
+      return errorResult('limit', 'image_selection_limit');
+    }
+    if (attachments.reduce((sum, attachment) => sum + (attachment.text?.length || 0), 0) > 40_000) {
+      return errorResult('limit', 'text_selection_limit');
+    }
+    if (Buffer.byteLength(JSON.stringify(attachments), 'utf8') > MAX_SELECTED_SERIALIZED_BYTES) {
+      return errorResult('limit', 'attachment_serialized_limit');
+    }
+    return null;
+  }
+
   async function resolveAttachments(ids, { deviceId, sessionId } = {}) {
     const unusable = ensureUsable({ requireStore: true });
     if (unusable) return unusable;
@@ -404,17 +418,92 @@ function createAssetCommands({ backend, userDataPath } = {}) {
         } catch { return errorResult('unavailable', 'attachment_content_unavailable'); }
       }
     }
-    const images = attachments.filter((attachment) => attachment.kind === 'image');
-    if (images.length > 4 || images.reduce((sum, attachment) => sum + attachment.sizeBytes, 0) > 5 * 1024 * 1024) {
-      return errorResult('limit', 'image_selection_limit');
+    const limitError = checkSelectionLimits(attachments);
+    return limitError || { ok: true, attachments };
+  }
+
+  // Row 249 D6: hydrate canonical prompt attachments stored in a conversation (image + text only)
+  // for Team Regenerate / Edit and resend without requiring an unexpired device-owned staging record.
+  async function resolveStoredAttachments(entries, { sessionId, messageId } = {}) {
+    const unusable = ensureUsable({ requireStore: true });
+    if (unusable) return unusable;
+    const normalizedSessionId = boundedId(sessionId);
+    const normalizedMessageId = messageId === undefined ? '' : boundedId(messageId);
+    if (!normalizedSessionId || (messageId !== undefined && !normalizedMessageId)) {
+      return errorResult('invalid', 'attachment_context_invalid');
     }
-    if (attachments.reduce((sum, attachment) => sum + (attachment.text?.length || 0), 0) > 40_000) {
-      return errorResult('limit', 'text_selection_limit');
+    if (!Array.isArray(entries) || entries.length > MAX_SELECTED_ATTACHMENTS) {
+      return errorResult('limit', 'attachment_selection_limit');
     }
-    if (Buffer.byteLength(JSON.stringify(attachments), 'utf8') > MAX_SELECTED_SERIALIZED_BYTES) {
-      return errorResult('limit', 'attachment_serialized_limit');
+    let messages;
+    try { messages = await canonicalMessages(normalizedSessionId); }
+    catch { return errorResult('unavailable', 'canonical_history_unavailable'); }
+    const scopedMessages = normalizedMessageId
+      ? messages.filter((message) => String(message?.id || '') === normalizedMessageId)
+      : messages;
+    const canonicalById = new Map();
+    for (const message of scopedMessages) {
+      for (const item of Array.isArray(message?.attachments) ? message.attachments : []) {
+        const itemId = boundedId(item?.id);
+        if (itemId && !canonicalById.has(itemId)) canonicalById.set(itemId, item);
+      }
     }
-    return { ok: true, attachments };
+    const seen = new Set();
+    const attachments = [];
+    for (const entry of entries) {
+      if (!isRecord(entry)) return errorResult('invalid', 'attachment_id_invalid');
+      const id = boundedId(entry.id);
+      if (!id || seen.has(id)) return errorResult('invalid', 'attachment_id_invalid');
+      seen.add(id);
+      const canonical = canonicalById.get(id);
+      if (!canonical) return errorResult('forbidden', 'attachment_reference_not_found');
+      const kind = String(canonical.kind || '').trim().toLowerCase();
+      if (kind === 'image') {
+        const type = mimeType(canonical.mimeType);
+        if (!IMAGE_MIME_TYPES.has(type)) return errorResult('invalid', 'mime_type_unsupported');
+        const displayName = normalizeDisplayName(canonical.displayName, type);
+        if (!displayName) return errorResult('invalid', 'display_name_invalid');
+        if (!Number.isSafeInteger(canonical.sizeBytes) || canonical.sizeBytes < 1
+          || canonical.sizeBytes > MAX_IMAGE_SIZE_BYTES) {
+          return errorResult('invalid', 'attachment_file_invalid');
+        }
+        const candidate = { id, kind: 'image', displayName, mimeType: type, sizeBytes: canonical.sizeBytes,
+          assetPath: String(canonical.assetPath || '').trim() };
+        let realPath;
+        try { ({ realPath } = readImage(candidate)); } catch { return errorResult('invalid', 'attachment_file_invalid'); }
+        const sourceKind = String(canonical.sourceKind || '').trim().toLowerCase().slice(0, 64) || 'host_upload';
+        attachments.push({ ...candidate, assetPath: realPath, sourceKind,
+          ...(Number.isSafeInteger(canonical.width) && canonical.width > 0 ? { width: canonical.width } : {}),
+          ...(Number.isSafeInteger(canonical.height) && canonical.height > 0 ? { height: canonical.height } : {}) });
+      } else if (kind === 'text') {
+        const displayName = normalizeDisplayName(canonical.displayName, 'text/plain');
+        if (!displayName) return errorResult('invalid', 'display_name_invalid');
+        if (!Number.isSafeInteger(canonical.sizeBytes) || canonical.sizeBytes < 1
+          || canonical.sizeBytes > MAX_FILE_SIZE_BYTES) {
+          return errorResult('invalid', 'attachment_file_invalid');
+        }
+        let content;
+        try {
+          content = textStore.read(id, canonical.sizeBytes);
+        } catch (error) {
+          if (error.code === 'ENOENT' && typeof canonical.text === 'string' && canonical.text.length <= MAX_FILE_CHARS) {
+            const bytes = Buffer.from(canonical.text, 'utf8');
+            if (bytes.length >= 1 && bytes.length <= MAX_FILE_SIZE_BYTES
+              && (canonical.truncated === true || bytes.length === canonical.sizeBytes)) {
+              content = { bytes, text: canonical.text };
+            }
+          }
+          if (!content) return errorResult('unavailable', 'attachment_content_unavailable');
+        }
+        attachments.push({ id, kind: 'text', displayName, promptName: displayName,
+          extension: path.extname(displayName).toLowerCase(), mimeType: 'text/plain',
+          sizeBytes: canonical.sizeBytes, text: content.text, truncated: canonical.truncated === true });
+      } else {
+        return errorResult('invalid', 'attachment_kind_unsupported');
+      }
+    }
+    const limitError = checkSelectionLimits(attachments);
+    return limitError || { ok: true, attachments };
   }
 
   async function canonicalMessages(sessionId) {
@@ -491,7 +580,7 @@ function createAssetCommands({ backend, userDataPath } = {}) {
     disposed = true;
   }
 
-  return { upload, resolveAttachments, readAttachment, readMessage, pruneExpired, dispose };
+  return { upload, resolveAttachments, resolveStoredAttachments, readAttachment, readMessage, pruneExpired, dispose };
 }
 
 module.exports = {

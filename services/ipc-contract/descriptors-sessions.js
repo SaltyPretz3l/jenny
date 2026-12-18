@@ -31,7 +31,6 @@ module.exports = Object.freeze({
   'projects.create': invokeMethod('projects:create'),
   'projects.delete': invokeMethod('projects:delete'),
   'projects.rename': invokeMethod('projects:rename'),
-  'projects.bindRoot': invokeMethod('projects:bind-root'),
   'projects.assignSession': invokeMethod('projects:assign-session'),
   'projects.adoptWorkspace': invokeMethod('projects:adopt-workspace'),
   // Desktop only: { project_id, expected_root_revision }. Main opens the OS

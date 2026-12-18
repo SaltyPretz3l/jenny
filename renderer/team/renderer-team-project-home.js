@@ -81,8 +81,27 @@
     const writes = () => role() === 'admin' || role() === 'writer';
     const project = () => column.clean(name());
     const chatsOf = () => ((state() || {}).conversations || []).filter((c) => c.project_id === projectId);
-    const changed = () => { if (!live.disposed) onChange(); };
-    const { leftAlone, planHtml, linkHtml, updateHtml, transferLine } = transferModule.createTransferMarkup({ projectId, live, ctx, state, project, writes, filesWhy, downloadWhy, note, number });
+    const win = globalThis.window;
+    const canPreview = () => {
+      const s = state();
+      return Boolean(!live.disposed && row() && s && writes() && s.filesSupported && !s.deleting.has(projectId));
+    };
+    const { leftAlone, previewSpec, linkHtml, transferLine } = transferModule.createTransferMarkup({ projectId, live, ctx, state, project, writes, filesWhy, downloadWhy, note, number });
+    const modal = transferModule.createPreviewModal({
+      docOf: () => (win && win.document) || globalThis.document || null, live, onClick,
+      onAction(id) {
+        if (id === 'import-start') { void importStart(); return true; }
+        if (id === 'update-start') { void updateStart(); return true; }
+      },
+      onClose() { live.plan = live.update = null; if (!live.disposed) onChange(); },
+    });
+    function syncModal() {
+      if (live.disposed) return;
+      if (!canPreview()) live.plan = live.update = null;
+      else if (live.update && !live.link) live.update = null;
+      modal.sync(previewSpec());
+    }
+    const changed = () => { if (live.disposed) return; onChange(); syncModal(); };
 
     // ------------------------------------------------------------ reads
 
@@ -157,7 +176,7 @@
       if (live.busy.has('upload') || live.disposed) return;
       live.busy.add('upload');
       live.note = '';
-      live.plan = null;
+      live.plan = live.update = null;
       changed();
       const answer = await store.call('importPlan', ids);
       if (live.disposed) return;
@@ -169,6 +188,9 @@
     async function importStart() {
       const plan = live.plan;
       if (!plan || live.busy.has('upload') || live.disposed) return;
+      if (!canPreview()) { live.plan = null; changed(); return; }
+      const choice = plan.leaveOut ? plan.on : plan.off;
+      if (!choice || !choice.ok) return;
       live.busy.add('upload');
       changed();
       const answer = await store.call('importStart', { ...ids, token: plan.token, leave_out: plan.leaveOut });
@@ -224,7 +246,6 @@
       });
     }
     const onFocus = () => { if (!live.disposed && live.link) readStatus(); };
-    const win = globalThis.window;
     if (win && typeof win.addEventListener === 'function') win.addEventListener('focus', onFocus);
     async function unlink() {
       if (live.busy.has('link') || live.disposed) return;
@@ -259,6 +280,7 @@
     async function updateStart() {
       const update = live.update;
       if (!update || live.busy.has('upload') || live.disposed) return;
+      if (!canPreview() || !live.link) { live.update = null; changed(); return; }
       live.busy.add('upload');
       changed();
       const answer = await store.call('updateStart', { ...ids, token: update.token });
@@ -300,13 +322,12 @@
         : jt('team.projects.transferElsewhere', 'Another upload or download for this team is still running.');
     }
     const fresh = () => state().created.has(projectId) && chatsOf().length === 0;
-    // Why the Upload files button is off, and why a download cannot start (the Download a copy item of its menu and the card's button share this).
-    const uploadWhy = () => (!state().filesSupported ? jt('team.projects.filesUnsupported',
-      'This team’s host cannot give Jenny confined access to files yet, so Jenny can talk in this project but cannot read, change, upload or download its files. Conversations and the channel work.')
-      : !writes() ? jt('team.home.uploadReader', 'Only writers can add files to {project}.', { project: project() }) : '');
+    const filesUnsupportedWhy = () => (!state().filesSupported ? jt('team.projects.filesUnsupported',
+      'This team’s host cannot give Jenny confined access to files yet, so Jenny can talk in this project but cannot read, change, upload or download its files. Conversations and the channel work.') : '');
+    const uploadWhy = () => filesUnsupportedWhy() || (!writes() ? jt('team.home.uploadReader', 'Only writers can add files to {project}.', { project: project() }) : '');
     function downloadWhy() {
       const idle = live.busy.has('upload') || live.busy.has('download');
-      return uploadWhy() || filesWhy() || (fresh() ? jt('team.projects.downloadNothing', 'Nothing to download yet.') : '') || (idle ? jt('team.home.busy', 'One moment…') : '');
+      return filesUnsupportedWhy() || filesWhy() || (fresh() ? jt('team.projects.downloadNothing', 'Nothing to download yet.') : '') || (idle ? jt('team.home.busy', 'One moment…') : '');
     }
 
     function actionsSection() {
@@ -314,18 +335,22 @@
       const channel = chatRows().find((c) => c.channel_id === 'chan_' + projectId) || null;
       const making = typeof ctx().creating === 'function' && ctx().creating();
       const deleting = s.deleting.has(projectId);
-      const newWhy = !writes() ? jt('team.home.newReader', 'Only writers can start a Project Chat in {project}.', { project: project() })
+      const canWrite = writes();
+      const newWhy = !canWrite ? jt('team.home.newReader', 'Only writers can start a Project Chat in {project}.', { project: project() })
         : deleting ? jt('team.projects.deletingShort', 'This project is being deleted.') : making ? jt('team.projects.creatingConversation', 'A conversation is being created.') : '';
-      const noUpload = uploadWhy();
+      const noFiles = filesUnsupportedWhy();
       const channelWhy = channel ? '' : jt('team.projects.channelLoading', 'This channel is still loading.');
       const channelLabel = jt('team.home.openGeneral', 'Open #general in {project}', { project: project() });
       const newIn = jt('team.projects.newChatIn', 'New Project Chat in {project}', { project: project() });
+      const filesLabel = canWrite ? jt('team.home.uploadFiles', 'Upload files') : jt('team.home.filesMenu', 'Files');
+      const filesTitle = canWrite ? jt('team.home.uploadTitle', 'Add files to {project}, or download a copy', { project: project() })
+        : jt('team.home.filesReaderTitle', 'Download a copy of {project}', { project: project() });
       const acts = column.button('conv-new', jt('team.home.newChat', 'New Project Chat'), { variant: 'primary', disabled: Boolean(newWhy), title: newWhy || newIn, ariaLabel: newIn, ariaDescription: newWhy })
-        + inv().actionButton({ label: jt('team.home.uploadFiles', 'Upload files'), size: 'sm', disabled: Boolean(noUpload), ariaHaspopup: 'menu', ariaDescription: noUpload,
-          title: noUpload || jt('team.home.uploadTitle', 'Add files to {project}, or download a copy', { project: project() }), dataset: { 'project-action': 'upload-menu' } })
+        + inv().actionButton({ label: filesLabel, size: 'sm', disabled: Boolean(noFiles), ariaHaspopup: 'menu', ariaDescription: noFiles,
+          title: noFiles || filesTitle, dataset: { 'project-action': 'upload-menu' } })
         + column.button('channel-open', channelLabel, { disabled: Boolean(channelWhy), title: channelWhy || channelLabel, dataset: { 'channel-id': 'chan_' + projectId } });
       return '<section data-team-project-section="home-actions" aria-label="' + escapeHtml(jt('team.home.actions', 'Actions')) + '"><div class="team-page__acts">' + acts + '</div>'
-        + linkHtml() + planHtml() + updateHtml() + transferLine(s.transfer) + note(live.note) + '</section>';
+        + linkHtml() + transferLine(s.transfer) + note(live.note) + '</section>';
     }
 
     // Chats that are not resolved: pinned first, then the latest update first, the host's order between equals.
@@ -399,9 +424,13 @@
       const mod = changesModule();
       if (!live.changes || !live.changes.length || !mod || typeof mod.byLine !== 'function') return '';
       const o = { me: ctx().team.member_id, nameOf: ctx().nameOf, scope: 'project' };
-      const rows = live.changes.map((c) => '<div class="team-row team-home__row"><span class="team-row__name" dir="auto">' + escapeHtml(oneLine(c.path.slice(c.path.lastIndexOf('/') + 1), column.TITLE_MAX)) + '</span>'
-        + '<span class="team-row__note" dir="auto">' + escapeHtml(oneLine(mod.byLine(c, o), 240)) + '</span>'
-        + '<time class="team-home__when">' + escapeHtml(ctx().timeText(c.at)) + '</time></div>').join('');
+      const rows = live.changes.map((c) => homeRow('home-change', {
+        label: oneLine(c.path.slice(c.path.lastIndexOf('/') + 1), column.TITLE_MAX),
+        notes: oneLine(mod.byLine(c, o), 240),
+        when: ctx().timeText(c.at),
+        whenAt: stampMs(c.at),
+        dataset: { 'snapshot-id': c.snapshot_id, 'change-path': c.path, ...(c.session_id ? { 'session-id': c.session_id } : {}) },
+      })).join('');
       const newest = openChatOrAny();
       return section('home-changes', jt('team.home.changes', 'Recent changes'), rows + (newest ? link('changes', jt('team.home.allChanges', 'All changes in {project}', { project: project() })) : ''));
     }
@@ -423,21 +452,76 @@
     function uploadMenu(target) {
       const menu = menuApi();
       if (!menu || typeof menu.show !== 'function') return;
+      const noUpload = uploadWhy();
       const why = filesWhy();
       const idle = live.busy.has('upload') || live.busy.has('download');
-      const nothing = fresh() ? jt('team.projects.downloadNothing', 'Nothing to download yet.') : '';
+      const busyWhy = idle ? jt('team.home.busy', 'One moment…') : '';
+      const upWhy = noUpload || why || busyWhy;
+      const dlWhy = downloadWhy();
       const off = (reason) => (reason ? { disabled: true, description: reason } : {});
-      menu.show({ anchorEl: target, restoreFocusTo: target, ariaLabel: jt('team.home.uploadFiles', 'Upload files'), items: [
-        { value: 'upload-file', label: jt('team.home.uploadFile', 'Upload a file'), description: jt('team.home.uploadFileHint', 'Opens Files, where a file is added'), action: () => browse(target) },
-        { value: 'upload-folder', label: jt('team.projects.upload', 'Upload a folder'), ...off(why || (idle ? jt('team.home.busy', 'One moment…') : '')), action: () => void run('upload', 'uploadFolder') },
-        { value: 'import-folder', label: jt('team.import.menu', 'Import a folder…'), description: off(why || (idle ? jt('team.home.busy', 'One moment…') : '')).description || jt('team.import.menuHint', 'A whole project, in parts, with a preview first'),
-          disabled: Boolean(why || idle), action: () => void importPick() },
-        { value: 'download', label: jt('team.projects.download', 'Download a copy'), ...off(why || nothing || (idle ? jt('team.home.busy', 'One moment…') : '')), action: () => void run('download', 'downloadProject') },
+      menu.show({ anchorEl: target, restoreFocusTo: target, ariaLabel: writes() ? jt('team.home.uploadFiles', 'Upload files') : jt('team.home.filesMenu', 'Files'), items: [
+        { value: 'upload-file', label: jt('team.home.uploadFile', 'Upload a file'), description: noUpload || jt('team.home.uploadFileHint', 'Opens Files, where a file is added'), disabled: Boolean(noUpload), action: () => browse(target) },
+        { value: 'upload-folder', label: jt('team.projects.upload', 'Upload a folder'), ...off(upWhy), action: () => void run('upload', 'uploadFolder') },
+        { value: 'import-folder', label: jt('team.import.menu', 'Import a folder…'), description: upWhy || jt('team.import.menuHint', 'A whole project, in parts, with a preview first'),
+          disabled: Boolean(upWhy), action: () => void importPick() },
+        { value: 'download', label: jt('team.projects.download', 'Download a copy'), ...off(dlWhy), action: () => void run('download', 'downloadProject') },
       ] });
     }
-    function browse(target) {
+    function shellOf() { return (win && win.jennyShell) || globalThis.jennyShell || null; }
+    async function copyLinkPath() {
+      const path = live.link && typeof live.link.path === 'string' ? live.link.path : '';
+      if (!path) return;
+      const shell = shellOf();
+      const write = (shell && shell.clipboard && typeof shell.clipboard.writeText === 'function' && shell.clipboard.writeText)
+        || (win && win.navigator && win.navigator.clipboard && typeof win.navigator.clipboard.writeText === 'function' && ((t) => win.navigator.clipboard.writeText(t))) || null;
+      let ok = false;
+      try { if (write) { await write(path); ok = true; } } catch (_error) { ok = false; }
+      if (live.disposed) return;
+      live.note = ok ? jt('team.link.pathCopied', 'Folder path copied.') : jt('team.link.pathCopyFailed', 'Could not copy the folder path.');
+      changed();
+    }
+    function revealHandler() {
+      const shell = shellOf();
+      if (shell && shell.team && Object.prototype.hasOwnProperty.call(shell.team, 'projectLinkReveal') && typeof shell.team.projectLinkReveal === 'function') return () => shell.team.projectLinkReveal(ids);
+      if (shell && typeof shell.showItemInFolder === 'function') return () => shell.showItemInFolder(live.link.path);
+      if (shell && typeof shell.openPath === 'function') return () => shell.openPath(live.link.path);
+      return null;
+    }
+    async function revealLinkFolder() {
+      const fn = live.link ? revealHandler() : null;
+      if (!fn) return;
+      try {
+        const res = await fn();
+        if (!live.disposed && res && res.ok === false) { live.note = ctx().errorText(res.error); changed(); }
+      } catch (_error) {
+        if (!live.disposed) { live.note = jt('team.link.revealFailed', 'Could not open this folder in File Explorer.'); changed(); }
+      }
+    }
+    function linkMenu(target) {
+      const menu = menuApi();
+      if (!menu || typeof menu.show !== 'function' || !live.link) return;
+      const gone = Boolean(live.status && live.status.missing === true);
+      const canReveal = Boolean(revealHandler());
+      const revealWhy = gone ? ctx().errorText({ reason: 'team_link_folder_missing' })
+        : !canReveal ? jt('team.link.revealUnavailable', 'Copy the path to open this folder in File Explorer.') : '';
+      const refreshWhy = transferActive() || live.statusReading ? jt('team.home.busy', 'One moment…') : '';
+      menu.show({ anchorEl: target, restoreFocusTo: target, ariaLabel: jt('team.link.more', 'More folder actions'), items: [
+        { value: 'copy-path', label: jt('team.link.copyPath', 'Copy path'), action: () => void copyLinkPath() },
+        { value: 'reveal', label: jt('team.link.reveal', 'Reveal in File Explorer'), disabled: Boolean(revealWhy), description: revealWhy, action: () => void revealLinkFolder() },
+        { value: 'refresh', label: jt('team.link.refresh', 'Refresh status'), disabled: Boolean(refreshWhy), description: refreshWhy, action: () => readStatus({ force: true }) },
+      ] });
+    }
+    function browse(target, path = '') {
       const files = explorer();
-      if (files) files.open({ teamId, projectId, projectName: name(), from: target });
+      if (files) files.open({ teamId, projectId, projectName: name(), ...(path ? { path } : {}), from: target });
+    }
+    function openChangeRow(target) {
+      const given = target.dataset.sessionId || '';
+      const sessionId = (given && chatsOf().some((c) => c.session_id === given) ? given : '') || openChatOrAny();
+      const snapshotId = target.dataset.snapshotId || '';
+      const path = target.dataset.changePath || '';
+      if (sessionId) open({ kind: 'conversation', teamId, sessionId, panel: 'changes', scope: 'project', ...(snapshotId ? { snapshotId } : {}), ...(path ? { path } : {}) });
+      else if (path) browse(target, path);
     }
 
     // Rows that open another place: the page's Settings, or a chat, a channel or a board through the Team tab's intents.
@@ -448,16 +532,14 @@
         case 'upload-menu': uploadMenu(target); return true;
         case 'upload-cancel': void run('cancel', 'uploadCancel'); return true;
         case 'import-leave': if (live.plan) { live.plan.leaveOut = !live.plan.leaveOut; changed(); } return true;
-        case 'import-start': void importStart(); return true;
-        case 'import-cancel': live.plan = null; changed(); return true;
         case 'link-update': void updatePick(); return true;
         case 'link-unlink': void unlink(); return true;
+        case 'link-menu': linkMenu(target); return true;
         case 'link-download': void run('download', 'downloadProject'); return true;
-        case 'update-start': void updateStart(); return true;
-        case 'update-cancel': live.update = null; changed(); return true;
         case 'download-cancel': void run('cancel', 'downloadCancel'); return true;
         case 'channel-open': case 'home-channel': open({ kind: 'open', teamId, channelId: target.dataset.channelId }); return true;
         case 'home-chat': open({ kind: 'conversation', teamId, sessionId: target.dataset.sessionId }); return true;
+        case 'home-change': openChangeRow(target); return true;
         case 'board-open': live.boardNote = ''; void openBoard(target.dataset.boardId); return true;
         case 'home-decision': openAt({ view: 'settings', decisionId: target.dataset.decisionId }); return true;
         case 'home-link':
@@ -484,6 +566,7 @@
         const key = JSON.stringify(row());
         if (key !== live.rowKey) { live.rowKey = key; readBoards(); } else if (!live.boards) readBoards();
       }
+      if (modal.isOpen()) syncModal();
     }
 
     // Chat rows and unread counts change on their own: only a change to the Channels and boards rows redraws the page.
@@ -498,13 +581,14 @@
     readBrain();
     readChanges();
     readBoards();
-    readLink();
+    readLink(true); // A new Home has no previous answer to show during the focus throttle.
 
     return { html, onClick, update, dispose() {
       live.disposed = true;
+      modal.dispose();
       if (typeof stopHearing === 'function') stopHearing();
       if (win && typeof win.removeEventListener === 'function') win.removeEventListener('focus', onFocus);
-      live.brain = live.changes = live.boards = null;
+      live.brain = live.changes = live.boards = live.plan = live.update = null;
       live.status = null;
     } };
   }

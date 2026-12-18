@@ -90,6 +90,7 @@ function createManagedChatStreamRuntime({
   const transcriptCollector = new TranscriptPhaseCollector({ streamId });
   const trace = String(traceId || '').trim() || streamId;
   const assistantBaseMessageId = `assistant_${streamId}`;
+  const subagentStartAuthority = service?.subagentControl?.registerStream?.(streamId, resolvedSessionId) || null;
   let streamEventSequence = 1;
   const channelSequences = new Map();
 
@@ -97,6 +98,7 @@ function createManagedChatStreamRuntime({
   // (Row 235 W2.5: replaces 50 closure lets + 122-line getter/setter proxy).
   const ctx = {
     turnId,
+    subagentStartAuthority,
     getSuspendedDecision,
     isUserStop,
     service,

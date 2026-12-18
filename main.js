@@ -645,20 +645,25 @@ function startMainProcess() {
             log('INFO', 'app.window_all_closed');
           });
           // Runs when the page commits (navigation-commit-gate.js). No await inside: renderer IPC is dispatched only after it returns.
+          const startupSpans = require('./services/main/startup-spans').createStartupSpanRecorder();
           bootLoadTimer.mark('post_window');
           createWindow();
-          await runAtNavigationCommit(mainWindow?.webContents, () => {
-            createPostWindowServices();
-            createBackendService();
-            scheduleStartupRetentionTasks({ artifactService, backendService, attachmentAssetStore, log });
-            workspaceProcessServices = registerIpcHandlers() || {};
+          startupSpans.markWindowCreated();
+          let postWindowSpans = null;
+          await runAtNavigationCommit(mainWindow?.webContents, (commitReason) => {
+            startupSpans.startCommitBlock(commitReason);
+            startupSpans.measure('postWindowServicesMs', () => createPostWindowServices());
+            startupSpans.measure('backendServiceMs', () => { createBackendService(); });
+            startupSpans.measure('retentionScheduleMs', () => scheduleStartupRetentionTasks({ artifactService, backendService, attachmentAssetStore, log }));
+            startupSpans.measure('ipcRegistrationMs', () => { workspaceProcessServices = registerIpcHandlers() || {}; });
             if (backendService) backendService.workspacePtyService = workspaceProcessServices.workspacePtyService || null; // row 94 P4 terminal_read/run
             workspaceProcessServices.windowExitGuard?.attach?.(mainWindow);
-            startPostWindowServices();
+            startupSpans.measure('postWindowStartMs', () => startPostWindowServices());
+            postWindowSpans = startupSpans.finishCommitBlock();
             emitStartupAuditMark('main-sync-init-end', { source: 'main' });
           });
           systemStats.start();
-          log('INFO', 'app.bootstrap_ready', { startupMs: getStartupElapsedMs(), moduleLoad: bootLoadTimer.finish() });
+          log('INFO', 'app.bootstrap_ready', { startupMs: getStartupElapsedMs(), moduleLoad: bootLoadTimer.finish(), spans: postWindowSpans });
           bootChildrenStarted = true;
           const localServerReadyPromise = startLlamaServerBeforeBackend();
           emitStartupAuditMark('backend-start', { source: 'main' });

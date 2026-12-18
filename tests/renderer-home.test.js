@@ -173,30 +173,17 @@ test('renderer home tab renders local companion information and today cards with
     assert.equal(window.document.getElementById('homeRailGrip').parentNode, daybook);
     assert.equal(daybook.style.getPropertyValue('--home-rail-width'), '360px');
 
-    // The hero ask pill is built once inside the strip's own region, outside
-    // the chrome the 30s clock repaint rewrites.
-    const askPill = window.document.getElementById('homeAskPill');
-    assert.ok(askPill, 'the strip renders the ask field');
-    // W10: Enter is a real send, so the label has to say so. W13 added the
-    // newline and draft-only keys, and the whole contract rides the accessible
-    // name because the visible hint is revealed by CSS on focus alone.
-    assert.equal(
-      askPill.getAttribute('aria-label'),
-      'Ask Jenny. Enter starts a new chat and sends; Shift plus Enter adds a new line; '
-        + 'Control or Command plus Enter drafts without sending.'
-    );
-    // W13: a real multi-line field, and NOT capped - a 900-character paste used
-    // to lose 400 characters with no signal.
-    assert.equal(askPill.tagName, 'TEXTAREA');
-    assert.equal(askPill.hasAttribute('maxlength'), false);
-    assert.equal(askPill.dataset.homeAskInput, '1');
+    // The Home composer (ask pill) is removed; the info strip holds the
+    // repainted clock chrome and the built-once page menu trigger.
+    assert.equal(window.document.getElementById('homeAskPill'), null);
+    assert.equal(infoStrip.querySelector('.home-info-strip__ask'), null);
     assert.ok(
       infoStrip.querySelector('.home-info-strip__chrome').contains(
         infoStrip.querySelector('.home-info-strip__time')
       ),
       'clock lives in the repainted chrome'
     );
-    assert.equal(infoStrip.querySelector('.home-info-strip__chrome').contains(askPill), false);
+    assert.ok(window.document.getElementById('homePageMenuTrigger'), 'page menu trigger remains on the hero row');
 
     /* The companion-era Jenny panel (mode selector + suggested actions) is
      * retired; companion handoffs now ride the reminders widget. */

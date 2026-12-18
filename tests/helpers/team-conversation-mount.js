@@ -27,7 +27,7 @@ function mount(t, { role = 'writer', teamRole = 'member', answers = {}, open = {
   dom.window.markdownUtils = require('../../renderer/shared/markdown-utils');
   globalThis.markdownUtils = dom.window.markdownUtils;
   // `keepSide`: the column module stays loaded, so the tab it remembers per conversation carries over (row 223 Phase 2).
-  for (const name of ['exec-live', 'project-box', 'project-conversation', 'project-conversation-parts', 'project-approvals', 'project-column', 'project-timeline', ...(keepSide ? [] : ['project-side', 'project-thread'])]) delete require.cache[require.resolve(`../../renderer/team/renderer-team-${name}`)];
+  for (const name of ['exec-live', 'stream-markdown', 'project-box', 'project-conversation', 'project-conversation-parts', 'project-approvals', 'project-column', 'project-timeline', ...(keepSide ? [] : ['project-side', 'project-thread'])]) delete require.cache[require.resolve(`../../renderer/team/renderer-team-${name}`)];
   const { createConversation } = require('../../renderer/team/renderer-team-project-conversation');
   const { clean } = require('../../renderer/team/renderer-team-project-column');
   // The team's GPU list as the store reads it: absent (not read yet) unless the case gives one.

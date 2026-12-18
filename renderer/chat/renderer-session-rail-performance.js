@@ -33,8 +33,11 @@
   'use strict';
 
   const escapeHtml = stringUtils.escapeHtml;
-  // Row 187 W2: the model lines and "Using the GPU now" are built in renderer-session-rail-render.js.
-  const { formatGigabytes, describeModels, describeGpuUse, modelHtml, useHtml } = railRender.performanceGpu;
+  // Row 187 W2 + Concurrency D1 A / D2 A: GPU read-outs, aggregate strip and rollup builders live in renderer-session-rail-render.js.
+  const {
+    formatGigabytes, describeModels, describeGpuUse, modelHtml, useHtml,
+    describeAggregate, describeRollup, aggregateHtml, rollupHtml,
+  } = railRender.performanceGpu;
   const SCHEMA_VERSION = 1;
   const LOCAL_STALE_MS = 3000; // a live reading older than this (renderer clock) is aged to stale
   const SAFETY_REFETCH_MS = 2600; // the service marks a rate stale 2.5 s after its last measurement
@@ -172,6 +175,8 @@
     // Both GPU read-outs belong to the counter: off, nothing new renders.
     const models = counterOn ? describeModels(isObject(snapshot) ? snapshot.model_memory_split : null, jt) : [];
     const use = counterOn ? describeGpuUse(isObject(snapshot) ? snapshot.gpu : null, models, jt) : null;
+    const aggregate = counterOn ? describeAggregate(isObject(snapshot) ? snapshot.aggregate : null, jt) : null;
+    const rollup = counterOn ? describeRollup(isObject(snapshot) ? snapshot.session_rollup : null, jt) : null;
     let rows = [];
     let header = '';
     let decode = null;
@@ -190,18 +195,21 @@
       else if (writing.state === 'stale') header = writing.meta;
       decode = live.live_decode;
     }
+    if (aggregate) header = aggregate.header;
     return {
       enabled: counterOn || gpu.kind === 'warning',
       counterOn,
       title: jt('chat.sessionRail.performance.title', 'Performance'),
       header,
       rows,
+      aggregate,
+      rollup,
       idle: jt('chat.sessionRail.performance.idle', 'Speed and cache numbers show after your next reply.'),
       gpu,
       models,
       use,
       attention: gpu.kind === 'warning' || gpu.kind === 'spill' ? 'warn' : '',
-      live: counterOn && !terminal && isObject(decode) && (decode.state === 'available' || decode.state === 'warming'),
+      live: (counterOn && !terminal && isObject(decode) && (decode.state === 'available' || decode.state === 'warming')) || Boolean(aggregate),
     };
   }
 
@@ -261,10 +269,12 @@
   function bodyParts(view, options) {
     const o = options || {};
     const settings = { actionButton: o.actionButton || defaultActionButton, openDetails: o.openDetails || null, jt: o.jt || fallbackJt };
-    const turn = !view.counterOn ? ''
+    const agg = view.counterOn ? aggregateHtml(view.aggregate) : '';
+    const roll = view.counterOn ? rollupHtml(view.rollup, settings.openDetails) : '';
+    const grid = !view.counterOn ? ''
       : view.rows.length ? `<div class="session-rail-perf-grid">${view.rows.map(cellHtml).join('')}</div>`
         : `<p class="session-rail-perf-quiet" data-row-key="idle">${escapeHtml(view.idle)}</p>`;
-    return { turn, gpu: gpuHtml(view, settings) };
+    return { turn: agg + grid + roll, agg, roll, gpu: gpuHtml(view, settings) };
   }
 
   const wrapGpu = (gpu) => `<div class="session-rail-perf-gpu" data-rail-perf-gpu>${gpu}</div>`;
@@ -306,6 +316,8 @@
     let choice = null;
     let built = false;
     let lastTurn = '';
+    let lastAgg = '';
+    let lastRoll = '';
     let lastGpu = '';
     const lastCellValues = new Map();
     const openDetails = new Set(); // details disclosures the reader opened: kept across re-renders
@@ -351,6 +363,20 @@
       return true;
     }
 
+    function patchAggregateInPlace(bodyNode, nextAgg) {
+      if (Boolean(lastAgg) !== Boolean(nextAgg)) return false;
+      if (!nextAgg) return true;
+      const strip = bodyNode.querySelector('[data-rail-perf-aggregate="true"]');
+      if (!strip) return false;
+      if (lastAgg === nextAgg) return true;
+      const scratch = doc.createElement('div');
+      scratch.innerHTML = nextAgg;
+      const fresh = scratch.firstElementChild;
+      if (!fresh) return false;
+      strip.innerHTML = fresh.innerHTML;
+      return true;
+    }
+
     // A new GPU sample replaces the GPU side only; a focused model line keeps its focus.
     function replaceGpu(gpuNode, markup) {
       const active = doc.activeElement;
@@ -378,11 +404,15 @@
         if (headNode && headNode.getAttribute('aria-expanded') !== expanded) headNode.setAttribute('aria-expanded', expanded);
         const valueNode = host.querySelector('[data-rail-perf-value]');
         const bodyNode = host.querySelector('[data-rail-perf-body]');
-        const { turn, gpu: gpuMarkup } = bodyParts(view, { actionButton: makeButton, openDetails, jt });
+        const { turn, agg, roll, gpu: gpuMarkup } = bodyParts(view, { actionButton: makeButton, openDetails, jt });
         if (valueNode && lastValue !== view.header) { valueNode.textContent = view.header; lastValue = view.header; }
         if (bodyNode && (lastTurn !== turn || lastGpu !== gpuMarkup)) {
           const gpuNode = bodyNode.querySelector('[data-rail-perf-gpu]');
-          const turnKept = lastTurn === turn || (view.counterOn && view.rows.length && patchGridCells(bodyNode, view.rows));
+          const turnKept = lastTurn === turn || (
+            lastRoll === roll && view.counterOn && view.rows.length
+            && patchAggregateInPlace(bodyNode, agg)
+            && patchGridCells(bodyNode, view.rows)
+          );
           if (turnKept && gpuNode) {
             if (lastGpu !== gpuMarkup) replaceGpu(gpuNode, gpuMarkup);
           } else {
@@ -391,6 +421,8 @@
             for (const row of view.rows) lastCellValues.set(row.key, cellValueHtml(row));
           }
           lastTurn = turn;
+          lastAgg = agg;
+          lastRoll = roll;
           lastGpu = gpuMarkup;
         }
         const nextState = view.rows.length ? view.rows[0].state : 'idle';
@@ -405,7 +437,8 @@
     function scheduleSafetyRefetch() {
       if (timer) win.clearTimeout(timer);
       timer = 0;
-      if (disposed || !shown || !view.live) return;
+      const anyLive = view.live || Boolean(view.aggregate && view.aggregate.activeCount > 0);
+      if (disposed || !shown || !anyLive) return;
       timer = win.setTimeout(() => { timer = 0; void fetchSnapshot(); }, SAFETY_REFETCH_MS);
     }
 
@@ -421,7 +454,11 @@
       if (disposed) return;
       if (sid === sessionId) {
         if (isObject(response) && response.ok === true) {
-          snapshot = { settings: response.settings, inference: response.inference, gpu: response.gpu, model_memory_split: response.model_memory_split };
+          snapshot = {
+            settings: response.settings, inference: response.inference,
+            aggregate: response.aggregate, session_rollup: response.session_rollup,
+            gpu: response.gpu, model_memory_split: response.model_memory_split,
+          };
           fetchedAt = now();
         } else if (snapshot) {
           // A failed refresh keeps the last reading, every live rate demoted to stale.

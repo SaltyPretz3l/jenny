@@ -54,14 +54,14 @@ def test_cache_aware_prompt_includes_delegation_after_tool_loop_guidance() -> No
         cache_aware=True,
     )
 
-    assert "## Read-only Delegation" in plain
+    assert "## Delegation" in plain
     assert isinstance(structured, StructuredSystemPrompt)
     section_names = [section.name for section in structured.sections]
     guidance_index = section_names.index("tool_loop_guidance")
     assert section_names[guidance_index + 1] == "subagent_selection_guidance"
     delegation_section = structured.sections[guidance_index + 1]
     assert delegation_section.cacheable is True
-    assert "## Read-only Delegation" in delegation_section.content
+    assert "## Delegation" in delegation_section.content
 
 
 def test_read_batching_guidance_appears_only_when_multiple_read_tools_available() -> None:

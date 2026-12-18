@@ -53,13 +53,17 @@ function buildExactApprovalPresentation(toolName, args, options = {}) {
     .map((name) => ({ name, text: exactFieldText(source[name]) }));
   const bytes = fields.reduce((total, field) => total
     + Buffer.byteLength(field.name, 'utf8') + Buffer.byteLength(field.text, 'utf8'), 0);
+  const sensitive = (toolName === 'write_file' || toolName === 'edit_file') && isSensitiveWriteInput(source, options);
   if (bytes > EXACT_APPROVAL_MAX_BYTES) {
-    return { schema_version: 1, too_large: true, bytes, limit_bytes: EXACT_APPROVAL_MAX_BYTES };
+    return {
+      schema_version: 1, too_large: true, bytes, limit_bytes: EXACT_APPROVAL_MAX_BYTES,
+      ...(sensitive ? { sensitive: true, hidden: hiddenSummary(toolName, source) } : {}),
+    };
   }
   const sha256 = crypto.createHash('sha256')
     .update(JSON.stringify(fields.map((field) => [field.name, field.text])), 'utf8').digest('hex');
   // The hash covers the real contents either way, so Allow still binds to exactly what will run.
-  if ((toolName === 'write_file' || toolName === 'edit_file') && isSensitiveWriteInput(source, options)) {
+  if (sensitive) {
     return {
       schema_version: 1, fields: fields.filter((field) => !CONTENT_FIELDS.includes(field.name)), bytes, sha256,
       sensitive: true, hidden: hiddenSummary(toolName, source),

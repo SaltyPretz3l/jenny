@@ -1,7 +1,7 @@
 /**
  * shared/unified-diff-lines.js — Pure unified-diff and hunk-line classification shared
- * across Desktop diff views (renderer/chat/renderer-diff-hunks-render.js,
- * renderer/chat/renderer-file-diff-view.js) and Remote PWA (renderer/remote/views/diff-view.js).
+ * across Desktop diff views (renderer/chat/renderer-file-diff-view.js) and Remote PWA
+ * (renderer/remote/views/diff-view.js).
  */
 (function (root, factory) {
   const api = factory();

@@ -245,3 +245,102 @@ test("a project conversation: prompts under their askers and Jenny's last words 
   const items = (id) => exportModule.menuItems({ team: team(), channelId: id, onPick: () => {} })[1].items[0];
   assert.deepEqual([items('conv:sess_1').disabled, items('proj:p1').disabled], [false, true], 'a conversation page exports; a project page does not');
 }));
+
+// Row 259 C9: side-thread replies in Project Chat exports (Markdown and JSON), skipping deleted replies and failing soft when unavailable.
+test('C9: a project conversation export includes side-thread replies on messages and turns in Markdown and JSON, skipping deleted replies', () => withLocale(async () => {
+  const host = (mid, role, content, turn, over = {}) => ({ id: mid, role, content, status: 'complete', turn_id: turn, timestamp: at(12, 9, 30), ...over });
+  const asked = (mid, content, turn, by, minute) => host(mid, 'user', content, turn, { author: { kind: 'member', member_id: by }, timestamp: at(12, 9, minute) });
+  const snap = {
+    ok: true,
+    snapshot: {
+      session: { session_id: 'sess_thr', project_id: 'project_alpha', title: 'Side-thread chat' },
+      has_more: false,
+      threads: [
+        { root_id: 'u1', root_kind: 'message', reply_count: 2 },
+        { root_id: 't1', root_kind: 'turn', reply_count: 1 },
+      ],
+      messages: [
+        asked('u1', 'Ship the banner?', 't1', MAYA, 1),
+        host('a1', 'assistant', 'Looks ready.', 't1', { timestamp: at(12, 9, 2) }),
+      ],
+    },
+  };
+  const bridge = fakeBridge();
+  bridge.answers.conversationOpen = () => snap;
+  bridge.answers.conversationThreadRead = (p) => {
+    if (p.root_id === 'u1') {
+      return {
+        ok: true,
+        rev: 3,
+        thread: {
+          root_id: 'u1',
+          replies: [
+            { id: 'thr_1', author: { kind: 'member', member_id: DOT }, text: `Ping <@${ME}> on spacing`, created_at: at(12, 9, 3), edited_at: at(12, 9, 4), deleted: null },
+            { id: 'thr_2', author: { kind: 'member', member_id: MAYA }, text: 'secret deleted reply', created_at: at(12, 9, 5), edited_at: null, deleted: { by: MAYA, at: at(12, 9, 6) } },
+          ],
+        },
+      };
+    }
+    return {
+      ok: true,
+      rev: 1,
+      thread: {
+        root_id: 't1',
+        replies: [
+          { id: 'thr_3', author: { kind: 'member', member_id: MAYA }, text: 'Confirmed on turn.', created_at: at(12, 9, 7), edited_at: null, deleted: null },
+        ],
+      },
+    };
+  };
+  const saves = [];
+  const exporter = exportModule.createExporter({ call: bridge.call, teamOf: bridge.teamOf, now: () => Date.UTC(2026, 10, 12, 14, 5),
+    saveFile: async (payload) => { saves.push(payload); return { canceled: false, path: 'C:\\x\\Side-thread chat.md' }; } });
+  assert.equal(await exporter.start({ teamId: TEAM, scope: 'one', channelId: 'conv:sess_thr' }), true);
+  assert.deepEqual(bridge.calls.filter((c) => c.method === 'conversationThreadRead').map((c) => [c.payload.project_id, c.payload.session_id, c.payload.root_id]), [
+    ['project_alpha', 'sess_thr', 'u1'],
+    ['project_alpha', 'sess_thr', 't1'],
+  ]);
+  const { markdown, json } = built(saves[0]);
+  assert.match(markdown, /> \*\*Dot\*\* 09:03 \(edited\)\n> Ping @Brendan on spacing\n/);
+  assert.match(markdown, /> \*\*Maya\*\* 09:07\n> Confirmed on turn\.\n/);
+  assert.equal(markdown.includes('secret deleted reply') || json.includes('secret deleted reply'), false, 'deleted reply text is never exported');
+  assert.equal(markdown.includes(ME) || json.includes(ME), false, 'raw member IDs are converted to names');
+  const parsed = JSON.parse(json).conversations[0].messages;
+  assert.deepEqual(parsed.map((m) => [m.id, m.replies.map((r) => [r.id, r.sender, r.edited, r.text])]), [
+    ['u1', [['thr_1', 'Dot', true, 'Ping @Brendan on spacing']]],
+    ['t1', [['thr_3', 'Maya', false, 'Confirmed on turn.']]],
+  ]);
+  assert.equal(exporter.state().count, 4, '2 main rows + 2 live side-thread replies');
+}));
+
+test('RC-03: project conversation export fails closed when a known side-thread cannot be collected (rejected, unavailable, malformed, forbidden, offline)', () => withLocale(async () => {
+  const cases = [
+    ['rejected promise', () => { throw new Error('boom'); }, 'failed'],
+    ['unavailable storage', () => ({ ok: false, error: { reason: 'team_thread_unavailable' } }), 'failed'],
+    ['null thread payload', () => ({ ok: true, thread: null }), 'failed'],
+    ['malformed replies list', () => ({ ok: true, thread: { replies: 'bad' } }), 'failed'],
+    ['malformed reply entry', () => ({ ok: true, thread: { replies: [{ id: '', text: 123 }] } }), 'failed'],
+    ['permission changed mid-export', () => ({ ok: false, error: { reason: 'team_not_found' } }), 'failed'],
+    ['team went offline', () => ({ ok: false, error: { reason: 'team_offline' } }), 'stopped'],
+  ];
+  for (const [label, replyFn, wantPhase] of cases) {
+    const bridge = fakeBridge();
+    bridge.answers.conversationOpen = () => ({
+      ok: true,
+      snapshot: {
+        session: { session_id: 'sess_rc03', title: 'Strict export chat' },
+        has_more: false,
+        threads: [{ root_id: 'u1', root_kind: 'message', reply_count: 1 }],
+        messages: [{ id: 'u1', role: 'user', content: 'Hello team', status: 'complete', author: { kind: 'member', member_id: MAYA }, timestamp: at(12, 9, 1) }],
+      },
+    });
+    bridge.answers.conversationThreadRead = replyFn;
+    const saves = [];
+    const exporter = exportModule.createExporter({ call: bridge.call, teamOf: bridge.teamOf, now: () => Date.UTC(2026, 10, 12, 14, 5),
+      saveFile: async (payload) => { saves.push(payload); return { canceled: false, path: 'C:\\x\\Strict.md' }; } });
+    const ok = await exporter.start({ teamId: TEAM, scope: 'one', channelId: 'conv:sess_rc03' });
+    assert.equal(ok, false, label + ': must not succeed with missing thread replies');
+    assert.equal(saves.length, 0, label + ': save dialog must not be invoked');
+    assert.equal(exporter.state().phase, wantPhase, label + ': expected phase ' + wantPhase);
+  }
+}));

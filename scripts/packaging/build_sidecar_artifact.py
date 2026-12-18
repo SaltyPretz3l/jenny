@@ -54,11 +54,13 @@ BUNDLED_DATA_FILES: tuple[tuple[Path, str], ...] = (
     # Every journaled workspace write validates against this schema; without it
     # the packaged write_file failed "Workspace journal schema is unavailable".
     (ROOT / "config" / "workspace-mutation-journal-v1.schema.json", "config"),
-    # Row 238: the dataset worker is launched as a script file in the managed
-    # runtime, so it must exist on disk beside its frozen launcher module.
-    (
-        ROOT / "sidecar" / "ai" / "tools" / "builtins" / "dataset" / "worker.py",
-        "sidecar/ai/tools/builtins/dataset",
+    # Row 238: dataset worker scripts run in the managed runtime beside the frozen launcher.
+    *(
+        (ROOT / "sidecar/ai/tools/builtins/dataset" / f, "sidecar/ai/tools/builtins/dataset")
+        for f in (
+            "worker.py", "worker_excel.py", "worker_excel_xml.py",
+            "worker_sqlite.py", "worker_stage.py",
+        )
     ),
 )
 PYINSTALLER_EXCLUDED_MODULES: tuple[str, ...] = (

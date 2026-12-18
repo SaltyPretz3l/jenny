@@ -95,3 +95,120 @@ test('P5: the strip stacks as a list with Leave or delete last and apart, and th
     delete globalThis.inventory;
   }
 });
+
+test('C4: People add bar sits above the member list, stays disabled when full, and Remove keeps its button while opening a danger modal', async (t) => {
+  const { P1, P2, OTHER, ME, DOT, MAYA, LENA, project, listAnswer, members, openProjects, projectRow, pageSection, region, flush } = require('./helpers/team-project-renderer-host');
+  const { loadCascade, assertDeclares } = require('./helpers/css-cascade');
+  const css = loadCascade({ sheets: ['styles/team-projects-settings.css'] });
+  assertDeclares(css, '.team-members-add', { display: 'grid' }, { at: null });
+  assertDeclares(css, '.team-members-add .inv-select-field-control', { 'inline-size': '100%', 'min-inline-size': '0', height: /--settings-control-height/ }, { at: null });
+  assertDeclares(css, '.team-members-list .team-set-person__acts', { display: 'grid' }, { at: null });
+  assertDeclares(css, '.team-members-list .team-set-person__acts .btn', { 'justify-self': 'end' }, { at: null });
+  assertDeclares(css, '.team-set-reason', { 'min-block-size': '1lh' }, { at: null });
+  assertDeclares(css, '.team-members-add', { 'grid-template-columns': 'minmax(0, 1fr) auto' }, { at: /max-width: 560px/ });
+
+  let roster = [[DOT, 'admin'], [MAYA, 'writer'], [LENA, 'reader']];
+  let rev = 1;
+  const { h, push } = await openProjects({ answers: { projectMembers: () => members(roster) } });
+  t.after(h.restore);
+  projectRow(h, P2).click();
+  await flush();
+  region(h).querySelector('.team-page-switch [data-value="settings"]').click();
+  const sec = () => pageSection(h, 'members');
+  const addBar = sec().querySelector('.team-members-add');
+  const reason = sec().querySelector('#teamMembersAddReason.team-set-reason');
+  const list = sec().querySelector('ul.team-set-list.team-members-list');
+  assert.ok(addBar && reason && list, 'add bar, reason line, and member list exist');
+  assert.ok(Boolean(addBar.compareDocumentPosition(list) & h.window.Node.DOCUMENT_POSITION_FOLLOWING), 'add bar precedes member list');
+  assert.ok(Boolean(reason.compareDocumentPosition(list) & h.window.Node.DOCUMENT_POSITION_FOLLOWING), 'reason line sits above member list');
+  assert.equal(reason.textContent, '', 'reason text is empty while someone can be added');
+  assert.equal(sec().querySelector('#teamProjectAddWho').disabled, false);
+
+  // Fill the project: all 4 team members are inside -> all three controls remain mounted and disabled.
+  roster = [[DOT, 'admin'], [MAYA, 'writer'], [LENA, 'reader'], [ME, 'writer']];
+  rev += 1;
+  push({ kind: 'projects', ...listAnswer({ projects: [project(P1, 'jenny-site', 'writer'), project(P2, 'palette-tools', 'admin', { root_revision: rev })] }) });
+  await flush();
+  const who = sec().querySelector('#teamProjectAddWho');
+  const roleSel = sec().querySelector('#teamProjectAddRole');
+  const addBtn = sec().querySelector('[data-project-action="member-add"]');
+  assert.deepEqual([who.disabled, roleSel.disabled, addBtn.disabled], [true, true, true]);
+  assert.deepEqual([...who.options].map((o) => o.textContent), ['Everyone is in this project']);
+  assert.equal(roleSel.value, 'writer');
+  assert.equal(sec().querySelector('#teamMembersAddReason').textContent, 'Everyone on the team is already in this project.');
+  assert.equal(who.getAttribute('aria-describedby'), 'teamMembersAddReason');
+  assert.equal(addBtn.getAttribute('aria-describedby'), 'teamMembersAddReason');
+
+  // Remove keeps its button mounted in the row and opens a danger modal; background push auto-closes it.
+  const removeBtn = sec().querySelector(`[data-project-action="member-remove"][data-member-id="${MAYA}"]`);
+  removeBtn.click();
+  assert.ok(sec().querySelector(`[data-project-action="member-remove"][data-member-id="${MAYA}"]`), 'Remove button stays mounted');
+  const dialog = h.modal('[role="dialog"][aria-modal="true"]');
+  assert.ok(dialog && dialog.classList.contains('inv-step-modal--danger'), 'opens danger modal');
+  assert.equal(h.window.document.activeElement, h.modal('[data-step-modal-action="cancel"]'));
+  roster = [[DOT, 'admin'], [LENA, 'reader'], [ME, 'writer']];
+  rev += 1;
+  push({ kind: 'projects', ...listAnswer({ projects: [project(P1, 'jenny-site', 'writer'), project(P2, 'palette-tools', 'admin', { root_revision: rev })] }) });
+  await flush();
+  assert.equal(h.modal(), null, 'auto-closes when removed by background push');
+
+  // Confirming Remove moves focus to a logical neighbor (next member row's Remove button).
+  roster = [[DOT, 'admin'], [LENA, 'reader'], [ME, 'writer']];
+  sec().querySelector(`[data-project-action="member-remove"][data-member-id="${LENA}"]`).click();
+  assert.ok(h.modal('[role="dialog"]'));
+  roster = [[DOT, 'admin'], [ME, 'writer']];
+  h.modal('[data-step-modal-action="remove"]').click();
+  await flush();
+  assert.equal(h.modal(), null);
+  assert.deepEqual(h.sent('projectRemoveMember').map((c) => c.payload), [{ team_id: OTHER, project_id: P2, member_id: LENA }]);
+  assert.equal(h.window.document.activeElement, sec().querySelector(`[data-project-action="member-remove"][data-member-id="${ME}"]`), 'focus moves to remaining neighbor Remove');
+
+  // Switching away to another project disposes an open modal cleanly.
+  sec().querySelector(`[data-project-action="member-remove"][data-member-id="${ME}"]`).click();
+  assert.ok(h.modal('[role="dialog"]'));
+  projectRow(h, P1).click();
+  await flush();
+  assert.equal(h.modal(), null, 'project switch closes/disposes modal');
+});
+
+test('C4: non-admin hides add bar, notes sit below member list, (you) aligns in __acts, and Rename validates and submits on Enter', async (t) => {
+  const { P1, P2, OTHER, DOT, MAYA, members, openProjects, projectRow, pageSection, region, flush } = require('./helpers/team-project-renderer-host');
+  const { h } = await openProjects({ answers: { projectMembers: members([[DOT, 'admin'], [MAYA, 'writer']]), projectAddMember: { ok: false, error: { reason: 'team_unavailable' } }, projectRename: { ok: true } } });
+  t.after(h.restore);
+  // Writer view (P1): no add bar or reason line, static role label sits in .team-set-person__acts.
+  projectRow(h, P1).click();
+  await flush();
+  region(h).querySelector('.team-page-switch [data-value="settings"]').click();
+  assert.equal(pageSection(h, 'members').querySelector('.team-members-add'), null);
+  assert.equal(pageSection(h, 'members').querySelector('#teamMembersAddReason'), null);
+  assert.equal(pageSection(h, 'members').querySelector('.team-members-list .team-set-person__acts .team-set-person__fact').textContent, 'Admin');
+  // Admin view (P2): (you) row has static role in __acts and no Remove button; notes render below the list.
+  projectRow(h, P2).click();
+  await flush();
+  region(h).querySelector('.team-page-switch [data-value="settings"]').click();
+  const youRow = pageSection(h, 'members').querySelector('.team-members-list .team-set-person');
+  assert.equal(youRow.querySelector('.team-set-person__acts .team-set-person__fact').textContent, 'Admin');
+  assert.equal(youRow.querySelector('[data-project-action="member-remove"]'), null);
+  pageSection(h, 'members').querySelector('[data-project-action="member-add"]').click();
+  await flush();
+  const list = pageSection(h, 'members').querySelector('ul.team-members-list');
+  const note = pageSection(h, 'members').querySelector('.team-set-note');
+  assert.ok(note && Boolean(list.compareDocumentPosition(note) & h.window.Node.DOCUMENT_POSITION_FOLLOWING), 'member note renders below list');
+  // Rename invalid name shows note inside modal; valid name submits on Enter and restores focus to pencil.
+  region(h).querySelector('[data-project-action="rename"]').click();
+  await Promise.resolve();
+  const input = h.modal('#teamProjectRename');
+  input.value = '   ';
+  input.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  input.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  assert.ok(h.modal('.team-set-note'), 'validation note renders inside modal');
+  assert.equal(h.sent('projectRename').length, 0);
+  const input2 = h.modal('#teamProjectRename');
+  input2.value = 'renamed-kit';
+  input2.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  input2.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  await flush();
+  assert.equal(h.modal(), null);
+  assert.deepEqual(h.sent('projectRename').map((c) => c.payload), [{ team_id: OTHER, project_id: P2, name: 'renamed-kit' }]);
+  assert.equal(h.window.document.activeElement, region(h).querySelector('[data-project-action="rename"]'));
+});

@@ -37,6 +37,7 @@
 
   function inv() { return globalThis.inventory || {}; }
   function segmented() { return inv().segmentedControl || globalThis.inventorySegmentedControl || {}; }
+  const teamModal = () => globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('./renderer-team-modal') : null);
 
   // ------------------------------------------------------------ the default
 
@@ -65,7 +66,6 @@
       + '<span class="team-ov-fact__v"><span class="team-ov-fact__main">' + escapeHtml(value) + '</span>'
       + (second ? '<span class="team-ov-fact__sub">' + escapeHtml(second) + '</span>' : '') + '</span><span class="team-ov-fact__a">' + action + '</span></li>' };
   }
-  function wide(key, html) { return { key, html: '<li class="team-ov-fact team-ov-fact--wide" data-ov-key="' + key + '"><div class="team-ov-fact__wide">' + html + '</div></li>' }; }
 
   // ------------------------------------------------------------ the controller
 
@@ -76,6 +76,9 @@
     const s = { busy: new Set(), errors: {}, confirm: '', inviteOpen: false, draft: { role: 'member', ttl: DAY_MS }, reveal: null, copied: false, owed: null };
     let disposed = false;
     let copyTimer = null;
+    let lastModalSig = '';
+    const modalApi = teamModal();
+    const modal = modalApi ? modalApi.createModalHost({ id: 'team-overview-modal', doc: () => doc, onClick: onModalClick, onChange }) : null;
     const release = store.use({ rosters: 'hosted', devices: true, ownerLists: true });
     root.innerHTML = '<div class="team-ov__page" data-ov-page></div>';
     const pageEl = root.firstElementChild;
@@ -126,14 +129,12 @@
       const out = [];
       out.push(fact('server', jt('settings.team.status.label', 'Server'), jt('settings.team.status.running', 'Running on this PC'), jt('team.ov.serverNote', 'runs while Jenny is open'),
         view.button(b, 'stop', jt('settings.team.status.stop', 'Stop'))));
-      if (s.confirm === 'stop:overview') out.push(wide('server-confirm', view.stopConfirm(b, 'overview')));
       if (m.roster) {
         const waiting = m.roster.filter((member) => member.state === 'pending').length;
         const solo = m.roster.filter((member) => member.state === 'active').length <= 1 && !waiting;
         out.push(fact('seats', jt('team.ov.seats', 'Seats'), jt('settings.team.people.count', '{count} of {max}', { count: m.roster.length, max: teamStore.MAX_MEMBERS }),
           waiting ? jt('team.ov.seatsWaiting', '{count} waiting to be let in', { count: waiting }) : solo ? jt('team.ov.onlyYou', 'only you so far') : '',
-          s.inviteOpen ? '' : view.button(b, 'ov-invite', jt('settings.team.invite.heading', 'Invite someone'), { variant: solo ? 'primary' : 'secondary' })));
-        if (s.inviteOpen) out.push(inviteRow(b));
+          view.button(b, 'ov-invite', jt('settings.team.invite.heading', 'Invite someone'), { variant: solo ? 'primary' : 'secondary' })));
       }
       const network = ownerView.summaryFacts({ host: m.data.host, maxMembers: teamStore.MAX_MEMBERS }, { team: m.team, roster: null, devices: null }, m.data, { network: true, share: false }).find((item) => item.id === 'network');
       if (network) out.push(fact('joining', network.label, network.value, '', link(jt('team.ov.networkSettings', 'Network settings'))));
@@ -147,18 +148,94 @@
         fact('role', jt('team.ov.role', 'Your role'), words.roleText(m.team.role))].concat(gpuFacts(m), deviceFact(m));
     }
 
-    // The options under Seats: the role, the expiry, Create and Cancel (Settings' own controls and sentences), then the code.
-    function inviteRow(b) {
-      const labels = { 3600000: jt('settings.team.invite.hour', 'Expires in 1 hour'), 86400000: jt('settings.team.invite.day', 'Expires in 1 day'),
-        604800000: jt('settings.team.invite.week', 'Expires in 7 days') };
-      const controls = '<div class="team-set-inline">'
-        + segmented()({ id: ROLE_ID, ariaLabel: jt('settings.team.invite.role', 'Role for the new person'), value: s.draft.role,
-          options: [{ value: 'member', label: words.roleText('member') }, { value: 'read_only', label: words.roleText('read_only') }] })
-        + inv().selectField({ id: EXPIRY_ID, ariaLabel: jt('settings.team.invite.expiry', 'When the invite expires'), value: String(s.draft.ttl),
-          options: TTLS.map((ms) => ({ value: String(ms), label: labels[ms] })) })
-        + view.button(b, 'invite-create', jt('settings.team.invite.create', 'Create invite'), { variant: s.reveal ? 'secondary' : 'primary' })
-        + view.button(b, 'ov-invite-cancel', jt('settings.team.cancel', 'Cancel')) + '</div>';
-      return wide('invite', controls + (s.reveal ? view.codeBlock(b, s.reveal) : ''));
+    function closeInvite() {
+      s.inviteOpen = false;
+      s.reveal = null;
+      s.copied = false;
+      s.errors.invite = '';
+      clearTimeout(copyTimer);
+      update();
+    }
+
+    function modalState(m, b) {
+      if (!m.owner) { s.confirm = ''; s.inviteOpen = false; s.reveal = null; return { sig: '', spec: null }; }
+      if (s.inviteOpen) {
+        const labels = { 3600000: jt('settings.team.invite.hour', 'Expires in 1 hour'), 86400000: jt('settings.team.invite.day', 'Expires in 1 day'),
+          604800000: jt('settings.team.invite.week', 'Expires in 7 days') };
+        const busy = s.busy.has('invite-create');
+        const bodyHtml = '<div class="team-modal-form">'
+          + segmented()({ id: ROLE_ID, ariaLabel: jt('settings.team.invite.role', 'Role for the new person'), value: s.draft.role,
+            options: [{ value: 'member', label: words.roleText('member') }, { value: 'read_only', label: words.roleText('read_only') }] })
+          + inv().selectField({ id: EXPIRY_ID, ariaLabel: jt('settings.team.invite.expiry', 'When the invite expires'), value: String(s.draft.ttl),
+            options: TTLS.map((ms) => ({ value: String(ms), label: labels[ms] })) })
+          + (s.reveal ? view.codeBlock(b, s.reveal) : '')
+          + view.note(s.errors.invite) + '</div>';
+        const sig = JSON.stringify(['invite', Boolean(s.reveal), s.reveal ? s.reveal.code : '', s.copied, busy, b.forceLocal, s.errors.invite || '']);
+        return { sig, spec: {
+          key: 'ov-invite',
+          title: jt('settings.team.invite.heading', 'Invite someone'),
+          bodyHtml,
+          initialFocus: s.reveal ? 'copy' : '[data-inv-segmented="' + ROLE_ID + '"] [tabindex="0"]',
+          actions: [
+            { id: 'cancel', label: s.reveal ? jt('common.close', 'Close') : jt('settings.team.cancel', 'Cancel') },
+            { id: 'invite-create', label: jt('settings.team.invite.create', 'Create invite'), variant: s.reveal ? 'secondary' : 'primary', disabled: busy || b.forceLocal },
+          ],
+          onAction: (id) => { if (id === 'invite-create') { void createInvite(); return true; } },
+          onClose: () => closeInvite(),
+          restoreFocus: () => root.querySelector('[data-team-action="ov-invite"]'),
+        } };
+      }
+      if (s.confirm === 'stop:overview') {
+        if (!(m.data.host && m.data.host.state === 'running' && othersActive(m))) { s.confirm = ''; return { sig: '', spec: null }; }
+        const busy = s.busy.has('stop');
+        const label = jt('settings.team.ownership.stopAction', 'Stop server');
+        return { sig: 'stop:' + busy + ':' + b.forceLocal, spec: {
+          key: 'stop:overview',
+          tone: 'danger',
+          title: label,
+          summary: jt('settings.team.status.stopConfirm', 'Stop the server? Everyone else in the team is disconnected now. Nothing is deleted: members, projects and history come back when you start it.'),
+          canClose: () => !busy,
+          actions: [{ id: 'cancel', label: jt('settings.team.cancel', 'Cancel'), disabled: busy }, { id: 'confirm-stop', label, variant: 'primary', disabled: busy || b.forceLocal }],
+          onAction: (id) => { if (id === 'confirm-stop') { void stop(); return true; } },
+          onClose: () => { s.confirm = ''; update(); },
+          restoreFocus: () => root.querySelector('[data-team-action="stop"]'),
+        } };
+      }
+      if (s.confirm.startsWith('decline:')) {
+        const id = s.confirm.slice(8);
+        const person = m.waiting.find((member) => member.member_id === id);
+        if (!person) { s.confirm = ''; return { sig: '', spec: null }; }
+        const busy = s.busy.has('decline:' + id);
+        const label = jt('settings.team.people.declineAction', 'Decline {name}', { name: person.display_name });
+        return { sig: 'decline:' + id + ':' + person.display_name + ':' + busy, spec: {
+          key: 'decline:' + id,
+          tone: 'danger',
+          title: label,
+          summary: jt('settings.team.people.declineConfirm', 'Decline {name}? Their invite is used up; invite them again to let them in.', { name: person.display_name }),
+          canClose: () => !busy,
+          actions: [{ id: 'cancel', label: jt('settings.team.cancel', 'Cancel'), disabled: busy }, { id: 'confirm-decline', label, variant: 'primary', disabled: busy }],
+          onAction: (actId) => {
+            if (actId === 'confirm-decline') {
+              s.confirm = '';
+              void act('decline:' + id, 'needs', () => store.call('memberRevoke', { team_id: teamId, member_id: id }));
+              return true;
+            }
+          },
+          onClose: () => { s.confirm = ''; update(); },
+          restoreFocus: () => Array.from(root.querySelectorAll('[data-ov-sec="needs"] [data-team-action="decline"]')).find((b) => b.dataset.memberId === id)
+            || root.querySelector('[data-ov-sec="needs"] [data-team-action="admit"]')
+            || root.querySelector('#teamOvH-facts'),
+        } };
+      }
+      return { sig: '', spec: null };
+    }
+
+    function syncModal(m) {
+      if (!modal) return;
+      const next = modalState(m, helpers());
+      if (next.sig === lastModalSig && Boolean(next.spec) === modal.isOpen()) return;
+      lastModalSig = next.sig;
+      modal.sync(next.spec);
     }
 
     function activityRows(m) {
@@ -183,7 +260,7 @@
           note: view.note(s.errors.needs) });
       }
       out.push({ key: 'facts', head: head('facts', m.owner ? jt('team.ov.serverSharing', 'Server and sharing') : jt('team.ov.you', 'You in this team')), ulClass: 'team-ov-facts',
-        items: m.owner ? ownerFacts(m, b) : memberFacts(m), note: view.note(s.errors.server || s.errors.invite || s.errors.share) });
+        items: m.owner ? ownerFacts(m, b) : memberFacts(m), note: view.note(s.errors.server || (s.inviteOpen ? '' : s.errors.invite) || s.errors.share) });
       const people = peopleRows(m.vm);
       if (people) {
         const count = m.roster ? jt('settings.team.people.count', '{count} of {max}', { count: m.roster.length, max: teamStore.MAX_MEMBERS })
@@ -271,16 +348,9 @@
       const active = doc.activeElement;
       const had = active && active !== doc.body && root.contains(active) ? keyOf(active) : null;
       patch(build(m));
-      if (had && !root.contains(doc.activeElement)) refocus(had);
+      syncModal(m);
+      if (had && !root.contains(doc.activeElement) && !(modal && modal.isOpen())) refocus(had);
       else if (!had && s.owed && (!doc.activeElement || doc.activeElement === doc.body)) refocus(s.owed);
-    }
-
-    // The options and the code after a draft change the controls already show: nothing to rewrite.
-    function remember(key) {
-      const m = model();
-      const item = m && build(m).flatMap((section) => section.items).find((entry) => entry.key === key);
-      const el = item && root.querySelector('[data-ov-key="' + key + '"]');
-      if (el) el.__ov = item.html;
     }
 
     // ---------------------------------------------------------------- actions
@@ -364,80 +434,63 @@
       if (ask && !disposed) gpus.openShareSettings(openSettings());
     }
 
+    function onModalClick(event) {
+      const el = event.target;
+      if (disposed || !el || typeof el.closest !== 'function') return;
+      const option = el.closest('.inv-segmented-option');
+      const group = option && option.closest('[data-inv-segmented="' + ROLE_ID + '"]');
+      if (group && !option.disabled) {
+        s.draft.role = option.dataset.value === 'read_only' ? 'read_only' : 'member';
+        if (typeof segmented().select === 'function') segmented().select(group, option.dataset.value);
+        return;
+      }
+      const button = el.closest('[data-team-action]');
+      if (button && !button.disabled && button.dataset.teamAction === 'copy-code') copyCode();
+    }
+
     // A click anywhere in the tab: true when it was this page's.
     function click(event) {
       const el = event.target;
       if (disposed || !el || typeof el.closest !== 'function' || !root.contains(el)) return false;
       const track = el.closest('[data-inv-toggle="' + SHARE_ID + '"]');
       if (track) { if (!track.disabled) void toggleShare(); return true; }
-      const option = el.closest('.inv-segmented-option');
-      const group = option && option.closest('[data-inv-segmented="' + ROLE_ID + '"]');
-      if (group) {
-        if (!option.disabled) {
-          s.draft.role = option.dataset.value === 'read_only' ? 'read_only' : 'member';
-          if (typeof segmented().select === 'function') segmented().select(group, option.dataset.value);
-          remember('invite');
-        }
-        return true;
-      }
       const button = el.closest('[data-team-action]');
       if (!button || button.disabled) return false;
       const { teamAction: action, memberId } = button.dataset;
       const m = model();
       if (!m) return true;
       switch (action) {
-        case 'ov-invite':
-          s.inviteOpen = true;
-          update();
-          { const first = root.querySelector('[data-inv-segmented="' + ROLE_ID + '"] [tabindex="0"]'); if (first) first.focus({ preventScroll: true }); }
-          return true;
-        case 'ov-invite-cancel':
-          s.inviteOpen = false;
-          s.reveal = null;
-          s.copied = false;
-          clearTimeout(copyTimer);
-          update();
-          { const again = root.querySelector('[data-team-action="ov-invite"]'); if (again) again.focus({ preventScroll: true }); }
-          return true;
-        case 'invite-create': if (m.owner) void createInvite(); return true;
-        case 'copy-code': copyCode(); return true;
+        case 'ov-invite': s.confirm = ''; s.inviteOpen = true; update(); return true;
         case 'stop':
           if (!m.owner) return true;
-          if (othersActive(m)) { s.confirm = 'stop:overview'; update(); } else void stop();
+          if (othersActive(m)) { s.inviteOpen = false; s.confirm = 'stop:overview'; update(); } else void stop();
           return true;
-        case 'confirm-stop': if (m.owner) void stop(); return true;
-        case 'confirm-cancel': s.confirm = ''; update(); return true;
-        case 'decline': if (m.owner && memberId) { s.confirm = 'decline:' + memberId; update(); } return true;
+        case 'decline': if (m.owner && memberId) { s.inviteOpen = false; s.confirm = 'decline:' + memberId; update(); } return true;
         case 'admit':
-        case 'confirm-decline':
-          if (action !== 'admit') s.confirm = '';
-          if (m.owner && memberId) void act((action === 'admit' ? 'admit:' : 'decline:') + memberId, 'needs', () => store.call(action === 'admit' ? 'memberAdmit' : 'memberRevoke', { team_id: teamId, member_id: memberId }));
+          if (m.owner && memberId) void act('admit:' + memberId, 'needs', () => store.call('memberAdmit', { team_id: teamId, member_id: memberId }));
           return true;
         default: return false;
       }
     }
 
-    // The keyboard path of the role control and a chosen expiry: the draft follows, and the controls need no rewrite.
     function onSegment(event) {
       if (!event.detail || event.detail.id !== ROLE_ID) return;
       s.draft.role = event.detail.value === 'read_only' ? 'read_only' : 'member';
-      remember('invite');
     }
     function onChange(event) {
       if (!event.target || event.target.id !== EXPIRY_ID) return;
       s.draft.ttl = TTLS.includes(Number(event.target.value)) ? Number(event.target.value) : DAY_MS;
-      remember('invite');
     }
-    root.addEventListener('inv-segmented-change', onSegment);
-    root.addEventListener('change', onChange);
+    doc.addEventListener('inv-segmented-change', onSegment);
 
     // Leaving the page (or hiding the tab) gives the store back and drops the code, the drafts and the markup.
     function dispose() {
       if (disposed) return;
       disposed = true;
       clearTimeout(copyTimer);
-      root.removeEventListener('inv-segmented-change', onSegment);
-      root.removeEventListener('change', onChange);
+      doc.removeEventListener('inv-segmented-change', onSegment);
+      if (modal) modal.dispose();
+      lastModalSig = '';
       s.reveal = null;
       s.draft = { role: 'member', ttl: DAY_MS };
       try { release(); } catch (_error) { /* best effort */ }

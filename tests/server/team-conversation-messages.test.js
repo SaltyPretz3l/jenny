@@ -18,6 +18,7 @@ const POST = 'team.project.message.post';
 const EDIT = 'team.project.message.edit';
 const DELETE = 'team.project.message.delete';
 const REACT = 'team.project.message.react';
+const ASK_JENNY = 'team.project.message.ask_jenny';
 const TYPING = 'team.project.typing';
 const THUMB = String.fromCodePoint(0x1F44D);
 
@@ -33,8 +34,8 @@ const teamRows = async (s, who) => (await snapshotOf(s, who)).messages.filter((r
 const rowOf = async (s, messageId) => (await teamRows(s, 'alice')).find((row) => row.id === messageId);
 const frames = (response, type) => dataFrames(response.frames).filter((frame) => frame.event_type === type);
 
-async function posted(s, who = 'carl', text = 'hello team', params = {}) {
-  const answer = await post(s, who, text, params);
+async function posted(s, who = 'carl', text = 'hello team', params = {}, where = {}) {
+  const answer = await post(s, who, text, params, where);
   assert.equal(answer.ok, true, JSON.stringify(answer));
   return answer.message_id;
 }
@@ -342,4 +343,151 @@ test('editing or deleting a message inside the summarized prefix drops the compa
   summarize();
   assert.equal((await call(s, 'carl', DELETE, { message_id: first })).ok, true);
   assert.equal(held(), false, 'a delete inside the prefix drops it');
+});
+
+// ------------------------------------------------------------ row 259 F13: team.project.message.ask_jenny
+
+test('ask_jenny: own un-threaded team_message starts a turn and removes the original cleanly with zero duplicate or tombstone', BOUNDED, async (t) => {
+  const s = await setup(t);
+  const streams = s.h.attach('alice');
+  const submitted = [];
+  const origSubmit = s.h.backend.runtimeApplicationService.submit;
+  s.h.backend.runtimeApplicationService.submit = (payload, opts) => { submitted.push({ payload, opts }); return origSubmit(payload, opts); };
+  const beforeRev = (await snapshotOf(s)).session.revision;
+  const id = await posted(s, 'carl', 'Summarize the deploy notes');
+  const asked = await call(s, 'carl', ASK_JENNY, { message_id: id });
+  assert.equal(asked.ok, true, JSON.stringify(asked));
+  assert.equal(asked.accepted, true);
+  assert.equal(asked.removed, true);
+  assert.notEqual(asked.revision, beforeRev);
+  assert.equal(submitted.length, 1);
+  assert.deepEqual(submitted[0].opts.author, { kind: 'member', member_id: s.member('carl') });
+  const snap = await snapshotOf(s);
+  assert.equal(snap.messages.some((row) => row.id === id), false, 'original team_message removed cleanly with no tombstone');
+  assert.equal(snap.messages.filter((row) => row.kind === 'team_message').length, 0);
+  const prompts = snap.messages.filter((row) => row.role === 'user' && !row.kind);
+  assert.equal(prompts.length, 1, 'exactly one Jenny prompt exists');
+  assert.equal(prompts[0].content, 'Summarize the deploy notes');
+  assert.ok(frames(streams, 'session_changed').some((f) => f.reason === 'chat_saved'), 'viewers notified via chat_saved');
+});
+
+test('ask_jenny: busy conversation queues into Next up and removes own un-threaded team_message cleanly', BOUNDED, async (t) => {
+  const s = await setup(t);
+  const now = new Date().toISOString();
+  s.h.backend.sessionStore.setActiveTurn(s.sP, { request_id: 'stream_busy', stream_id: 'stream_busy', user_message_id: 'message_busy',
+    started_at: now, last_event_at: now, status: 'awaiting_assistant' });
+  const id = await posted(s, 'carl', 'Queue this for Jenny');
+  const asked = await call(s, 'carl', ASK_JENNY, { message_id: id });
+  assert.equal(asked.ok, true, JSON.stringify(asked));
+  assert.equal(asked.queued, true);
+  assert.equal(asked.position, 1);
+  assert.equal(asked.removed, true);
+  const snap = await snapshotOf(s);
+  assert.equal(snap.messages.some((row) => row.id === id), false, 'original team_message removed cleanly when queued');
+  assert.equal(snap.queue.length, 1);
+  assert.equal(snap.queue[0].prompt, 'Queue this for Jenny');
+  assert.equal(snap.queue[0].member_id, s.member('carl'));
+});
+
+test('ask_jenny: teammate message or threaded message stays intact while starting Jenny turn', BOUNDED, async (t) => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { createConversationThreadStore } = require('../../server/team/conversation-threads-store');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-ask-threads-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const threadStore = createConversationThreadStore({ userDataPath: dir });
+  const s = await setup(t, { coreOptions: { threadStore } });
+  // Case 1: Alice asks Jenny about Carl's team_message -> Carl's message stays intact.
+  const carlsId = await posted(s, 'carl', 'Carl wrote this');
+  const fromAlice = await call(s, 'alice', ASK_JENNY, { message_id: carlsId });
+  assert.equal(fromAlice.ok, true, JSON.stringify(fromAlice));
+  assert.equal(fromAlice.removed, false);
+  assert.equal((await rowOf(s, carlsId))?.content, 'Carl wrote this', 'teammate message kept intact');
+  // Case 2: Own message that already has a side-thread reply -> kept intact.
+  const threadedId = await posted(s, 'carl', 'Thread root question', {}, { sessionId: s.sP2 });
+  const reply = await s.send('alice', 'team.project.thread.post', { project_id: s.P, session_id: s.sP2,
+    root_id: threadedId, root_kind: 'message', text: 'Side note' }, { session_id: s.sP2 });
+  assert.equal(reply.ok, true, JSON.stringify(reply));
+  const fromCarl = await call(s, 'carl', ASK_JENNY, { message_id: threadedId }, { sessionId: s.sP2 });
+  assert.equal(fromCarl.ok, true, JSON.stringify(fromCarl));
+  assert.equal(fromCarl.removed, false);
+  const snap2 = await snapshotOf(s, 'alice', s.sP2);
+  assert.equal(snap2.messages.some((row) => row.id === threadedId && row.kind === 'team_message' && !row.deleted), true,
+    'threaded message kept intact');
+});
+
+test('ask_jenny: refuses readers, outsiders, deleted messages, non-team rows, and single-owner host; stales compaction prefix', BOUNDED, async (t) => {
+  const s = await setup(t);
+  const id = await posted(s, 'carl', 'Hello Jenny');
+  assert.equal(reasonOf(await call(s, 'rae', ASK_JENNY, { message_id: id })), 'role_forbidden');
+  assert.equal(reasonOf(await call(s, 'bob', ASK_JENNY, { message_id: id })), 'team_not_found');
+  assert.equal((await s.send('alice', 'team.project.members.add', { project_id: s.P, member_id: s.member('bob'), role: 'reader' })).ok, true);
+  assert.equal(reasonOf(await call(s, 'bob', ASK_JENNY, { message_id: id })), 'team_project_read_only');
+  // Non-team row & deleted row refused.
+  const store = s.h.backend.sessionStore;
+  assert.ok(store.appendMessage(s.sP, { id: 'plain_prompt', role: 'user', content: 'already a prompt' }));
+  assert.equal(reasonOf(await call(s, 'carl', ASK_JENNY, { message_id: 'plain_prompt' })), 'team_message_not_found');
+  assert.equal((await call(s, 'carl', DELETE, { message_id: id })).ok, true);
+  assert.equal(reasonOf(await call(s, 'carl', ASK_JENNY, { message_id: id })), 'team_message_deleted');
+  // Compaction snapshot inside prefix is dropped when removeMessage runs.
+  const inside = await posted(s, 'carl', 'inside prefix', {}, { sessionId: s.sP2 });
+  assert.ok(store.setCompactionSnapshot(s.sP2, { version: 2, origin: 'manual', created_at: new Date().toISOString(),
+    strategy: 'full', tokens_before: 10, tokens_after: 5, boundary_message_id: inside, boundary_message_count: 1,
+    messages: [{ role: 'system', content: '## Compacted Conversation Summary\nthe gist' }] }));
+  assert.equal((await call(s, 'carl', ASK_JENNY, { message_id: inside }, { sessionId: s.sP2 })).ok, true);
+  assert.equal(store.getSession(s.sP2).compaction_snapshot, null, 'compaction snapshot dropped when removed inside prefix');
+  // Single-owner host refuses ask_jenny.
+  const f = createFixture();
+  t.after(() => f.close());
+  const sessionId = await createSession(f);
+  const single = await f.router.dispatch(command(f.a, ASK_JENNY,
+    { project_id: 'project_x', session_id: sessionId, message_id: 'm1' }, { session_id: sessionId }), f.contextA);
+  assert.equal(reasonOf(single), 'unsupported_operation');
+});
+
+test('RC-02: ask_jenny preserves original threaded message on both immediate and queued paths when thread store is unreadable', BOUNDED, async (t) => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { createConversationThreadStore } = require('../../server/team/conversation-threads-store');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-rc02-threads-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const baseStore = createConversationThreadStore({ userDataPath: dir });
+  let failRead = false;
+  const threadStore = Object.freeze({
+    ...baseStore,
+    read: (sessionId) => (failRead ? { ok: false, reason: 'corrupt' } : baseStore.read(sessionId)),
+    confirmedNoReplies: (sessionId, rootId) => (failRead ? false : baseStore.confirmedNoReplies(sessionId, rootId)),
+  });
+  const s = await setup(t, { coreOptions: { threadStore } });
+
+  // 1) Immediate submission path: post message + side-thread reply, then make thread store unreadable.
+  const immediateId = await posted(s, 'carl', 'Immediate prompt with replies');
+  const r1 = await s.send('alice', 'team.project.thread.post', { project_id: s.P, session_id: s.sP,
+    root_id: immediateId, root_kind: 'message', text: 'Important reply 1' }, { session_id: s.sP });
+  assert.equal(r1.ok, true, JSON.stringify(r1));
+  failRead = true;
+  const askedNow = await call(s, 'carl', ASK_JENNY, { message_id: immediateId });
+  assert.equal(askedNow.ok, true, JSON.stringify(askedNow));
+  assert.equal(askedNow.removed, false, 'unreadable thread store must not remove original on immediate path');
+  assert.equal((await rowOf(s, immediateId))?.content, 'Immediate prompt with replies', 'original message survives immediate ask_jenny');
+
+  // 2) Queued submission path: active turn in s.sP2, post message + reply, then make thread store unreadable.
+  failRead = false;
+  const queuedId = await posted(s, 'carl', 'Queued prompt with replies', {}, { sessionId: s.sP2 });
+  const r2 = await s.send('alice', 'team.project.thread.post', { project_id: s.P, session_id: s.sP2,
+    root_id: queuedId, root_kind: 'message', text: 'Important reply 2' }, { session_id: s.sP2 });
+  assert.equal(r2.ok, true, JSON.stringify(r2));
+  const now = new Date().toISOString();
+  s.h.backend.sessionStore.setActiveTurn(s.sP2, { request_id: 'stream_rc02', stream_id: 'stream_rc02', user_message_id: 'message_rc02',
+    started_at: now, last_event_at: now, status: 'awaiting_assistant' });
+  failRead = true;
+  const askedQueued = await call(s, 'carl', ASK_JENNY, { message_id: queuedId }, { sessionId: s.sP2 });
+  assert.equal(askedQueued.ok, true, JSON.stringify(askedQueued));
+  assert.equal(askedQueued.queued, true);
+  assert.equal(askedQueued.removed, false, 'unreadable thread store must not remove original on queued path');
+  const snap2 = await snapshotOf(s, 'alice', s.sP2);
+  assert.equal(snap2.messages.some((row) => row.id === queuedId && row.kind === 'team_message' && !row.deleted), true,
+    'original message survives queued ask_jenny');
 });

@@ -1,9 +1,9 @@
 # CMP-* Error Code Registry
 
 **Schema version:** 1
-**Last reconciled:** 2026-10-18
+**Last reconciled:** 2026-12-16
 
-This is the single source of truth for every `CMP-<DOMAIN>-<NNNN>` error code emitted by Jenny's sidecar (Python) and backend services (Node). Codes are wire-stable identifiers attached to error payloads (`error_code` field) so that the renderer and ops tooling can route, classify, and surface failures consistently.
+This is the single source of truth for every `CMP-<DOMAIN>-<NNNN>` error code emitted by Jenny's sidecar (Python), backend services (Node), and renderer (browser-loaded UMD JS). Codes are wire-stable identifiers attached to error payloads (`error_code` field) so that the renderer and ops tooling can route, classify, and surface failures consistently.
 
 ## Source-of-truth pointers
 
@@ -12,6 +12,7 @@ This is the single source of truth for every `CMP-<DOMAIN>-<NNNN>` error code em
 | Python sidecar | [sidecar/ai/error_codes.py](../../sidecar/ai/error_codes.py) | Canonical Python constants, including numeric `CMP-<DOMAIN>-<NNNN>` codes and deterministic-harness sentinel codes |
 | Node backend | [services/backend/error-codes.js](../../services/backend/error-codes.js) | Canonical Node peer constants for Electron-owned transport, transcript, tool, persistence, artifact, proactive, companion, and recovery-classifier codes |
 | Node Remote Control | [services/remote/remote-errors.js](../../services/remote/remote-errors.js) | Canonical Node constants for Desktop Remote Control (row 229), kept apart because `error-codes.js` is at its line ceiling |
+| Renderer | `renderer/**/*.js` (e.g. [renderer/shell/renderer-lifecycle-error-utils.js](../../renderer/shell/renderer-lifecycle-error-utils.js)) | Renderer-emitted lifecycle codes (`CMP-RENDER-*`), display fallbacks, and error-recovery classifiers scanned by `scripts/checks/check_error_codes.py` |
 | Base exception | [sidecar/exceptions.py](../../sidecar/exceptions.py) | `CompanionError(code, message, retryable=...)` |
 
 ## Schema
@@ -215,6 +216,7 @@ Tool-execution failures: approval denials, workspace policy violations, IO error
 | `CMP_TOOL_TODO_INVALID` | `CMP-TOOL-0014` | Todo list payload invalid | No | `runtime_error` | "Todo list update failed: {detail}." | [sidecar/ai/tools/builtins/todo.py:46](../../sidecar/ai/tools/builtins/todo.py#L46) |
 | `CMP_TOOL_TODO_OVERFLOW` | `CMP-TOOL-0015` | Todo list exceeds max items | No | `runtime_error` | "Todo list capacity exceeded." | [sidecar/ai/tools/builtins/todo.py:51](../../sidecar/ai/tools/builtins/todo.py#L51) |
 | `CMP_TOOL_BACKGROUND_NOT_FOUND` | `CMP-TOOL-0016` | Background shell handle not found | No | `runtime_error` | "Background task not found." | [sidecar/ai/tools/builtins/shell.py:343](../../sidecar/ai/tools/builtins/shell.py#L343) |
+| (renderer legacy classifier) | `CMP-TOOL-0017` | Retired sidecar tool-denial number; still classified as denied in the renderer | No | `denied` | Denied tool row status | [renderer/chat/tool-call-status.js](../../renderer/chat/tool-call-status.js) |
 | `CMP_TOOL_READ_SNAPSHOT_REQUIRED` | `CMP-TOOL-0018` | Edit needs prior Read snapshot | No | `runtime_error` | "Read the file before editing it." | [sidecar/ai/tools/builtins/file_state.py:213](../../sidecar/ai/tools/builtins/file_state.py#L213) |
 | `CMP_TOOL_STALE_READ_SNAPSHOT` | `CMP-TOOL-0019` | Edit's read snapshot is stale | Yes | `runtime_error` | "File changed since last read; re-read and retry." | [sidecar/ai/tools/builtins/file_state.py:222](../../sidecar/ai/tools/builtins/file_state.py#L222) |
 | `CMP_TOOL_MERMAID_VALIDATION` | `CMP-TOOL-0020` | Mermaid diagram failed validation | No | `runtime_error` | internal-only | retired with `mermaid_generate` (removed 2026-11-10; a fenced mermaid block draws the chart); constant kept in [sidecar/ai/error_codes.py](../../sidecar/ai/error_codes.py) |
@@ -338,8 +340,9 @@ Tool-loop runtime: stop conditions, generation failures, validation.
 | `CMP_LOOP_REPEATED_ERRORS` | `CMP-LOOP-0017` | Deterministic harness detected repeated tool errors | No | `runtime_error` | "Tool loop is repeating errors; stopping." | [sidecar/ai/routing/loop_stop.py](../../sidecar/ai/routing/loop_stop.py) |
 | `CMP_LOOP_REPEATED_OBSERVATIONS` | `CMP-LOOP-0018` | Deterministic harness detected repeated tool observations | No | `runtime_error` | "Tool loop is repeating observations; stopping." | [sidecar/ai/routing/loop_stop.py](../../sidecar/ai/routing/loop_stop.py) |
 | `CMP_LOOP_STUCK_SUSPECTED` | `CMP-LOOP-0019` | Deterministic harness suspected a semantic stuck loop | No | `runtime_error` | "Tool loop appears stuck; stopping." | [sidecar/ai/routing/loop_stop.py](../../sidecar/ai/routing/loop_stop.py) |
+| (renderer fallback) | `CMP-BUDGET-EXCEEDED` | Renderer fallback display code on budget-limit banners when an observation omits `error_code` | No | `runtime_error` | "Budget limit reached" | [renderer/chat/renderer-tool-marker-utils.js](../../renderer/chat/renderer-tool-marker-utils.js) |
 
-## AI — `CMP-AI-NNNN` (5 active Python codes + 2 Node peer codes, 2 retired numbers)
+## AI — `CMP-AI-NNNN` (5 active Python codes + 2 Node peer codes, 2 retired numbers still classified in renderer)
 
 Engine layer (model load/connection/generation). Python engine errors flow through the typed exception hierarchy in [sidecar/ai/exceptions.py](../../sidecar/ai/exceptions.py), which sets `error_code` from imported constants in [sidecar/ai/error_codes.py](../../sidecar/ai/error_codes.py). Node peers cover Electron-owned provider classification and managed Ollama preflight paths.
 
@@ -348,10 +351,19 @@ Engine layer (model load/connection/generation). Python engine errors flow throu
 | `CMP_AI_MODEL_NOT_LOADED` | `CMP-AI-0001` | No model loaded | No | `runtime_error` | "No model is loaded." | [sidecar/ai/engines/ollama.py:738](../../sidecar/ai/engines/ollama.py#L738) |
 | `CMP_AI_ENGINE_CONNECTION` / `AI_ERROR_CODES.ENGINE_CONNECTION` (Node preflight peer) | `CMP-AI-0002` | Engine connection lost | Yes | `runtime_error` | "Lost connection to model engine." | [sidecar/ai/exceptions.py:66](../../sidecar/ai/exceptions.py#L66), [services/backend/managed-sidecar-chat-reconnect.js](../../services/backend/managed-sidecar-chat-reconnect.js) |
 | `CMP_AI_RATE_LIMIT` / `AI_ERROR_CODES.RATE_LIMIT` (Node classifier peer) | `CMP-AI-0003` | Provider rate-limited | Yes | `runtime_error` | "Rate-limited; retrying..." | [services/backend/chat-error-recovery.js:143](../../services/backend/chat-error-recovery.js#L143) |
-| (retired) | `CMP&#8209;AI&#8209;0004` | Retired; number reserved | - | - | - | Retired |
+| (retired / renderer classifier) | `CMP-AI-0004` | Model load failed (retired in sidecar; retained in renderer `provider` classifier for older transcripts) | No | `runtime_error` | Provider recovery card | [renderer/chat/renderer-error-recovery-utils.js](../../renderer/chat/renderer-error-recovery-utils.js) |
 | `CMP_AI_GENERATION` | `CMP-AI-0005` | Generation failed | Conditional | `runtime_error` | "Model generation failed." | [sidecar/ai/engines/ollama_runtime.py:226](../../sidecar/ai/engines/ollama_runtime.py#L226) |
 | `CMP_AI_UNSUPPORTED_MODAL` | `CMP-AI-0006` | Unsupported modality | No | `runtime_error` | "This model doesn't support {modality}." | [sidecar/ai/engines/ollama.py:700](../../sidecar/ai/engines/ollama.py#L700) |
-| (retired) | `CMP&#8209;AI&#8209;0007` | Retired; number reserved | - | - | - | Retired |
+| (retired / renderer classifier) | `CMP-AI-0007` | Skill execution failed (retired in sidecar; retained in renderer `provider` classifier for older transcripts) | No | `runtime_error` | Provider recovery card | [renderer/chat/renderer-error-recovery-utils.js](../../renderer/chat/renderer-error-recovery-utils.js) |
+
+## RENDER — `CMP-RENDER-NNNN` (2 renderer codes)
+
+Global renderer lifecycle error boundary (`window` `error` and `unhandledrejection` handlers).
+
+| Constant | Wire code | Meaning | Retryable | Terminal class | User message | Example site |
+|---|---|---|---|---|---|---|
+| (renderer global boundary) | `CMP-RENDER-0001` | Uncaught renderer JavaScript exception | Yes | `runtime_error` | "A runtime error occurred. The app recovered; you can continue." | [renderer/shell/renderer-lifecycle-error-utils.js](../../renderer/shell/renderer-lifecycle-error-utils.js) |
+| (renderer global boundary) | `CMP-RENDER-0002` | Unhandled promise rejection in renderer | Yes | `runtime_error` | "A runtime error occurred. The app recovered; you can continue." | [renderer/shell/renderer-lifecycle-error-utils.js](../../renderer/shell/renderer-lifecycle-error-utils.js) |
 
 ## CHAT — `CMP-CHAT-NNNN` (3 Python + 1 Node = 4 codes, 0 dead)
 
@@ -940,10 +952,9 @@ None identified in this pass. All `internal-only` codes today either originate f
 **Assertions:**
 
 1. Parse `docs/operations/error-codes.md`, extract every wire code.
-2. Import every constant from `sidecar.ai.error_codes`; assert each constant's value is documented.
-3. Import the JSON exported by `services/backend/error-codes.js` (via `node -p`) and assert each code is documented.
-4. Walk the source tree for raise sites of the form `code=CMP_*` or `error_code: CMP-*-NNNN` (string-literal); fail if any wire code appears outside the active source-of-truth files.
-5. Keep dead-code inventory updates in this document when definitions or active emitters change.
+2. Scan canonical files (`sidecar/ai/error_codes.py`, `services/backend/error-codes.js`, `services/remote/remote-errors.js`) and quoted `CMP-*` literals in `renderer/**/*.js`; assert every code is documented and every documented code is defined or referenced.
+3. Walk `sidecar/**/*.py` and `services/**/*.js` outside the canonical files; fail if any quoted `CMP-*` string literal appears inline.
+4. Keep dead-code inventory updates in this document when definitions or active emitters change.
 
 This test catches the drift classes that affect runtime contracts: undocumented canonical constants, stale documented codes, and string-literal regressions outside the source-of-truth files.
 
@@ -951,6 +962,7 @@ This test catches the drift classes that affect runtime contracts: undocumented 
 
 ## Change log
 
+- **2026-12-16** - Extended `scripts/checks/check_error_codes.py` to scan `renderer/**/*.js` for quoted `CMP-*` codes (C-4 / DOC-140) and documented `CMP-RENDER-0001`, `CMP-RENDER-0002`, `CMP-AI-0004`, `CMP-AI-0007`, `CMP-TOOL-0017`, and `CMP-BUDGET-EXCEEDED`.
 - **2026-12-10** - Added `CMP-CHAT-0003` (`CMP_CHAT_LIMITS_CHANGED`): a resume refused because its tool budget or quota policy changed since the turn paused now says so instead of `CMP-CHAT-0002` or a bare Preempted (row 236 W1.4).
 - **2026-10-28** - Added `CMP-PRIMARY-0009` to `0011` for Activity's Undo of a Jenny-made settings batch (row 88).
 - **2026-10-25** - Added the `PRIMARY` domain (`CMP-PRIMARY-0001` to `0007`) for the primary Jenny chat controls bridge (row 76).

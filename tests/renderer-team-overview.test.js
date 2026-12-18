@@ -165,7 +165,9 @@ test('Needs you lists who waits, Admit and Decline send what the tab’s Wants t
   assert.deepEqual(h.sent('memberAdmit')[0].payload, { team_id: TEAM, member_id: MAYA });
   act(h, 'decline', { q: (s) => sec(h, 'needs').querySelector(s) }).click();
   assert.equal(h.sent('memberRevoke').length, 0, 'Decline asks first');
-  act(h, 'confirm-decline', { q: (s) => sec(h, 'needs').querySelector(s) }).click();
+  assert.equal(sec(h, 'needs').querySelector('.team-set-confirm'), null, 'no inline confirm');
+  assert.ok(h.modal('[role="dialog"].inv-step-modal--danger'), 'opens in danger modal');
+  h.modal('[data-step-modal-action="confirm-decline"]').click();
   await flush();
   assert.deepEqual(h.sent('memberRevoke')[0].payload, { team_id: TEAM, member_id: MAYA });
   assert.ok(h.sent('members').length >= 2, 'the roster is read again after an answer');
@@ -185,73 +187,73 @@ test('no one waiting: no Needs you section and no count; a failed Admit says why
 
 // ---------------------------------------------------------------- invite
 
-test('Invite someone: the options open under Seats, a push keeps the choice and the focus, Create shows the code once, leaving drops it', async (t) => {
+test('Invite someone: the options open in a modal, a push keeps the choice and the focus, Create shows the code once, leaving drops it', async (t) => {
   const h = await open(t, { solo: true });
-  assert.equal(fact(h, 'invite'), null);
+  assert.equal(h.modal(), null);
   fact(h, 'seats').querySelector('[data-team-action="ov-invite"]').click();
   await flush();
-  const row = fact(h, 'invite');
-  assert.ok(row, 'the options row');
-  assert.equal(row.previousElementSibling, fact(h, 'seats'), 'right under Seats');
-  const labels = [...row.querySelectorAll('.inv-segmented-option')].map(text);
+  assert.ok(fact(h, 'seats').querySelector('[data-team-action="ov-invite"]'), 'Invite someone button stays mounted on Seats');
+  assert.equal(fact(h, 'invite'), null, 'no inline invite row');
+  const dialog = h.modal('[role="dialog"]');
+  assert.ok(dialog, 'the options modal');
+  const labels = [...dialog.querySelectorAll('.inv-segmented-option')].map(text);
   assert.deepEqual(labels, ['Member', 'Read-only']);
-  assert.deepEqual([...row.querySelectorAll('option')].map(text), ['Expires in 1 hour', 'Expires in 1 day', 'Expires in 7 days']);
-  assert.equal(row.querySelector('select').value, '86400000', 'one day by default');
-  // The choice, then a push while the row is open.
-  [...row.querySelectorAll('.inv-segmented-option')][1].click();
-  const select = row.querySelector('select');
+  assert.deepEqual([...dialog.querySelectorAll('option')].map(text), ['Expires in 1 hour', 'Expires in 1 day', 'Expires in 7 days']);
+  assert.equal(dialog.querySelector('select').value, '86400000', 'one day by default');
+  // The choice, then a push while the modal is open.
+  [...dialog.querySelectorAll('.inv-segmented-option')][1].click();
+  const select = dialog.querySelector('select');
   select.value = '604800000';
   select.dispatchEvent(new h.window.Event('change', { bubbles: true }));
   select.focus();
-  const same = fact(h, 'invite');
   await pushed(() => h.listeners.state({ teams: [snapshot({ since: 2 })] }));
-  assert.equal(fact(h, 'invite'), same, 'the options row is not rewritten by a push');
+  assert.equal(h.modal('[role="dialog"]'), dialog, 'the modal is not rewritten by a push');
   assert.equal(h.window.document.activeElement, select, 'focus stays');
-  assert.equal(fact(h, 'invite').querySelector('select').value, '604800000');
-  assert.equal([...fact(h, 'invite').querySelectorAll('.inv-segmented-option')][1].getAttribute('aria-checked'), 'true');
+  assert.equal(h.modal('select').value, '604800000');
+  assert.equal([...h.modal('[role="dialog"]').querySelectorAll('.inv-segmented-option')][1].getAttribute('aria-checked'), 'true');
   // Create.
-  act(h, 'invite-create').click();
+  h.modal('[data-step-modal-action="invite-create"]').click();
   await flush();
   assert.deepEqual(h.sent('inviteCreate')[0].payload, { team_id: TEAM, role: 'read_only', ttl_ms: 604_800_000 });
   assert.deepEqual(h.sent('inviteReveal')[0].payload, { team_id: TEAM, invite_id: 'invite_one' });
   assert.ok(calls(h).indexOf('inviteCreate') < calls(h).indexOf('inviteReveal'), 'create, then reveal');
-  assert.equal(text(h.view.q('.team-set-code code')), CODE);
-  assert.equal(h.view.qa('.team-set-code').length, 1);
-  assert.match(text(h.view.q('.team-set-code__note')), /Shown once/);
-  act(h, 'copy-code').click();
+  assert.equal(text(h.modal('.team-set-code code')), CODE);
+  assert.equal(h.view.q('.team-set-code'), null, 'code is inside the modal, not inline');
+  assert.match(text(h.modal('.team-set-code__note')), /Shown once/);
+  h.modal('[data-team-action="copy-code"]').click();
   await flush();
   assert.deepEqual(h.copied, [CODE]);
   assert.equal(h.logged.filter((line) => line.includes(CODE)).length, 0, 'never logged');
   assert.equal(h.stored.filter((line) => line.includes(CODE)).length, 0, 'never stored');
-  // Leaving the page and coming back: no code, and the options are closed.
+  // Leaving the page and coming back: no code, and the modal is closed.
   h.view.click('[data-team-channel="chan_team"]');
   await flush();
-  assert.equal(h.view.q('.team-set-code'), null);
-  assert.equal(h.view.text().includes(CODE), false, 'the code is nowhere in the view');
+  assert.equal(h.modal(), null);
+  assert.equal(h.window.document.body.textContent.includes(CODE), false, 'the code is nowhere in the document');
   rowOf(h).click();
   await flush();
-  assert.equal(h.view.q('.team-set-code'), null);
+  assert.equal(h.modal(), null);
   assert.equal(fact(h, 'invite'), null);
-  assert.equal(h.view.text().includes(CODE), false);
+  assert.equal(h.window.document.body.textContent.includes(CODE), false);
 });
 
-test('a second invite replaces the first code, Cancel closes the row and drops the code', async (t) => {
+test('a second invite replaces the first code, Cancel closes the modal and drops the code', async (t) => {
   let n = 0;
   const h = await open(t, { solo: true, answers: { inviteCreate: () => ({ ok: true, invite_id: 'invite_' + (n += 1), expires_at: 5 }), inviteReveal: (p) => ({ ok: true, invite: 'jteam1_CODE_' + p.invite_id }) } });
   fact(h, 'seats').querySelector('[data-team-action="ov-invite"]').click();
   await flush();
-  act(h, 'invite-create').click();
+  h.modal('[data-step-modal-action="invite-create"]').click();
   await flush();
-  assert.match(text(h.view.q('.team-set-code code')), /CODE_invite_1/);
-  act(h, 'invite-create').click();
+  assert.match(text(h.modal('.team-set-code code')), /CODE_invite_1/);
+  h.modal('[data-step-modal-action="invite-create"]').click();
   await flush();
-  assert.equal(h.view.qa('.team-set-code').length, 1);
-  assert.match(text(h.view.q('.team-set-code code')), /CODE_invite_2/);
-  assert.equal(h.view.text().includes('CODE_invite_1'), false);
-  act(h, 'ov-invite-cancel').click();
+  assert.equal(h.modal('[role="dialog"]').querySelectorAll('.team-set-code').length, 1);
+  assert.match(text(h.modal('.team-set-code code')), /CODE_invite_2/);
+  assert.equal(h.window.document.body.textContent.includes('CODE_invite_1'), false);
+  h.modal('[data-step-modal-action="cancel"]').click();
   await flush();
-  assert.equal(fact(h, 'invite'), null);
-  assert.equal(h.view.q('.team-set-code'), null);
+  assert.equal(h.modal(), null);
+  assert.equal(h.window.document.body.textContent.includes('CODE_invite_2'), false);
 });
 
 // ---------------------------------------------------------------- Stop
@@ -262,16 +264,17 @@ test('Stop asks first while another member is in the team, and sends hostStop on
   stop().click();
   await flush();
   assert.equal(h.sent('hostStop').length, 0, 'asks first');
-  const confirm = h.view.q('[data-ov-sec="facts"] .team-set-confirm');
+  assert.equal(h.view.q('.team-set-confirm'), null, 'no inline confirm');
+  const confirm = h.modal('[role="dialog"].inv-step-modal--danger');
   assert.ok(confirm);
   assert.match(text(confirm), /Stop the server\? Everyone else in the team is disconnected now/);
-  act(h, 'confirm-cancel').click();
+  h.modal('[data-step-modal-action="cancel"]').click();
   await flush();
-  assert.equal(h.view.q('[data-ov-sec="facts"] .team-set-confirm'), null);
+  assert.equal(h.modal(), null);
   assert.equal(h.sent('hostStop').length, 0, 'cancel sends nothing');
   stop().click();
   await flush();
-  act(h, 'confirm-stop').click();
+  h.modal('[data-step-modal-action="confirm-stop"]').click();
   await flush();
   assert.equal(h.sent('hostStop').length, 1);
   assert.equal(h.sent('hostStop')[0].argc, 0);
@@ -409,12 +412,12 @@ test('hiding the tab drops the invite code from the markup it leaves behind', as
   const h = await open(t, { solo: true });
   fact(h, 'seats').querySelector('[data-team-action="ov-invite"]').click();
   await flush();
-  act(h, 'invite-create').click();
+  h.modal('[data-step-modal-action="invite-create"]').click();
   await flush();
-  assert.ok(h.view.text().includes(CODE));
+  assert.ok(h.window.document.body.textContent.includes(CODE));
   h.tab.hideTeamTab();
-  assert.equal(h.view.text().includes(CODE), false, 'the hidden view keeps no code');
-  assert.equal(h.view.q('.team-set-code'), null);
+  assert.equal(h.modal(), null, 'hiding the tab disposes the modal');
+  assert.equal(h.window.document.body.textContent.includes(CODE), false, 'no code left behind');
 });
 
 test('Force local greys the GPU switch with its reason', async (t) => {

@@ -307,7 +307,9 @@ class ComputerHelperHost extends EventEmitter {
     }
     const known = this._settle(reply.id, (pending) => {
       if (!reply.ok) {
-        pending.reject(hostError(reply.error.code, reply.error.message, reply.error.reason));
+        const error = hostError(reply.error.code, reply.error.message, reply.error.reason);
+        if (reply.error.typed !== undefined) error.typed = reply.error.typed;
+        pending.reject(error);
         return;
       }
       this._trackRuns(pending, reply.result);

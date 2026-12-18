@@ -1,8 +1,9 @@
 /* Writing in a team project's Files pane (row 223 Phase 6, the team project changes spec section 3, D3 A, D4 A).
  * The pane (renderer-team-project-file-pane.js) gives this module its hooks; the module owns Edit (the inventory text field, Save with the
- * hash of the text that was opened as `expected_sha256`, so a save made meanwhile refuses), New text file (a tray for the path), and one
- * file uploaded by button or drop (an existing name asks in the tray first). The host keeps the old version of every write for Changes.
- * No autosave, no timers, no local path (a File is read with `file.arrayBuffer()`); host text is escaped and `dir="auto"`; nothing is logged. */
+ * hash of the text that was opened as `expected_sha256`, so a save made meanwhile refuses), New text file, one file uploaded by button or
+ * drop (an existing name asks in a modal first), and the inline upload status / drag-drop line. The host keeps the old version of every
+ * write for Changes. No autosave, no timers, no local path (a File is read with `file.arrayBuffer()`); host text is escaped and `dir="auto"`;
+ * nothing is logged. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-team-project-files'));
@@ -33,6 +34,7 @@
     ? globalThis.inventory.actionButton : nodeButton || (nodeButton = require('../inventory/action-button')))(o);
   const field = (o) => (globalThis.inventoryTextField || (globalThis.inventory && globalThis.inventory.textField)
     || nodeField || (nodeField = require('../inventory/text-field')))(o);
+  const teamModal = () => globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('./renderer-team-modal') : null);
   const limitText = () => jt('team.projectFiles.editLimit', 'Only text files up to 512 KB can be edited here.');
   const partText = () => jt('team.projectFiles.editPart', 'Only the first 256 KB of this file is shown, so it cannot be edited here.');
   const encodingText = () => jt('team.projectFiles.editEncoding', 'This file is not plain UTF-8 text, so it cannot be edited here.');
@@ -73,9 +75,10 @@
   }
 
   /** The hint goes in with an id (the field's `aria-describedby`): the inventory field does not give its hint one. */
-  function withHint(html, id, text) {
+  function withHint(html, id, text, alert = false) {
     const close = '</label>';
-    return html.slice(0, html.length - close.length) + '<span class="inv-text-field-hint" id="' + escapeHtml(id) + '">' + escapeHtml(text) + '</span>' + close;
+    const extra = alert ? ' role="alert" data-error="true"' : '';
+    return html.slice(0, html.length - close.length) + '<span class="inv-text-field-hint" id="' + escapeHtml(id) + '"' + extra + '>' + escapeHtml(text) + '</span>' + close;
   }
 
   // `el`: the pane's element (the module listens on it). `getFile()`: the pane's shown file { path, answer }. `onChange()`: the
@@ -94,6 +97,8 @@
     const rowAt = (path) => rows().find((r) => r.dataset.ftreePath === path) || null;
     const noWriter = () => (mayWrite() ? '' : readerText(project()));
     const dataset = (name) => ({ 'team-files-action': name });
+    const modalApi = teamModal();
+    const modal = modalApi ? modalApi.createModalHost({ id: 'team-file-edit', doc, onAction: onModalAction, onClose: onModalClose, onInput }) : null;
 
     // ------------------------------------------------------------ heads
     function treeActsHtml() {
@@ -181,6 +186,7 @@
 
     /** The team's online state may have changed: the offline line and Save follow it in place (the text and caret stay). True when it did. */
     function update() {
+      if (s.tray && s.tray.kind !== 'leave' && !mayWrite()) { s.tray = null; syncModal(); }
       const now = online();
       if (now === s.wasOnline) return false;
       s.wasOnline = now;
@@ -268,21 +274,24 @@
       }
     }
 
-    // ------------------------------------------------------------ the tray (under the head)
-    function drop() { s.session = null; s.tray = null; clearDrop(); paintTray(); }
-    // The ask is stale once its edit has ended (saved, cancelled, reloaded): the tray goes back to what it held.
-    function dropAsk() { if (s.tray && s.tray.kind === 'leave') { s.tray = s.tray.prev; paintTray(); } }
+    // ------------------------------------------------------------ the tray (inline status) and dialogs (modal)
+    function drop() { s.session = null; s.tray = null; if (modal) modal.close({ restore: false }); clearDrop(); paintTray(); }
+    // The ask is stale once its edit has ended (saved, cancelled, reloaded): restore any prior prompt.
+    function dropAsk() {
+      if (!s.tray || s.tray.kind !== 'leave') return;
+      s.tray = s.tray.prev;
+      if (!s.tray && modal) modal.close({ restore: false });
+      paintTray();
+    }
 
-    /** Leaves the edit, the tray and the drop line. With `then`, it runs once the edit is gone. An edit with changes asks first ("Discard your
-     *  changes to {file}?", in the tray): true when it left at once, false when it asked (`then` runs only on Discard) or Save is running. */
+    /** Leaves the edit, any prompt and the drop line. With `then`, it runs once the edit is gone. An edit with changes asks first ("Discard your
+     *  changes to {file}?", in a danger modal): true when it left at once, false when it asked (`then` runs only on Discard) or Save is running. */
     function leave({ then } = {}) {
       const ss = s.session;
       if (ss && ss.busy) return false;
       if (ss && changed(ss)) {
         s.tray = { kind: 'leave', then, prev: s.tray && s.tray.kind === 'leave' ? s.tray.prev : s.tray, file: nameOf(ss.path) };
         paintTray();
-        const keep = action('leave-keep');
-        if (keep) keep.focus({ preventScroll: true });
         return false;
       }
       drop();
@@ -290,38 +299,54 @@
       return true;
     }
 
-    function keepEditing() {
-      if (!s.tray || s.tray.kind !== 'leave') return;
-      s.tray = s.tray.prev;
-      paintTray();
-      const box = el.querySelector('[data-team-files-editor="text"]');
-      if (box) box.focus({ preventScroll: true });
-    }
     function discardAndGo() {
       const then = s.tray && s.tray.kind === 'leave' ? s.tray.then : null;
       drop();
       if (then) then();
     }
 
-    function trayHtml() {
+    function modalSpec() {
       const t = s.tray;
-      const acts = (go) => '<div class="team-page__acts">' + go + button({ size: 'sm', label: jt('team.projectFiles.trayCancel', 'Cancel'), dataset: dataset('tray-cancel') }) + '</div></div>';
-      if (t && t.kind === 'new') {
-        const box = withHint(field({ label: jt('team.projectFiles.newLabel', 'New file'), describedBy: t.hintId, value: t.value, dataset: { 'team-files-new': 'path' } }), t.hintId,
-          jt('team.projectFiles.newHint', 'A path in this project, such as notes/meeting.md or JENNY.md.'));
-        return '<div class="team-change-confirm">' + box + acts(button({ variant: 'primary', size: 'sm', label: jt('team.projectFiles.create', 'Create'), dataset: dataset('new-create') }));
+      if (!t || s.disposed) return null;
+      if (t.kind === 'leave' ? !s.session : !mayWrite()) { s.tray = null; return null; }
+      if (t.kind === 'new') {
+        const hint = t.error || jt('team.projectFiles.newHint', 'A path in this project, such as notes/meeting.md or JENNY.md.');
+        const box = withHint(field({ id: 'team-files-new-path', label: jt('team.projectFiles.newLabel', 'New file'), describedBy: t.hintId, value: t.value,
+          dataset: { 'team-files-new': 'path' } }), t.hintId, hint, Boolean(t.error));
+        return { key: 'new:' + t.hintId, title: jt('team.projectFiles.newTitle', 'New text file'), bodyHtml: '<div class="team-modal-form">' + box + '</div>',
+          actions: [{ id: 'cancel', label: jt('team.projectFiles.trayCancel', 'Cancel') }, { id: 'create', label: jt('team.projectFiles.create', 'Create'), variant: 'primary' }],
+          initialFocus: 'field', submitAction: 'create', restoreFocus: () => action('new-file') };
       }
-      if (t && t.kind === 'replace') {
-        const ask = jt('team.projectFiles.replaceAsk', '{file} is already in {folder}. Replace it? If the current file is 32 MB or less, a copy is kept in Changes so you can put it back.', { file: t.file.name, folder: t.folder || project() });
-        return '<div class="team-change-confirm" role="group" aria-label="' + escapeHtml(jt('team.projectFiles.replaceLabel', 'Replace a file')) + '"><p dir="auto">' + escapeHtml(ask) + '</p>'
-          + acts(button({ variant: 'danger', size: 'sm', label: jt('team.projectFiles.replace', 'Replace'), dataset: dataset('replace-go') }));
+      if (t.kind === 'replace') {
+        return { key: 'replace:' + t.path, tone: 'danger', title: jt('team.projectFiles.replaceLabel', 'Replace a file'),
+          summary: jt('team.projectFiles.replaceAsk', '{file} is already in {folder}. Replace it? If the current file is 32 MB or less, a copy is kept in Changes so you can put it back.', { file: t.file.name, folder: t.folder || project() }),
+          actions: [{ id: 'cancel', label: jt('team.projectFiles.trayCancel', 'Cancel') }, { id: 'replace', label: jt('team.projectFiles.replace', 'Replace'), variant: 'primary' }],
+          restoreFocus: () => action('upload-file') };
       }
-      if (t && t.kind === 'leave') {
-        return '<div class="team-change-confirm" role="group" aria-label="' + escapeHtml(jt('team.projectFiles.leaveLabel', 'Leave this edit')) + '"><p dir="auto">'
-          + escapeHtml(jt('team.projectFiles.leaveAsk', 'Discard your changes to {file}?', { file: t.file })) + '</p><div class="team-page__acts">'
-          + button({ variant: 'danger', size: 'sm', label: jt('team.projectFiles.leaveDiscard', 'Discard'), dataset: dataset('leave-go') })
-          + button({ size: 'sm', label: jt('team.projectFiles.leaveKeep', 'Keep editing'), dataset: dataset('leave-keep') }) + '</div></div>';
+      return { key: 'leave:' + t.file, tone: 'danger', title: jt('team.projectFiles.leaveLabel', 'Leave this edit'),
+        summary: jt('team.projectFiles.leaveAsk', 'Discard your changes to {file}?', { file: t.file }),
+        actions: [{ id: 'cancel', label: jt('team.projectFiles.leaveKeep', 'Keep editing') }, { id: 'discard', label: jt('team.projectFiles.leaveDiscard', 'Discard'), variant: 'primary' }],
+        restoreFocus: () => el.querySelector('[data-team-files-editor="text"]') };
+    }
+
+    function syncModal() { if (modal) modal.sync(modalSpec()); }
+
+    function onModalAction(id) {
+      if (id === 'create') createNew();
+      else if (id === 'discard') discardAndGo();
+      else if (id === 'replace') {
+        if (!s.tray || s.tray.kind !== 'replace' || !mayWrite()) { s.tray = null; if (modal) modal.close({ restore: false }); return; }
+        if (s.uploading) { busyUpload(); return; }
+        void send(s.tray.file, s.tray.path, s.tray.folder, true);
       }
+    }
+
+    function onModalClose() {
+      if (s.tray && s.tray.kind === 'leave' && s.tray.prev) { s.tray = s.tray.prev; syncModal(); return false; }
+      s.tray = null;
+    }
+
+    function trayHtml() {
       if (!s.uploading) return '';
       return '<div class="team-change-confirm"><p role="status" dir="auto">' + escapeHtml(jt('team.projectFiles.uploading', 'Uploading {file}…', { file: s.uploading.name })) + '</p></div>';
     }
@@ -335,43 +360,40 @@
 
     function paintTray() {
       const [slot, up] = [part('tray'), action('upload-file')];
-      if (!slot) return;
-      slot.innerHTML = trayHtml();
-      paintDrop();
+      if (slot) { slot.innerHTML = trayHtml(); paintDrop(); }
       if (up && !noWriter()) up.disabled = Boolean(s.uploading);
-    }
-
-    function closeTray(focusName) {
-      s.tray = null;
-      paintTray();
-      if (action(focusName)) action(focusName).focus({ preventScroll: true });
+      syncModal();
     }
 
     // The folder the toolbar buttons use: the row last picked in the list, else the shown file's row, else the root.
     const pickedFolder = () => uploadTarget(rowAt(s.picked) || rows().find((r) => r.getAttribute('aria-current') === 'true') || null);
 
-    function openNewTray() {
+    function openNewTray(dirOverride) {
       if (!mayWrite()) return;
-      const folder = pickedFolder();
-      s.tray = { kind: 'new', value: folder ? folder + '/' : '', hintId: 'team-files-hint-' + (hints += 1) };
+      const folder = typeof dirOverride === 'string' ? dirOverride : pickedFolder();
+      s.tray = { kind: 'new', value: folder ? folder + '/' : '', hintId: 'team-files-hint-' + (hints += 1), error: '' };
       paintTray();
-      const input = part('tray').querySelector('[data-team-files-new="path"]');
-      if (input) { input.focus({ preventScroll: true }); input.setSelectionRange(input.value.length, input.value.length); }
+      const input = modal && modal.mount() && modal.mount().querySelector('[data-team-files-new="path"]');
+      if (input) input.setSelectionRange(input.value.length, input.value.length);
     }
 
     function refuseNew(text) {
-      const [hint, input] = [el.querySelector('[id="' + s.tray.hintId + '"]'), part('tray').querySelector('[data-team-files-new="path"]')];
-      if (hint) { hint.textContent = text; hint.setAttribute('role', 'alert'); }
+      if (!s.tray || s.tray.kind !== 'new') return;
+      s.tray.error = text;
+      syncModal();
+      const input = modal && modal.mount() && modal.mount().querySelector('[data-team-files-new="path"]');
       if (input) { input.setAttribute('aria-invalid', 'true'); input.focus({ preventScroll: true }); }
     }
 
     function createNew() {
       const t = s.tray;
       if (!t || t.kind !== 'new') return;
+      if (!mayWrite()) { s.tray = null; if (modal) modal.close({ restore: false }); return; }
       const path = t.value.trim();
       if (!explorers.isPath(path)) { refuseNew(jt('team.projectFiles.newInvalid', 'Use a path inside this project, with no .. and no leading slash.')); return; }
       if (has(path)) { refuseNew(jt('team.projectFiles.newExists', '{file} is already in the project. Open it and press Edit to change it.', { file: path })); return; }
-      closeTray('');
+      s.tray = null;
+      if (modal) modal.close({ restore: false });
       openNew(path);
     }
 
@@ -383,12 +405,12 @@
       return ready() ? g.inventoryFileInput : (typeof require === 'function' ? require('../inventory/file-input') : null);
     }
 
-    async function choose() {
+    async function choose(dirOverride) {
       if (!mayWrite()) return;
       if (s.uploading) { busyUpload(); return; }
       const make = await fileInputFactory();
       if (!make || s.disposed) return;
-      const folder = pickedFolder();
+      const folder = typeof dirOverride === 'string' ? dirOverride : pickedFolder();
       const input = make(doc, { hidden: true });
       input.addEventListener('change', () => { const file = input.files && input.files[0]; if (file) void upload(file, folder); });
       input.click();
@@ -412,7 +434,6 @@
     function askReplace(file, path, folder) {
       s.tray = { kind: 'replace', file, path, folder };
       paintTray();
-      part('tray')?.querySelector('[data-team-files-action="tray-cancel"]')?.focus({ preventScroll: true });
     }
 
     function uploadFailed(error, file, path, folder, replace) {
@@ -430,6 +451,7 @@
     async function send(file, path, folder, replace) {
       s.tray = null;
       s.uploading = { name: file.name };
+      if (modal) modal.close({ restore: false });
       paintTray();
       let answer;
       try { answer = await call('projectFileUpload', { ...ids, path, bytes: new Uint8Array(await file.arrayBuffer()), replace }); } catch (_error) { answer = null; }
@@ -517,13 +539,8 @@
         case 'edit-cancel': cancel(); return;
         case 'edit-save': void save(); return;
         case 'edit-reload': reload(); return;
-        case 'leave-go': discardAndGo(); return;
-        case 'leave-keep': keepEditing(); return;
         case 'new-file': openNewTray(); return;
-        case 'new-create': createNew(); return;
-        case 'tray-cancel': closeTray(s.tray && s.tray.kind === 'new' ? 'new-file' : 'upload-file'); return;
         case 'upload-file': void choose(); return;
-        case 'replace-go': if (s.tray && s.tray.kind === 'replace') void send(s.tray.file, s.tray.path, s.tray.folder, true); return;
         default:
       }
     }
@@ -532,17 +549,14 @@
       if (d && d.teamFilesEditor === 'text' && s.session) { s.session.text = event.target.value; sync(); } else if (d && d.teamFilesNew === 'path' && s.tray) s.tray.value = event.target.value;
     }
     function onKeydown(event) {
-      if (event.key === 'Escape' && s.tray && s.tray.kind === 'leave') { event.preventDefault(); event.stopPropagation(); keepEditing(); return; }
       const d = event.target && event.target.dataset;
-      if (!d) return;
-      if (d.teamFilesEditor === 'text') { onEditorKey(event); return; }
-      if (d.teamFilesNew !== 'path' || !s.tray) return;
-      if (event.key === 'Enter') { event.preventDefault(); createNew(); } else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeTray('new-file'); }
+      if (d && d.teamFilesEditor === 'text') onEditorKey(event);
     }
     for (const [type, fn] of [['click', onClick], ['input', onInput], ['keydown', onKeydown]]) el.addEventListener(type, fn);
 
     return {
       treeActsHtml, editButtonHtml, headActsHtml, bodyHtml, afterDraw, bindTree, unbindTree,
+      openNewTray, choose, uploading: () => Boolean(s.uploading), writeReason: () => noWriter() || (online() ? '' : offlineText()),
       /** The pane shows a file that does not exist yet and this module edits it (its Save must find no file). */
       beginNew: (path) => open(path, '', null),
       active: () => s.session !== null,
@@ -556,6 +570,7 @@
       dispose() {
         if (s.disposed) return;
         Object.assign(s, { disposed: true, session: null, tray: null });
+        if (modal) modal.dispose();
         unbindTree();
         for (const [type, fn] of [['click', onClick], ['input', onInput], ['keydown', onKeydown]]) el.removeEventListener(type, fn);
       },

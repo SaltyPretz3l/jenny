@@ -97,12 +97,6 @@
   margin-inline: auto;
 }
 
-/* A reader's card, and one being answered: the buttons are greyed (the reason is on them and in the who-line). */
-.team-conv__box .approval-dock :is(.tool-approve-btn, .tool-deny-btn):disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
 /* Read-only: the shell stays where it is and the sentence takes the field's place. */
 .team-conv__locked {
   display: flex;
@@ -166,6 +160,7 @@
 .team-conv--channel .team-conv__scroll {
   padding-block: 8px 6px;
   padding-inline: 0;
+  scrollbar-gutter: stable both-edges;
 }
 
 .team-conv--channel [data-conv-region="log"],
@@ -207,14 +202,7 @@
   margin-block-end: var(--space-2);
 }
 
-/* Owner 2026-11-16: #team's 7% hover wash flickers across a long reply. Jenny's rows keep only their toolbar; members' rows go lighter. */
-.team-conv--channel .team-msg:is(:hover, :focus-within) {
-  background: color-mix(in srgb, var(--text-muted) 3%, transparent);
-}
-
-.team-conv--channel .team-msg[data-turn-id]:is(:hover, :focus-within) {
-  background: transparent;
-}
+/* Project Chat, Board drawer, and side-thread rows share .team-msg's rounded hover/focus highlight from team-chat-timeline.css. */
 
 /* Row 240 F4 (D1 A): centered unified column for Project Chat rows; Board drawer keeps compact full-width fit. */
 .team-conv--channel:not([data-board="true"]) .team-conv__scroll [data-conv-region="log"] > :is(.team-day, .team-new, .team-msg, .team-conv-note),
@@ -229,6 +217,15 @@
   font-size: var(--font-size-prose);
   line-height: 1.6;
   color: var(--text-primary);
+}
+
+.team-conv--channel[data-board="true"] .team-conv__scroll .team-msg {
+  margin-inline: 6px;
+  padding-inline: 12px;
+}
+
+.team-conv--channel[data-board="true"] .team-acts {
+  inset-inline-end: 12px;
 }
 
 .team-conv--channel[data-board="true"] .team-msg__text {
@@ -279,12 +276,11 @@
 
 .team-conv--channel:not([data-board="true"]) .team-conv__scroll .team-msg[data-asked-jenny="true"] {
   padding-block: 10px;
-  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--text-primary) 4.5%, transparent);
 }
 
 .team-conv--channel:not([data-board="true"]) .team-conv__scroll .team-msg[data-asked-jenny="true"]:is(:hover, :focus-within) {
-  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  background: color-mix(in srgb, var(--text-primary) 7.5%, transparent);
 }
 
 .team-msg__asked-tag {
@@ -567,4 +563,35 @@
 @container team-conv-head (max-width: 760px) {
   .team-conv--channel .team-head__actions .team-icon-btn > span { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .team-conv--channel[data-board="false"] .team-head__name { flex-shrink: 1; }
+}
+
+/* Row 259 D3 B: unified inline Markdown (edited) history disclosure under the message body. */
+.team-inline-hist {
+  margin-block: var(--space-2) var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle, color-mix(in srgb, var(--text-muted) 4%, transparent));
+}
+
+.team-inline-hist__head {
+  padding: var(--space-2) 14px 0;
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.team-inline-hist__note {
+  margin: 2px 0 var(--space-1);
+  padding-inline: 14px;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+.team-inline-hist .team-ver {
+  padding-block: 6px;
+}
+
+.team-inline-hist .team-ver__text {
+  font-size: var(--font-size-footnote);
+  line-height: 1.5;
 }

@@ -112,35 +112,27 @@
   --border-focus: rgba(79, 169, 176, 0.46);
   --focus-outline: rgba(79, 169, 176, 0.72);
 
-  /* ── Surface backgrounds ── icy slate-teal washes ── */
+  /* ── Surface backgrounds — solid icy slate-teal fields; no washes, glows, or vignettes ── */
   --surface-body-background:
-    radial-gradient(circle at 20% 18%, rgba(95, 198, 205, 0.14), rgba(220, 230, 233, 0) 32%),
-    radial-gradient(circle at 80% 14%, rgba(31, 74, 82, 0.08), rgba(220, 230, 233, 0) 28%),
-    #d8e2e5;
+    #d4e0e3;
 
   --surface-shell-background:
-    linear-gradient(180deg, rgba(238, 244, 246, 0.98), rgba(218, 228, 232, 0.98)),
-    var(--bg-base);
+    #d4e0e3;
 
   --surface-titlebar-background:
-    linear-gradient(90deg, rgba(232, 240, 242, 0.98), rgba(216, 226, 230, 0.98));
+    #c4d4d8;
 
   --surface-sidebar-background:
-    linear-gradient(180deg, rgba(220, 230, 234, 0.98), rgba(198, 212, 218, 0.98)),
-    var(--bg-sidebar);
+    #c4d4d8;
 
   --surface-main-stage-background:
-    radial-gradient(circle at 20% 18%, rgba(95, 198, 205, 0.12), rgba(220, 230, 233, 0) 28%),
-    radial-gradient(circle at 78% 84%, rgba(210, 168, 44, 0.08), rgba(220, 230, 233, 0) 24%),
-    linear-gradient(180deg, #ecf2f4, #d4e0e3 80%);
+    #d4e0e3;
 
   --surface-main-stage-overlay:
-    linear-gradient(90deg, rgba(31, 74, 82, 0.05), rgba(255, 255, 255, 0) 18%, rgba(255, 255, 255, 0) 82%, rgba(95, 198, 205, 0.05)),
-    radial-gradient(circle at 50% 66%, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0) 36%);
+    none;
 
   --surface-main-stage-glow:
-    radial-gradient(circle at 50% 55%, rgba(79, 169, 176, 0.10), rgba(220, 230, 233, 0) 22%),
-    radial-gradient(circle at 50% 96%, rgba(210, 168, 44, 0.08), rgba(220, 230, 233, 0) 18%);
+    none;
 
   --surface-card-background:
     linear-gradient(180deg, rgba(248, 252, 253, 0.94), rgba(228, 238, 240, 0.96)),
@@ -167,11 +159,9 @@
   --surface-popover-row-hover: rgba(196, 212, 218, 0.94);
 
   /* ── Material hierarchy ── */
-  --mat-chrome-bg: linear-gradient(90deg, rgba(228, 238, 240, 0.98), rgba(208, 222, 226, 0.98));
+  --mat-chrome-bg: #c4d4d8;
   --mat-work-bg:
-    radial-gradient(circle at 18% 12%, rgba(79, 169, 176, 0.10), rgba(220, 230, 234, 0) 30%),
-    radial-gradient(circle at 84% 16%, rgba(210, 168, 44, 0.06), rgba(220, 230, 234, 0) 28%),
-    #e2eced;
+    #d4e0e3;
   --mat-work-text: var(--text-primary);
   --mat-live-bg: var(--surface-sidebar-background);
   --mat-live-accent: var(--accent-cyan);
@@ -231,12 +221,7 @@
   --widget-tool-code-bg: rgba(10, 35, 41, 0.06);
   --widget-tool-code-color: rgba(10, 35, 41, 0.88);
   --widget-approve-bg: linear-gradient(180deg, rgba(95, 198, 205, 0.84), rgba(79, 169, 176, 0.90));
-  --widget-approve-border: rgba(79, 169, 176, 0.34);
   --widget-approve-color: #062029;
-  --widget-approve-hover-border: rgba(79, 169, 176, 0.48);
-  --widget-deny-bg: rgba(220, 232, 236, 0.78);
-  --widget-deny-border: rgba(10, 35, 41, 0.20);
-  --widget-deny-color: rgba(10, 35, 41, 0.84);
 
   /* Composer — send pops Jenny-cyan */
   --widget-placeholder-color: #516b75;

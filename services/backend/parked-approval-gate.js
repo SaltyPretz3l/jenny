@@ -11,6 +11,7 @@
 const { createHash } = require('node:crypto');
 const { stableJson } = require('../session-runtime/contracts');
 const { MID_TOOL_CONSENT_TOOLS } = require('../tools/mid-tool-consent');
+const { hideSensitiveWriteInput } = require('../tools/sensitive-write-input');
 const { isUnattendedApplicationTurn } = require('./application-turns');
 
 // The stored Allow is recorded as the person's ordinary "Allow once".
@@ -130,14 +131,15 @@ function takeParkedGrant(service, { streamId, sessionId, callId, toolName, input
  * Whether this card may wait. `storedInput` is what the tool row keeps (clipped and redacted): the waiting
  * card is rebuilt from that row, so a request waits only when the row shows the whole input.
  */
-function cardMayPark(service, { sessionId, toolName, input, storedInput, requireExactRef, ownCard = false } = {}) {
+function cardMayPark(service, { sessionId, toolName, input, storedInput, requireExactRef, ownCard = false, sensitiveWrite = false } = {}) {
   if (requireExactRef !== true || ownCard === true || !toolName) return false;
   if (OWN_CARD_TOOLS.has(toolName) || MID_TOOL_CONSENT_TOOLS.has(toolName)) return false;
   if (!parkedApprovalsEnabled(service)) return false;
   // A team host parks only a card of a team project conversation whose target it can check later.
   const team = teamParking(service);
   try { if (team && team.mayPark({ sessionId, toolName, input }) !== true) return false; } catch (_error) { return false; }
-  try { return stableJson(storedInput && typeof storedInput === 'object' ? storedInput : {}) === stableJson(input); } catch (_error) { return false; }
+  const expectedStored = sensitiveWrite ? hideSensitiveWriteInput(input) : input;
+  try { return stableJson(storedInput && typeof storedInput === 'object' ? storedInput : {}) === stableJson(expectedStored); } catch (_error) { return false; }
 }
 
 /** The app-started kind of the turn a stream runs (`scheduled_check`, `wake`, `digest`), or ''. */
@@ -164,6 +166,18 @@ function immediateParkTrigger(service, controller, applicationTurn) {
   return isUnattendedApplicationTurn(applicationTurn) && ownerAway(service) ? 'away' : '';
 }
 
+function sessionRootPath(service, sessionId) {
+  try {
+    const captured = service?.projectAuthority?.captureSession?.(sessionId)?.root_path;
+    if (typeof captured === 'string' && captured) return captured;
+    const summary = service?.sessionStore?.getSessionSummary?.(sessionId) || service?.sessionStore?.peekSessionSummary?.(sessionId);
+    const projectId = summary?.project_id;
+    const got = projectId ? service?.projectApplicationService?.getProject?.(projectId) : null;
+    const root = got?.project?.root_path || got?.data?.root_path || got?.root_path;
+    return typeof root === 'string' && root ? root : null;
+  } catch (_error) { return null; }
+}
+
 module.exports = {
   PARKED_GRANT_SCOPE,
   log,
@@ -175,6 +189,7 @@ module.exports = {
   parkGraceMs,
   parkedApprovalsEnabled,
   runningWorkForStream,
+  sessionRootPath,
   takeParkedGrant,
   visibleInputDigest,
 };

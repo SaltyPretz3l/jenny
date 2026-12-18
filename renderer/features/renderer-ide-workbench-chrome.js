@@ -78,7 +78,9 @@
       className: 'wb-action wb-bound', ariaHaspopup: 'menu',
     }) : '';
     const jt = o.jt;
-    const actions = (o.viewActions || []).map(function (a) { return iconButton(o.actionButton, 'view:' + a.name, a.label, a.icon); });
+    const actions = (o.viewActions || []).map(function (a) {
+      return iconButton(o.actionButton, 'view:' + a.name, a.label, a.icon, { disabled: a.disabled === true, title: a.title || a.label });
+    });
     if (o.showMaximize) {
       const label = o.maximized
         ? jt('ide.workbench.restore', 'Restore panel size')
@@ -147,7 +149,7 @@
   // Returns the strip's inner HTML; actions run as the stack's active view's own actions.
   function stripMarkup(o) {
     const actions = (o.actions || []).map(function (a) {
-      return iconButton(o.actionButton, 'view:' + a.name, a.label, a.icon, { className: 'wb-action wb-strip-btn' });
+      return iconButton(o.actionButton, 'view:' + a.name, a.label, a.icon, { className: 'wb-action wb-strip-btn', disabled: a.disabled === true, title: a.title || a.label });
     }).join('');
     return o.views.map(function (view) {
       const fallback = escapeHtml(String(view.label || view.id).charAt(0).toUpperCase());
@@ -268,7 +270,10 @@
       const list = views[id] && typeof views[id][key] === 'function' ? views[id][key]() : [];
       return (Array.isArray(list) ? list : []).filter(function (a) {
         return a && ACTION_NAME_RE.test(String(a.name)) && typeof a.icon === 'string';
-      }).map(function (a) { return { name: String(a.name), label: String(a.label || a.name), icon: a.icon }; });
+      }).map(function (a) {
+        const label = String(a.label || a.name);
+        return { name: String(a.name), label: label, title: typeof a.title === 'string' && a.title ? a.title : label, icon: a.icon, disabled: a.disabled === true };
+      });
     } catch (_error) {
       return [];
     }

@@ -528,3 +528,44 @@ def test_stream_terminal_gap_log_carries_last_chunk_age_and_truncated_call(
     assert gap.data["elapsed_ms"] >= 0
     assert "new_st" not in json.dumps(gap.data)
     assert gap.data["finish_reason"] == FINISH_REASON_INCOMPLETE
+
+
+def test_jb075_stream_sanitizes_parsed_content_once_preserving_inline_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = vllm_test._make_streaming_engine(monkeypatch)
+    vllm_test._patch_stream_response(
+        monkeypatch,
+        vllm_test._FakeSSEStream(
+            [
+                vllm_test._sse_chunk({"content": "Use `"}),
+                vllm_test._sse_chunk({"content": "<think>"}),
+                vllm_test._sse_chunk({"content": "` tag."}),
+                "data: [DONE]",
+            ]
+        ),
+    )
+    events = list(engine.stream(prompt="explain", reasoning_effort=None))
+    visible = "".join(e.text for e in events if getattr(e, "kind", None) == "content")
+    assert visible == "Use `<think>` tag."
+
+
+def test_jb076_non_object_sse_frame_and_null_delta_are_skipped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = vllm_test._make_streaming_engine(monkeypatch)
+    vllm_test._patch_stream_response(
+        monkeypatch,
+        vllm_test._FakeSSEStream(
+            [
+                "data: [1, 2, 3]",
+                "data: null",
+                'data: {"choices": [{"delta": null}]}',
+                vllm_test._sse_chunk({"content": "still works"}),
+                "data: [DONE]",
+            ]
+        ),
+    )
+    events = list(engine.stream(prompt="hi", reasoning_effort=None))
+    visible = "".join(e.text for e in events if getattr(e, "kind", None) == "content")
+    assert visible == "still works"

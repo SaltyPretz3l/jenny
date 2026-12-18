@@ -101,7 +101,7 @@ test('timeline typography and bubble radius use the --tl-* token contract', () =
   );
 });
 
-test('timeline diff CSS is flat while the legacy artifact hunk layout stays scoped', () => {
+test('timeline diff CSS is flat and artifact panel has no legacy hunk header overrides', () => {
   const diffCss = readRepoFile('styles/chat-tool-diff.css');
   const artifactCss = readRepoFile('styles/artifact-panel.css');
   const toolCss = readRepoFile('styles/chat-tools.css');
@@ -109,7 +109,8 @@ test('timeline diff CSS is flat while the legacy artifact hunk layout stays scop
   assert.match(diffCss, /\.file-diff-body \.diff-gap/);
   assert.equal(diffCss.includes('.diff-hunk-header'), false);
   assert.equal(diffCss.includes('.turn-diff-'), false);
-  assert.match(artifactCss, /\.artifact-output-body \.diff-hunk-header/);
+  assert.equal(artifactCss.includes('.diff-hunk-header'), false);
+  assert.equal(artifactCss.includes('.diff-hunk-separator'), false);
   const detailsRule = toolCss.match(/\.tool-call-details\s*\{[\s\S]*?\}/)?.[0] || '';
   assert.equal(detailsRule.includes('border-left'), false);
 });

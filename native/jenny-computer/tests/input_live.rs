@@ -502,3 +502,28 @@ fn the_owner_stops_a_drag_part_way() {
     s.ok(json!({"id": 20, "op": "watch.stop"}));
     s.assert_nothing_held();
 }
+
+/// A single left click with `hold_ms` presses at the point, stays held for roughly `hold_ms`,
+/// and releases cleanly with nothing left down (row 258). Owner's go only.
+#[test]
+#[ignore = "holds the real left mouse button; owner's go only"]
+fn held_left_click_holds_for_duration_and_releases_cleanly() {
+    let _turn = turn();
+    let live = Live::new();
+    let mut s = Session::new();
+    start_watch(&mut s, "ctrl+alt+shift+f11");
+    focus(&mut s, &live);
+    let point = s.picture(live.hwnd, 80, 80);
+    let started = Instant::now();
+    s.ok(json!({
+        "id": 21, "op": "input.click", "expect": expect(live.hwnd), "scale": 1.0,
+        "point": point, "button": "left", "count": 1, "hold_ms": 250
+    }));
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= Duration::from_millis(220),
+        "held click returned too fast: {elapsed:?}"
+    );
+    s.ok(json!({"id": 22, "op": "watch.stop"}));
+    s.assert_nothing_held();
+}

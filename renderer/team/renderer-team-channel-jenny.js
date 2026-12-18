@@ -15,8 +15,8 @@
  * - `asksJenny(text, names, c)` (row 226): whether a draft asks her, by her token from the list or `@Jenny` typed by hand (any case, at a word start,
  *   ending at a word end; a member named Jenny, shown as "@Jenny (member)", never counts), for a member who may ask; `askWire` puts her token
  *   in the typed word's place (or first, for Ask Jenny and Ctrl+Enter). `scopeText` drops its files clause with `readFiles: false`.
- * - `createThreadJenny` is the thread column's part: Continue in Project Chat, the inline group that names the new chat, and
- *   the promote call. One group is open at a time; Enter creates, Escape cancels.
+ * - `createThreadJenny` is the thread column's part: Continue in Project Chat, the shared centered modal that names the new chat,
+ *   and the promote call. One dialog is open at a time (keeping the link mounted behind it); Enter creates, Escape cancels.
  * - `pulseItem` draws a milestone record (a system author with a `pulse`) as a quiet centred note; `pulseClick` opens its chat.
  * - `followAsk` waits for the post of an ask to settle so its thread can open for the one who asked.
  * Names and words from the host or a model are text: escaped in markup, set as values elsewhere. Pure builders apart from the
@@ -48,6 +48,7 @@
   const CHAT_SLOT = '';
 
   const { load, isolate, ordinal } = common;
+  const teamModal = () => globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('./renderer-team-modal') : null);
   function inv() { return globalThis.inventory || {}; }
   const failText = (error) => { const w = load('rendererSettingsTeamStrings', '../shell/renderer-settings-team-strings'); return w ? w.errorText(error) : ''; };
   // Why her reply failed: the pool's refusal in its own words, a reason the table knows, else the general sentence (never "unknown").
@@ -253,16 +254,18 @@
   }
 
   // The thread's last item for a frame: `{ key, kind, role, sig, html }`, or null when nothing shows (no frame, or done).
-  function liveItem(frame, c) {
+  function liveItem(frame, c, { renderBody = true } = {}) {
     if (!frame || !(LIVE.has(frame.state) || frame.state === 'failed')) return null;
     const label = liveLabel(frame, c);
     const line = common.liveLineHtml({ state: frame.state === 'failed' ? 'failed' : 'live', label });
     let html = line;
-    if (frame.state === 'writing') {
-      // Her words so far, as text: no markdown until the stored reply arrives.
+    if (frame.state === 'writing' && renderBody) {
+      // Live incremental Markdown (raw HTML escaped, images omitted) so channel replies never snap from raw text.
+      const streamApi = load('rendererTeamStreamMarkdown', './renderer-team-stream-markdown');
+      const rendered = streamApi && typeof streamApi.renderHtml === 'function' ? streamApi.renderHtml(frame.text || '') : escapeHtml(frame.text || '');
       html = '<div class="team-jenny-live__row"><span class="team-avatar" data-jenny="true" aria-hidden="true">J</span><div class="team-msg__body"><div class="team-msg__meta">'
         + '<span class="team-msg__author" dir="auto">' + escapeHtml(c.author({ kind: 'jenny' }).name) + '</span></div>'
-        + '<div class="team-msg__text team-jenny-live__text" dir="auto">' + escapeHtml(frame.text || '') + '</div>' + line + '</div></div>';
+        + '<div class="team-msg__text team-jenny-live__text chat-bubble-markdown" dir="auto">' + rendered + '</div>' + line + '</div></div>';
     }
     // `base` is what a redraw is for; `text` alone changes while she writes (`patchLive`).
     const base = [frame.ask_id, frame.state, frame.position, label].join('|');
@@ -367,13 +370,37 @@
 
   // ------------------------------------------------------------------ Continue in Project Chat
 
-  // `ctx()`: the frame's context; `writes.call`; `rootText()`: the thread root's text; `redraw()`: the column draws its rows again.
-  // `after(message, c)` is the row's `{ html, sig }`: the quiet line, and under it Continue or the open group. The group's typed
-  // text is held here and left out of `sig`, so a push never replaces the field being typed in.
-  function createThreadJenny({ scroll, chat, teamId, channelId, rootId, ctx, writes, rootText, redraw }) {
-    let form = null; // { messageId, value, busy, error }
+  // `ctx()`: the frame's context; `writes.call`; `rootText()`: the thread root's text.
+  // `after(message, c)` is the row's `{ html, sig }`: the quiet line and the Continue link (which stays mounted while the modal is open).
+  function createThreadJenny({ scroll, chat, teamId, channelId, rootId, ctx, writes, rootText, onLivePatch = null, clock, frames, timers }) {
+    let form = null; // { seq, messageId, value, busy, error }
+    let seq = 0;
+    let offProjects = null;
     let disposed = false;
     const q = (selector) => scroll.querySelector(selector);
+    const rowOf = (id) => (id ? [...scroll.querySelectorAll('.team-msg')].find((el) => el.dataset.messageId === id) || null : null);
+    const stopWatchProjects = () => { if (typeof offProjects === 'function') offProjects(); offProjects = null; };
+    const watchProjects = () => {
+      if (offProjects) return;
+      const sub = projectStoreListen();
+      if (!sub) return;
+      const unsub = sub((change) => {
+        if (!form || form.busy || !change || (change.team_id && change.team_id !== teamId)) return;
+        if (change.type !== 'projects' && change.type !== 'gone') return;
+        const cur = ctx();
+        if (!cur || !cur.project || !roleMayAsk(cur)) close(false);
+      });
+      if (typeof unsub === 'function') offProjects = unsub;
+    };
+    const modalApi = teamModal();
+    const modal = modalApi ? modalApi.createModalHost({
+      id: 'team-channel-promote',
+      doc: () => scroll.ownerDocument,
+      onAction: (id) => { if (id === 'create') void create(); },
+      onClose: () => { form = null; stopWatchProjects(); },
+      onInput,
+      canClose: () => !(form && form.busy),
+    }) : null;
 
     function firstLine() {
       const writesModule = load('rendererTeamChatWrites', './renderer-team-chat-writes');
@@ -382,108 +409,136 @@
       return (text.split('\n').find((line) => line.trim()) || '').trim().slice(0, TITLE_MAX);
     }
 
-    function groupHtml(c) {
-      const field = typeof globalThis.inventoryTextField === 'function' ? globalThis.inventoryTextField : () => '';
-      return '<div class="team-promote" role="group" aria-label="' + escapeHtml(jt('team.jenny.continueGroup', 'Continue in Project Chat')) + '">'
-        + field({ dataset: { 'jenny-field': 'title' }, spellcheck: false, value: form.value, maxLength: TITLE_MAX, disabled: form.busy,
+    function modalSpec(c) {
+      const f = form;
+      if (!f || disposed || !c || !c.project || !roleMayAsk(c) || scroll.isConnected === false) return null;
+      const field = typeof globalThis.inventoryTextField === 'function' ? globalThis.inventoryTextField : (inv().textField || (() => ''));
+      const bodyHtml = '<div class="team-modal-form" data-jenny-promote>'
+        + field({ id: 'team-promote-title', dataset: { 'jenny-field': 'title' }, spellcheck: false, value: f.value, maxLength: TITLE_MAX, disabled: f.busy,
           label: jt('team.jenny.promoteLabel', 'New Project Chat in {project}', { project: isolate(c.project.name) }),
           hint: jt('team.jenny.promoteHint', 'The thread goes in with names. Jenny starts only when someone asks her there.') })
-        + (form.error ? '<p class="team-promote__error team-set-note" role="alert">' + escapeHtml(form.error) + '</p>' : '')
-        + '<div class="team-newchan__bar">' + inv().actionButton({ label: jt('team.jenny.create', 'Create'), variant: 'primary', size: 'sm', disabled: form.busy || !form.value.trim(),
-          ariaBusy: form.busy, dataset: { 'jenny-act': 'promote-create' } })
-        + inv().actionButton({ label: jt('team.jenny.cancel', 'Cancel'), size: 'sm', disabled: form.busy, dataset: { 'jenny-act': 'promote-cancel' } }) + '</div></div>';
+        + (f.error ? '<p class="team-promote__error team-set-note" role="alert">' + escapeHtml(f.error) + '</p>' : '')
+        + '</div>';
+      return {
+        key: 'promote:' + f.seq,
+        title: jt('team.jenny.continueGroup', 'Continue in Project Chat'),
+        bodyHtml,
+        actions: [
+          { id: 'cancel', label: jt('team.jenny.cancel', 'Cancel'), disabled: f.busy },
+          { id: 'create', label: jt('team.jenny.create', 'Create'), variant: 'primary', disabled: f.busy || !f.value.trim() },
+        ],
+        initialFocus: 'field',
+        submitAction: 'create',
+        canClose: () => !(form && form.busy),
+        restoreFocus: () => { const row = rowOf(f.messageId); return (row && row.querySelector('[data-jenny-act="promote"]')) || q('[data-jenny-act="promote"]'); },
+      };
+    }
+
+    function syncModal(c = ctx()) {
+      const spec = modalSpec(c);
+      if (!spec) { form = null; stopWatchProjects(); if (modal) modal.close({ restore: false }); return; }
+      if (modal) modal.sync(spec);
+    }
+
+    function close(refocus) {
+      form = null;
+      stopWatchProjects();
+      if (modal) modal.close({ restore: Boolean(refocus) });
     }
 
     function after(message, c) {
       const may = isReply(message) && roleMayAsk(c);
-      const open = may && form && form.messageId === message.id;
-      const button = may && !open ? inv().actionButton({ plain: true, className: 'team-steps__more', label: jt('team.jenny.continue', 'Continue in Project Chat →'), dataset: { 'jenny-act': 'promote' } }) : '';
+      if (form && !form.busy && (!roleMayAsk(c) || !c.project || (form.messageId === message.id && !may))) close(false);
+      const button = may ? inv().actionButton({ plain: true, className: 'team-steps__more', label: jt('team.jenny.continue', 'Continue in Project Chat →'), dataset: { 'jenny-act': 'promote' } }) : '';
       const line = replyLineHtml(message, c, button);
-      if (!open) return { html: line, sig: line };
-      return { html: line + groupHtml(c), sig: line + '|open|' + form.busy + '|' + form.error };
-    }
-
-    function focus(selector) { const el = q(selector); if (el) el.focus(); }
-    function close(refocus) {
-      form = null;
-      redraw();
-      if (refocus) focus('[data-jenny-act="promote"]');
+      return { html: line, sig: line };
     }
 
     async function create() {
+      const f = form;
       const c = ctx();
-      const title = form ? form.value.trim().slice(0, TITLE_MAX) : '';
-      if (!form || form.busy || !title || !c.project) return;
-      form.busy = true;
-      form.error = '';
-      redraw();
+      const title = f ? f.value.trim().slice(0, TITLE_MAX) : '';
+      if (!f || f.busy || !title) return;
+      if (!c.project || !roleMayAsk(c) || (f.messageId && !rowOf(f.messageId))) { close(false); return; }
+      f.busy = true;
+      f.error = '';
+      syncModal(c);
       const answer = await writes.call('chatPromote', { channel_id: channelId, root_id: rootId, project_id: c.project.id, title,
         note: jt('team.jenny.promoteNote', 'Continued in Project Chat: {title}', { title }) });
-      if (disposed || !form) return;
+      if (disposed || form !== f) return;
       if (answer && answer.ok === true && typeof answer.session_id === 'string') {
         close(false);
         void ctx().openConversation(answer.session_id, { projectId: c.project.id }); // the list may not hold the new chat yet
         return;
       }
-      form.busy = false;
-      form.error = failText((answer && answer.error) || { code: '', reason: 'team_chat_answer_invalid' });
-      redraw();
-      focus('[data-jenny-field="title"]');
+      f.busy = false;
+      f.error = failText((answer && answer.error) || { code: '', reason: 'team_chat_answer_invalid' });
+      syncModal();
+      const input = modal && modal.mount() && modal.mount().querySelector('[data-jenny-field="title"]');
+      if (input) input.focus();
     }
 
     function onClick(event) {
       const target = event.target && event.target.closest ? event.target.closest('[data-jenny-act]') : null;
-      if (!target || target.disabled || !scroll.contains(target)) return;
-      const act = target.dataset.jennyAct;
-      if (act === 'promote') {
-        const row = target.closest('.team-msg');
-        if (!row) return;
-        form = { messageId: row.dataset.messageId, value: firstLine(), busy: false, error: '' };
-        redraw();
-        focus('[data-jenny-field="title"]');
-      } else if (act === 'promote-create') void create();
-      else if (act === 'promote-cancel') close(true);
+      if (!target || target.disabled || !scroll.contains(target) || target.dataset.jennyAct !== 'promote') return;
+      const row = target.closest('.team-msg');
+      const c = ctx();
+      if (!row || !c.project || !roleMayAsk(c)) return;
+      form = { seq: (seq += 1), messageId: row.dataset.messageId, value: firstLine(), busy: false, error: '' };
+      watchProjects();
+      syncModal(c);
     }
-    function onInput(event) {
+    function onInput(event, mountRoot) {
       if (form && event.target && event.target.dataset && event.target.dataset.jennyField === 'title') {
         form.value = event.target.value.slice(0, TITLE_MAX);
-        const button = q('[data-jenny-act="promote-create"]');
+        const button = mountRoot && mountRoot.querySelector('[data-step-modal-action="create"]');
         if (button) button.disabled = form.busy || !form.value.trim();
       }
     }
-    function onKeydown(event) {
-      if (!form || !event.target || !event.target.dataset || event.target.dataset.jennyField !== 'title') return;
-      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); void create(); }
-      else if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); close(true); }
-    }
     scroll.addEventListener('click', onClick);
-    scroll.addEventListener('input', onInput);
-    scroll.addEventListener('keydown', onKeydown);
 
+    const streamApi = load('rendererTeamStreamMarkdown', './renderer-team-stream-markdown');
+    const streamMd = streamApi && typeof streamApi.createStreamMarkdown === 'function'
+      ? streamApi.createStreamMarkdown({ clock, frames, timers, onPatch: () => { if (!disposed && typeof onLivePatch === 'function') onLivePatch(); } })
+      : null;
     let shownBase = null; // the live row as the log last drew it, when it shows her words: only its text may change without a draw
     return {
       after,
       live(c) {
+        if (form && !form.busy && (!roleMayAsk(c) || !c.project || scroll.isConnected === false)) close(false);
         const item = liveItem(heldFrame(chat, teamId, channelId, rootId), c);
-        shownBase = item && item.writing ? item.base : null;
+        const nextBase = item && item.writing ? item.base : null;
+        if (streamMd && (nextBase !== shownBase || streamMd.pending())) streamMd.reset();
+        shownBase = nextBase;
         return item;
       },
-      // Her next words: true when only the text of the live row changed and it was set in place (no draw is needed).
+      // Her next words: true when only the text of the live row changed and it was patched incrementally (no draw is needed).
       patchLive(c) {
         if (shownBase === null) return false;
-        const item = liveItem(heldFrame(chat, teamId, channelId, rootId), c);
+        const item = liveItem(heldFrame(chat, teamId, channelId, rootId), c, { renderBody: false });
         const node = item && item.writing && item.base === shownBase ? scroll.querySelector('[data-key="jenny-live"]') : null;
         const text = node ? node.querySelector('.team-jenny-live__text') : null;
         if (!text) return false;
-        text.textContent = item.text;
         node.dataset.sig = item.sig;
+        if (streamMd) {
+          const getTarget = () => {
+            const cur = scroll.querySelector('[data-key="jenny-live"]');
+            return cur ? cur.querySelector('.team-jenny-live__text') : null;
+          };
+          streamMd.schedule(getTarget, item.text, item.base);
+        } else {
+          text.textContent = item.text;
+        }
         return true;
       },
+      flushLive() { if (streamMd) streamMd.flush(); },
       dispose() {
         disposed = true;
+        form = null;
+        stopWatchProjects();
+        if (modal) modal.dispose();
+        if (streamMd) streamMd.dispose();
         scroll.removeEventListener('click', onClick);
-        scroll.removeEventListener('input', onInput);
-        scroll.removeEventListener('keydown', onKeydown);
       },
     };
   }

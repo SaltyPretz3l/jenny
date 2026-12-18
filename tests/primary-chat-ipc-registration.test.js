@@ -163,7 +163,7 @@ test('invalid payloads answer CMP-PRIMARY-0001 without calling any service', asy
     [CHANNELS.grantLaunch, { schema_version: 1, project_id: '*', run_modes: [] }],
     [CHANNELS.grantLaunch, { schema_version: 1, project_id: '*', run_modes: ['ask', 'ask'] }],
     [CHANNELS.grantLaunch, { schema_version: 1, project_id: '*', run_modes: ['yolo'] }],
-    [CHANNELS.grantLaunch, { schema_version: 1, project_id: '*', max_children_per_turn: 4 }],
+    [CHANNELS.grantLaunch, { schema_version: 1, project_id: '*', max_children_per_turn: 5 }],
     [CHANNELS.grantLaunch, { schema_version: 1, project_id: 'a\nb' }],
     [CHANNELS.revokeLaunch, { schema_version: 1, permission_id: 'lp_zz' }],
     [CHANNELS.revokeLaunch, { schema_version: 1, permission_id: `lp_${'A'.repeat(32)}` }],
@@ -191,7 +191,7 @@ test('valid payloads reach the services with defaults filled in, and service ans
   await invoke(CHANNELS.activity, { ...V1, limit: 5, before: '2026-10-25T10:00:00.000Z' });
   await invoke(CHANNELS.permissions, V1);
   await invoke(CHANNELS.grantLaunch, { ...V1, project_id: '*' });
-  await invoke(CHANNELS.grantLaunch, { ...V1, project_id: 'proj_1', run_modes: ['auto', 'plan'], max_children_per_turn: 3 });
+  await invoke(CHANNELS.grantLaunch, { ...V1, project_id: 'proj_1', run_modes: ['auto', 'plan'], max_children_per_turn: 4 });
   await invoke(CHANNELS.revokeLaunch, { ...V1, permission_id: PERMISSION_ID });
   assert.deepEqual(calls, [
     ['getState', {}],
@@ -201,7 +201,7 @@ test('valid payloads reach the services with defaults filled in, and service ans
     ['list', { limit: 5, before: '2026-10-25T10:00:00.000Z' }],
     ['permissions'],
     ['grantLaunch', { project_id: '*', run_modes: null, max_children_per_turn: 1 }],
-    ['grantLaunch', { project_id: 'proj_1', run_modes: ['auto', 'plan'], max_children_per_turn: 3 }],
+    ['grantLaunch', { project_id: 'proj_1', run_modes: ['auto', 'plan'], max_children_per_turn: 4 }],
     ['revokeLaunch', { permission_id: PERMISSION_ID }],
   ]);
 });

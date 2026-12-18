@@ -18,7 +18,7 @@
         "local",
         "data location",
         "platforms",
-        "offline"
+        "force local"
       ],
       "path": "welcome.md",
       "summary": "What Jenny is, the main areas of the app, and what stays on your machine."
@@ -29,6 +29,7 @@
       "keywords": [
         "setup",
         "first run",
+        "built-in engine",
         "engine",
         "ollama",
         "llama-server",
@@ -37,15 +38,14 @@
         "vllm",
         "chatgpt",
         "codex cli",
+        "cloud providers",
+        "api key",
+        "local use",
         "model library",
-        "context window",
-        "thinking",
-        "reasoning effort",
-        "gguf",
-        "cloud models"
+        "reasoning effort"
       ],
       "path": "setup-and-engines.md",
-      "summary": "First run, the engines that run a model, the model library, and context and thinking controls."
+      "summary": "First run, the engines that run a model, cloud providers, Force local, the model library, and context and thinking controls."
     },
     {
       "id": "chats-and-projects",
@@ -53,6 +53,7 @@
       "keywords": [
         "chats",
         "projects",
+        "new project",
         "general",
         "workspace folder",
         "pin",
@@ -65,11 +66,10 @@
         "inbox",
         "move chat",
         "split view",
-        "sweep",
         "finish this first"
       ],
       "path": "chats-and-projects.md",
-      "summary": "How chats and projects work, the chats panel, the Needs you inbox and the session summary."
+      "summary": "How chats and projects work, creating projects from Chats or Settings, the Needs you inbox and the session summary."
     },
     {
       "id": "run-modes-and-approvals",
@@ -78,21 +78,22 @@
         "run mode",
         "ask",
         "auto",
+        "full auto",
         "plan",
         "propose",
         "approval",
         "always allow",
-        "deny",
-        "shift+tab",
-        "approval rules",
+        "saved rules",
+        "file access",
         "safety mode",
         "pause auto",
+        "parked approvals",
         "changes",
         "undo",
-        "redo"
+        "shift+tab"
       ],
       "path": "run-modes-and-approvals.md",
-      "summary": "Ask, Auto, Plan and Propose modes, approvals and rules, and the Changes review."
+      "summary": "Ask, Auto, Full auto, Plan and Propose modes, approvals, Saved rules, File access rules and the Changes review."
     },
     {
       "id": "tools-overview",
@@ -100,23 +101,23 @@
       "keywords": [
         "tools",
         "files",
+        "file access",
+        "sensitive paths",
         "git",
         "web search",
         "terminal",
         "commands",
+        "data file queries",
         "python",
         "artifacts",
-        "image generation",
-        "knowledge",
         "docker",
         "sandbox",
-        "kill switch",
-        "jenny_enable",
+        "synced workspace",
         "live tab",
         "computer use"
       ],
       "path": "tools-overview.md",
-      "summary": "The tool families Jenny can use, their approvals, per-chat switches, the Computer row, the Live tab, kill switches and the Docker sandbox."
+      "summary": "The tool families Jenny can use, File access rules, sensitive-path guard, per-chat switches, Computer, Live tab, kill switches and the Docker sandbox."
     },
     {
       "id": "workspace-ide",
@@ -126,21 +127,21 @@
         "ide",
         "editor",
         "terminal",
+        "debugger",
+        "lsp",
+        "build targets",
+        "dev containers",
         "file map",
         "preview",
         "pdf",
         "docx",
-        "word",
         "source control",
         "git",
         "worktree",
-        "branches",
-        "run",
-        "test runner",
-        "explorer"
+        "test runner"
       ],
       "path": "workspace-ide.md",
-      "summary": "The built-in IDE: editor, terminals, File Map, Preview, PDF and Word, Git and running tests."
+      "summary": "The built-in IDE: editor, terminals, debugger, LSP, build targets, dev containers, File Map, Preview, PDF and Word, Git and running tests."
     },
     {
       "id": "memory-and-personality",
@@ -149,22 +150,22 @@
         "memory",
         "remember",
         "forget",
+        "forgotten",
+        "30 days",
         "notes",
         "personality",
         "voice",
         "about you",
         "always on",
         "recall",
+        "this chat",
         "pause saving",
         "ask before saving",
-        "earlier chats",
-        "persona",
         "user.md",
-        "memory.md",
-        "takes notes"
+        "memory.md"
       ],
       "path": "memory-and-personality.md",
-      "summary": "How Jenny remembers across chats, the Memory page, and the personality files."
+      "summary": "How Jenny remembers across chats, the Memory page, 30-day forgotten retention, per-chat switches and the personality files."
     },
     {
       "id": "linked-chats-and-messaging",
@@ -173,22 +174,22 @@
         "linked chats",
         "new session",
         "do it here",
-        "options",
         "suggested tasks",
         "start all",
         "report back",
+        "wake",
+        "auto-resume",
+        "mid-turn",
         "send to chat",
         "message grant",
         "messages",
         "inbox",
-        "review",
         "session_message",
         "handoff",
-        "child chat",
-        "never wakes"
+        "child chat"
       ],
       "path": "linked-chats-and-messaging.md",
-      "summary": "Session offers, suggested tasks, report back, and messages between chats."
+      "summary": "Session offers, suggested tasks, report back, waking idle chats, child auto-resume and messages between chats."
     },
     {
       "id": "jenny-chat",
@@ -196,6 +197,7 @@
       "keywords": [
         "jenny chat",
         "primary chat",
+        "full auto",
         "reset",
         "sessions_list",
         "session_stop",
@@ -203,16 +205,15 @@
         "chat_organize",
         "chat_configure",
         "project_create",
-        "projects_list",
         "schedule_change",
         "scheduled check",
+        "while you are away",
         "propose_session",
-        "what was i working on",
         "what did i miss",
         "app_view"
       ],
       "path": "jenny-chat.md",
-      "summary": "The pinned Jenny chat: what it can see, what it can do, and what it never does; Pause, Reset and Forget."
+      "summary": "The pinned Jenny chat: what it can see, what it can do, Full auto, and what it never does; Pause, Reset and Forget."
     },
     {
       "id": "settings-reference",
@@ -221,22 +222,22 @@
         "settings",
         "sections",
         "readiness",
+        "changed settings",
         "models",
-        "offline",
+        "local use",
+        "permissions",
         "tools",
         "projects",
+        "team",
+        "remote control",
         "usage",
-        "context",
         "memory",
-        "personality",
-        "appearance",
-        "editor",
-        "home",
-        "notifications",
-        "profile"
+        "data and privacy",
+        "about",
+        "limits"
       ],
       "path": "settings-reference.md",
-      "summary": "Every Settings section and the toggles people most often need."
+      "summary": "Every Settings section in order (Overview, Jenny, App, Work, System) and the toggles people most often need."
     },
     {
       "id": "skills-and-mcp",
@@ -273,17 +274,17 @@
         "runs",
         "errors",
         "error codes",
+        "cmp-mode-0002",
+        "parked approvals",
         "model failed",
-        "backend",
         "sidecar",
         "archive",
         "restore",
         "uninstall",
-        "jenny_status",
-        "context too large"
+        "jenny_status"
       ],
       "path": "diagnostics-and-troubleshooting.md",
-      "summary": "The Diagnostics page, common problems, error codes, data location, archive and uninstall; where chats and transcripts are stored."
+      "summary": "The Diagnostics page, common problems, parked approvals, error codes, data location, archive and uninstall."
     },
     {
       "id": "command-line",
@@ -296,16 +297,18 @@
         "exit codes",
         "sessions",
         "doctor",
+        "doctor --team",
+        "session-id",
+        "cancel-on-stdin-close",
         "mcp serve",
         "add to path",
         "stream-json",
         "permissions",
         "profile",
-        "install",
         "cli.json"
       ],
       "path": "command-line.md",
-      "summary": "Installing and using the jenny command, its permissions, exit codes and limits."
+      "summary": "Installing and using the jenny command, its options, permissions, exit codes and limits."
     },
     {
       "id": "keyboard-and-ui-tour",
@@ -318,18 +321,18 @@
         "composer",
         "timeline",
         "transcript view",
-        "answers",
-        "thinking",
-        "everything",
         "split view",
+        "wide width",
         "zoom",
         "themes",
         "palette",
+        "aurora",
         "notifications",
+        "quiet hours",
         "command palette"
       ],
       "path": "keyboard-and-ui-tour.md",
-      "summary": "Keyboard shortcuts, a tour of the interface, appearance options and notifications."
+      "summary": "Keyboard shortcuts, a tour of the interface, appearance options (including Slate and Aurora) and notifications."
     },
     {
       "id": "drawing",
@@ -390,18 +393,64 @@
         "roles",
         "team project",
         "upload files",
+        "linked folder",
         "read-only",
         "channel",
         "direct message",
         "project conversation",
         "share gpu",
         "always allowed",
-        "approval",
         "who can read",
         "export team"
       ],
       "path": "team.md",
-      "summary": "Hosting or joining a team, roles, setting up a team project and uploading files or a folder to it, channels and direct messages, how Jenny answers in a team project, shared GPUs, approvals, and who can read what."
+      "summary": "Hosting or joining a team, roles, setting up a team project and uploading files or a linked folder, channels and direct messages, how Jenny answers in a team project, shared GPUs, approvals, and who can read what."
+    },
+    {
+      "id": "team-collaboration",
+      "title": "Team collaboration",
+      "keywords": [
+        "team collaboration",
+        "second eyes",
+        "protected paths",
+        "deny with guidance",
+        "ask a teammate",
+        "parked approvals",
+        "project brief",
+        "project decisions",
+        "side-threads",
+        "next up queue",
+        "sub-channels",
+        "project chats",
+        "changes revert",
+        "project runner",
+        "catch me up",
+        "ask jenny"
+      ],
+      "path": "team-collaboration.md",
+      "summary": "Multiplayer Project Chats, Next up queue, side-threads, sub-channels, Project Brief and Decisions, Second Eyes, protected paths, Deny with guidance, parked approvals and safe revert."
+    },
+    {
+      "id": "remote-control",
+      "title": "Remote Control",
+      "keywords": [
+        "remote control",
+        "phone",
+        "mobile",
+        "pair",
+        "pairing code",
+        "qr code",
+        "tailscale",
+        "home wi-fi",
+        "plan plus",
+        "system tray",
+        "phone alerts",
+        "webhook",
+        "force local",
+        "jenny_enable_remote_control"
+      ],
+      "path": "remote-control.md",
+      "summary": "Using desktop Jenny from up to 5 paired phones over Tailscale, custom HTTPS or home Wi-Fi, pairing, safe run modes, authority limits, tray mode and alerts."
     }
   ]
 }

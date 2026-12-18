@@ -255,6 +255,20 @@ function normalizeManagedLlamaServer(value) {
     if (Array.isArray(entry.extraArgs) && entry.extraArgs.length && checkExtraArgs(entry.extraArgs).ok) {
       perModel[token].extraArgs = [...entry.extraArgs];
     }
+    // Concurrency & KV memory settings (omitted at defaults to keep existing
+    // entry shapes unchanged): slots (1-4, default 1), kvCacheType (default q8_0),
+    // skipFitCap (default false).
+    const slotsRaw = Number(entry.slots);
+    if (Number.isInteger(slotsRaw) && slotsRaw >= 2 && slotsRaw <= 4) {
+      perModel[token].slots = slotsRaw;
+    }
+    const kvRaw = typeof entry.kvCacheType === 'string' ? normalizeString(entry.kvCacheType).toLowerCase() : '';
+    if (kvRaw === 'f16' || kvRaw === 'q4_0') {
+      perModel[token].kvCacheType = kvRaw;
+    }
+    if (entry.skipFitCap === true) {
+      perModel[token].skipFitCap = true;
+    }
   }
   return {
     enabled: source.enabled === true,

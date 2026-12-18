@@ -80,6 +80,7 @@ async function createLinkedForkSession(service, spec = {}) {
     if (summary && store.flushSession(childSessionId) === true) {
       // As for an ordinary child: the parent's row opens so the new chat is visible under it.
       require('./backend-sessions').expandParentOf(store, provenance.parent_session_id);
+      service.emitSessionsChanged?.({ session_ids: [childSessionId, provenance.parent_session_id] });
       return { ok: true, session_id: childSessionId };
     }
   } catch {

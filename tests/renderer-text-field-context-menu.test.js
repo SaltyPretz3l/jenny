@@ -5,11 +5,13 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const {
+  EDITABLE_FIELD_SELECTOR,
   SPELLCHECK_FIELD_SELECTOR,
   SPELLCHECK_WAIT_MS,
   bindTextFieldContextMenu,
   buildTextFieldClipboardItems,
   createSpellcheckContextTracker,
+  resolveEditableField,
   resolveSpellcheckField,
 } = require('../renderer/chat/renderer-chat-event-interactive-bindings');
 
@@ -55,6 +57,8 @@ function makeDoc({ clipboardText = 'pasted', execError = null } = {}) {
 function makeField(doc, options = {}) {
   const field = {
     tagName: String(options.tagName || 'textarea').toUpperCase(),
+    type: options.type || (String(options.tagName || 'textarea').toLowerCase() === 'input' ? 'text' : undefined),
+    dataset: options.dataset || {},
     ownerDocument: doc,
     selectionStart: options.selectionStart ?? 0,
     selectionEnd: options.selectionEnd ?? 0,
@@ -65,8 +69,15 @@ function makeField(doc, options = {}) {
     selected: 0,
     focus() { this.focused += 1; },
     select() { this.selected += 1; },
+    getAttribute(name) {
+      if (name === 'spellcheck') return options.spellcheck ?? null;
+      if (name === 'type') return options.type ?? null;
+      return null;
+    },
     closest(selector) {
-      if (selector === SPELLCHECK_FIELD_SELECTOR) return options.eligible === false ? null : field;
+      if (selector === EDITABLE_FIELD_SELECTOR || selector === SPELLCHECK_FIELD_SELECTOR) {
+        return options.eligible === false ? null : field;
+      }
       if (selector === '[data-ctx-menu-owner]') return options.owner || null;
       return null;
     },
@@ -135,12 +146,11 @@ function resolveRealContextMenuEvent(dom, target, { defaultPrevented = false } =
   return resolved;
 }
 
-test('resolveSpellcheckField real selector matches only explicit textarea and text-input opt-ins', () => {
+test('resolveEditableField matches any enabled textarea or text-like input regardless of spellcheck attribute', () => {
   const dom = new JSDOM('<!doctype html><body></body>');
   const { document } = dom.window;
   const textarea = document.createElement('textarea');
   const nested = document.createElement('span');
-  textarea.setAttribute('spellcheck', 'true');
   textarea.appendChild(nested);
   document.body.appendChild(textarea);
 
@@ -152,37 +162,41 @@ test('resolveSpellcheckField real selector matches only explicit textarea and te
   const optedOut = document.createElement('input');
   optedOut.setAttribute('spellcheck', 'false');
   document.body.appendChild(optedOut);
+
   const implicit = document.createElement('input');
   document.body.appendChild(implicit);
 
+  const search = document.createElement('input');
+  search.type = 'search';
+  document.body.appendChild(search);
+
+  assert.equal(resolveEditableField, resolveSpellcheckField);
   assert.equal(
     resolveRealContextMenuEvent(dom, nested),
     textarea,
-    'a nested event target must traverse to its opted-in textarea ancestor'
+    'a nested event target must traverse to its editable textarea ancestor'
   );
   assert.equal(resolveRealContextMenuEvent(dom, textInput), textInput);
-  assert.equal(resolveRealContextMenuEvent(dom, optedOut), null);
-  assert.equal(resolveRealContextMenuEvent(dom, implicit), null);
+  assert.equal(resolveRealContextMenuEvent(dom, optedOut), optedOut);
+  assert.equal(resolveRealContextMenuEvent(dom, implicit), implicit);
+  assert.equal(resolveRealContextMenuEvent(dom, search), search);
   dom.window.close();
 });
 
-test('resolveSpellcheckField real selector preserves safety guards around explicit opt-ins', () => {
+test('resolveEditableField rejects non-text input types and preserves safety guards', () => {
   const dom = new JSDOM('<!doctype html><body></body>');
   const { document } = dom.window;
-  const makeInput = () => {
+  const makeInput = (type = 'text') => {
     const input = document.createElement('input');
+    input.type = type;
     input.setAttribute('spellcheck', 'true');
     document.body.appendChild(input);
     return input;
   };
 
-  const password = makeInput();
-  password.type = 'password';
-  assert.equal(
-    resolveRealContextMenuEvent(dom, password),
-    password,
-    'the selector honors an explicit password opt-in; the production inventory separately forbids one'
-  );
+  for (const nonText of ['hidden', 'password', 'checkbox', 'radio', 'file', 'range', 'color', 'button', 'submit', 'reset', 'image']) {
+    assert.equal(resolveRealContextMenuEvent(dom, makeInput(nonText)), null, `input[type=${nonText}] must be excluded`);
+  }
 
   const owner = document.createElement('section');
   owner.dataset.ctxMenuOwner = 'existing';
@@ -457,16 +471,71 @@ test('a field detached during the tracker wait never opens a menu', async () => 
   h.controller.dispose();
 });
 
-test('the live feature gate and element owner marker suppress delegated menus', async () => {
-  const disabled = bindHarness({ isEnabled: () => false });
-  disabled.rightClick(makeField(disabled.doc));
+test('spellcheck off or spellcheck=false still opens clipboard menu immediately without suggestions; owner marker suppresses it', async () => {
+  const disabled = bindHarness({ withBridge: true, isEnabled: () => false });
+  disabled.rightClick(makeField(disabled.doc, { spellcheck: 'true' }));
+  // Opened synchronously without waiting for tracker.wait() or spellcheck suggestions.
+  assert.equal(disabled.shown.length, 1);
+  assert.deepEqual(labelsOf(disabled.shown[0].items), BASE_LABELS);
+  disabled.emit(contextPayload('teh', ['the']));
   await tick();
-  assert.equal(disabled.shown.length, 0);
+  assert.equal(disabled.shown.length, 1, 'late spellcheck push must not reopen or duplicate menu');
   disabled.controller.dispose();
+
+  const optedOut = bindHarness({ withBridge: true, isEnabled: () => true });
+  optedOut.rightClick(makeField(optedOut.doc, { spellcheck: 'false' }));
+  assert.equal(optedOut.shown.length, 1);
+  assert.deepEqual(labelsOf(optedOut.shown[0].items), BASE_LABELS);
+  optedOut.emit(contextPayload('teh', ['the']));
+  await tick();
+  assert.equal(optedOut.shown.length, 1);
+  optedOut.controller.dispose();
 
   const owned = bindHarness();
   owned.rightClick(makeField(owned.doc, { owner: { dataset: { ctxMenuOwner: 'composer' } } }));
   await tick();
   assert.equal(owned.shown.length, 0);
   owned.controller.dispose();
+});
+
+test('text-field Paste tries clipboard images first when data-composer-image-paste="true"', async () => {
+  class FakeTransfer {
+    constructor() { this.files = []; this.items = { add: (file) => { this.files.push(file); } }; }
+  }
+  class FakeClipboardEvent {
+    constructor(type, init) { this.type = type; this.clipboardData = init.clipboardData; this.defaultPrevented = false; }
+    preventDefault() { this.defaultPrevented = true; }
+  }
+  class FakeFile {
+    constructor(parts, name, opts) { this.parts = parts; this.name = name; this.type = opts.type; }
+  }
+  const makeImageView = (items) => {
+    const readTextCalls = [];
+    return {
+      readTextCalls, DataTransfer: FakeTransfer, ClipboardEvent: FakeClipboardEvent, File: FakeFile,
+      navigator: {
+        clipboard: {
+          read: () => Promise.resolve(items),
+          readText: () => { readTextCalls.push(true); return Promise.resolve('fallback text'); },
+        },
+      },
+    };
+  };
+  const doc = makeDoc();
+  const field = makeField(doc, { dataset: { composerImagePaste: 'true' } });
+  const dispatched = [];
+  field.dispatchEvent = (event) => { dispatched.push(event); event.preventDefault(); return false; };
+  const imgView = makeImageView([{ types: ['image/png'], getType: () => Promise.resolve({ size: 4 }) }]);
+  await buildTextFieldClipboardItems({ field, doc, view: imgView })[2].action();
+  assert.equal(dispatched.length, 1);
+  assert.equal(dispatched[0].clipboardData.files[0].type, 'image/png');
+  assert.equal(imgView.readTextCalls.length, 0, 'text fallback skipped when image paste listener handled it');
+  assert.deepEqual(doc.calls, []);
+
+  // When listener does not preventDefault, falls back to clipboard.readText().
+  field.dispatchEvent = () => true;
+  const fallbackView = makeImageView([{ types: ['image/png'], getType: () => Promise.resolve({ size: 4 }) }]);
+  await buildTextFieldClipboardItems({ field, doc, view: fallbackView })[2].action();
+  assert.equal(fallbackView.readTextCalls.length, 1);
+  assert.deepEqual(doc.calls, [['execCommand', 'insertText', false, 'fallback text']]);
 });

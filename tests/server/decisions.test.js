@@ -478,3 +478,79 @@ test('an Allow on an unchanged file applies and notes its approver; a Deny never
   assert.equal((await stale.decide({ approved: true })).ok, false);
   assert.equal(notes.length, 1, 'an Allow that did not apply notes no approver');
 });
+
+// ---- Row 249 D5: pending-question DTO passes bounded option decoration (description, tag, recommended) ----
+
+test('listQuestions carries bounded option description, tag, recommended and question header/optional', () => {
+  const { PENDING_QUESTIONS } = require('../../services/team/project-answers-conversation');
+  const timeline = require('../../renderer/team/renderer-team-project-timeline');
+  const calls = [];
+  const longDesc = `${'Detailed rationale '.repeat(25)}end`;
+  const backend = {
+    pendingUserQuestions: new Map([['questions_1', {
+      questionRef: 'questions_1', streamId: 'stream_1', sessionId: 'session_1', callId: 'call_q',
+      questions: [
+        {
+          id: 'palette',
+          prompt: 'Which palette?',
+          header: 'Appearance',
+          optional: true,
+          options: ['Slate', 'Chalk', 'Plain'],
+          option_details: [
+            { description: longDesc, tag: 'Default', recommended: true, secret: 'dropped' },
+            { description: '  High contrast light  ', tag: 'x'.repeat(33), recommended: 'yes', extra: 1 },
+            null,
+          ],
+          ignored_question_field: 'dropped',
+        },
+        {
+          id: 'mode',
+          prompt: 'Which mode?',
+          header: 'x'.repeat(25),
+          options: [
+            { id: 'fast', label: 'Fast', description: 'Skip extra checks', tag: 'Quick', recommended: true, internal: true },
+            { id: 'full', label: 'Full' },
+          ],
+          option_details: [{ description: 'fallback ignored', tag: 'Fallback' }, { tag: 'Thorough' }],
+        },
+      ],
+    }]]),
+    answerUserQuestions(ref, payload) { calls.push({ ref, payload }); return true; },
+  };
+  const adapter = createDecisionAdapter({ backend });
+  const listed = adapter.listQuestions('session_1', 'stream_1');
+  assert.equal(listed.length, 1);
+  const [q1, q2] = listed[0].questions;
+  assert.equal(q1.header, 'Appearance');
+  assert.equal(q1.optional, true);
+  assert.equal(Object.hasOwn(q1, 'ignored_question_field'), false);
+  assert.deepEqual(q1.options, [
+    { id: 'Slate', label: 'Slate', description: Array.from(longDesc.trim()).slice(0, 300).join(''), tag: 'Default', recommended: true },
+    { id: 'Chalk', label: 'Chalk', description: 'High contrast light' },
+    { id: 'Plain', label: 'Plain' },
+  ]);
+  assert.equal(Object.hasOwn(q2, 'header'), false, 'header over 24 code points is dropped');
+  assert.equal(Object.hasOwn(q2, 'optional'), false);
+  assert.deepEqual(q2.options, [
+    { id: 'fast', label: 'Fast', description: 'Skip extra checks', tag: 'Quick', recommended: true },
+    { id: 'full', label: 'Full', tag: 'Thorough' },
+  ]);
+  // Passes the Team client's PENDING_QUESTIONS validator and renders Row 243 option decoration.
+  const validated = PENDING_QUESTIONS(listed[0]);
+  assert.notEqual(validated, Symbol.for('bad'));
+  assert.equal(validated.questions[0].options[0].tag, 'Default');
+  const html = timeline.questionHtml(validated);
+  assert.match(html, /Recommended/);
+  assert.match(html, /Default/);
+  assert.match(html, /Thorough/);
+  assert.match(html, /Skip extra checks/);
+  assert.match(html, /data-optional="true"/);
+  // Answering still validates against exact option ids.
+  assert.deepEqual(adapter.answerQuestions({
+    sessionId: 'session_1', streamId: 'stream_1', questionRef: 'questions_1',
+    answers: [{ question_id: 'palette', answer: 'Slate' }, { question_id: 'mode', answer: 'fast' }],
+  }), { ok: true, question_ref: 'questions_1', answered: true });
+  assert.deepEqual(calls, [{
+    ref: 'questions_1', payload: { answers: [{ id: 'palette', value: 'Slate' }, { id: 'mode', value: 'fast' }] },
+  }]);
+});

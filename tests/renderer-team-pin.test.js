@@ -484,3 +484,22 @@ test('from #team the list is the boards of the projects the member can write, gr
   await flush();
   assert.deepEqual(both.sent('boardCardAdd').map((c) => c.payload), [{ team_id: OTHER, project_id: P2, board_id: BOARD1, source: { kind: 'message', channel_id: CUSTOM, message_id: msgId(1) } }]);
 });
+
+test('RC-01: Pin selection to board forwards ONLY the selected excerpt in boardCardAdd', async (t) => {
+  const h = await openChannel(t, 'chan_team', { list: roles('reader') });
+  const row = rowOf(h);
+  const textNode = row.querySelector('.team-msg__text');
+  h.window.document.getSelection = () => ({ isCollapsed: false, toString: () => 'selected public part' });
+  textNode.dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 12, clientY: 12 }));
+  const pinSel = h.window.document.querySelector('.inv-context-menu [data-value="pin-selection"]');
+  assert.ok(pinSel, 'selection context menu offers Pin selection to board…');
+  pinSel.click();
+  await flush();
+  listOf(h).querySelector('[data-pin-board]').click();
+  await flush();
+  assert.deepEqual(h.sent('boardCardAdd').map((c) => c.payload), [{
+    team_id: OTHER, project_id: P2, board_id: BOARD1,
+    source: { kind: 'message', channel_id: 'chan_team', message_id: msgId(1) },
+    excerpt: 'selected public part',
+  }]);
+});

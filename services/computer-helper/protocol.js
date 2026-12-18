@@ -137,6 +137,7 @@ function classifyMessage(value) {
   const error = isPlainObject(value.error) ? value.error : {};
   const code = ERROR_CODES.includes(error.code) ? error.code : 'internal';
   const classified = { code, message: typeof error.message === 'string' ? error.message : '' };
+  if (Number.isInteger(error.typed) && error.typed >= 0 && error.typed <= 2000) classified.typed = error.typed;
   if (code === 'refused') classified.reason = REFUSE_REASONS.includes(error.reason) ? error.reason : 'unidentified';
   return { kind: 'reply', id, ok: false, error: classified };
 }

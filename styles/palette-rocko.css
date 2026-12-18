@@ -92,35 +92,27 @@
   --border-focus: rgba(232, 100, 26, 0.28);
   --focus-outline: rgba(232, 100, 26, 0.58);
 
-  /* ── Surface backgrounds ── */
+  /* ── Surface backgrounds — solid retro-teal fields; no washes, glows, or vignettes ── */
   --surface-body-background:
-    radial-gradient(circle at 20% 18%, rgba(232, 100, 26, 0.09), rgba(12, 30, 27, 0) 32%),
-    radial-gradient(circle at 80% 14%, rgba(212, 60, 160, 0.06), rgba(12, 30, 27, 0) 28%),
-    #0d231e;
+    #0c1e1b;
 
   --surface-shell-background:
-    linear-gradient(180deg, rgba(17, 40, 36, 0.98), rgba(9, 20, 18, 0.98)),
-    var(--bg-base);
+    #0c1e1b;
 
   --surface-titlebar-background:
-    linear-gradient(90deg, rgba(20, 46, 42, 0.98), rgba(13, 32, 28, 0.98));
+    #0d211d;
 
   --surface-sidebar-background:
-    linear-gradient(180deg, rgba(16, 38, 34, 0.98), rgba(10, 24, 21, 0.98)),
-    var(--bg-sidebar);
+    #0d211d;
 
   --surface-main-stage-background:
-    radial-gradient(circle at 20% 18%, rgba(232, 100, 26, 0.07), rgba(15, 38, 34, 0) 28%),
-    radial-gradient(circle at 78% 84%, rgba(61, 191, 171, 0.06), rgba(15, 38, 34, 0) 24%),
-    linear-gradient(180deg, #122e28, #0c1e1b 80%);
+    #0c1e1b;
 
   --surface-main-stage-overlay:
-    linear-gradient(90deg, rgba(232, 100, 26, 0.03), rgba(0, 0, 0, 0) 18%, rgba(0, 0, 0, 0) 82%, rgba(61, 191, 171, 0.028)),
-    radial-gradient(circle at 50% 66%, rgba(255, 255, 255, 0.012), rgba(255, 255, 255, 0) 36%);
+    none;
 
   --surface-main-stage-glow:
-    radial-gradient(circle at 50% 55%, rgba(232, 100, 26, 0.07), rgba(12, 30, 27, 0) 22%),
-    radial-gradient(circle at 50% 96%, rgba(61, 191, 171, 0.07), rgba(12, 30, 27, 0) 18%);
+    none;
 
   --surface-card-background:
     linear-gradient(180deg, rgba(20, 46, 42, 0.9), rgba(13, 30, 26, 0.96)),
@@ -147,11 +139,9 @@
   --surface-popover-row-hover: rgba(46, 92, 82, 0.56);
 
   /* ── Material hierarchy ── */
-  --mat-chrome-bg: linear-gradient(90deg, rgba(22, 50, 45, 0.98), rgba(13, 32, 28, 0.98));
+  --mat-chrome-bg: #0d211d;
   --mat-work-bg:
-    radial-gradient(circle at 18% 12%, rgba(232, 100, 26, 0.10), rgba(12, 30, 27, 0) 30%),
-    radial-gradient(circle at 84% 16%, rgba(61, 191, 171, 0.10), rgba(12, 30, 27, 0) 28%),
-    #0f2723;
+    #0c1e1b;
   --mat-work-text: var(--text-primary);
   --mat-live-bg: var(--surface-sidebar-background);
   --mat-live-accent: var(--accent-cyan);
@@ -212,11 +202,6 @@
   --widget-tool-code-color: rgba(200, 236, 230, 0.88);
   --widget-approve-bg: linear-gradient(180deg, rgba(240, 114, 40, 0.92), rgba(232, 100, 26, 0.94));
   --widget-approve-color: #2a1004;
-  --widget-approve-border: rgba(255, 180, 100, 0.24);
-  --widget-approve-hover-border: rgba(255, 180, 100, 0.38);
-  --widget-deny-bg: rgba(20, 50, 44, 0.74);
-  --widget-deny-border: rgba(61, 191, 171, 0.22);
-  --widget-deny-color: rgba(216, 240, 236, 0.84);
 
   /* Composer */
   --widget-placeholder-color: #639a92;

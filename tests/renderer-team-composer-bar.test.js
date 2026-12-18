@@ -160,3 +160,32 @@ test('the bar module: slots go in each group on their own, with no hint in the d
   assert.equal(root.querySelector('.team-composer__sep'), null);
   assert.equal(root.querySelectorAll('[data-team-box]').length, 0);
 });
+
+test('channel composer popovers patch in place on Thinking changes and @ mention arrows update selection in place and scroll into view', async (t) => {
+  const h = env(t);
+  const b = boxWith(t, h);
+  const pill = b.q('[id$="teamConvModelPill"]');
+  pill.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  const pop = b.q('.composer-model-popover');
+  const seg = pop.querySelector('[data-inv-segmented="teamPrefEffort"]');
+  const high = seg.querySelector('[data-value="high"]');
+  high.focus();
+  high.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(b.q('.composer-model-popover'), pop, 'channel Model popover stays mounted in place');
+  assert.equal(b.q('[data-inv-segmented="teamPrefEffort"]'), seg, 'channel Thinking control stays mounted in place');
+  assert.equal(h.window.document.activeElement, high, 'focus stays on the Thinking option');
+
+  // Channel @ mention menu keeps its option nodes on ArrowDown and calls scrollIntoView.
+  b.q('[data-team-composer="mention"]').dispatchEvent(new h.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  const opts = [...b.q('.team-menu--mention').querySelectorAll('[role="option"]')];
+  assert.ok(opts.length >= 2);
+  let scrolled = null;
+  opts.forEach((el) => { el.scrollIntoView = (arg) => { scrolled = { el, arg }; }; });
+  b.input().dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+  const after = [...b.q('.team-menu--mention').querySelectorAll('[role="option"]')];
+  assert.equal(after[1], opts[1], 'ArrowDown updates aria-selected in place without replacing option nodes');
+  assert.equal(after[1].getAttribute('aria-selected'), 'true');
+  assert.deepEqual(scrolled, { el: opts[1], arg: { block: 'nearest' } });
+});

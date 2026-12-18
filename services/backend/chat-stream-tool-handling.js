@@ -1,4 +1,5 @@
 const { waitForApproval } = require('./chat-stream-tool-approval');
+const { sessionRootPath } = require('./parked-approval-gate');
 const { summarizeToolPayload } = require('./backend-service-utils');
 const {
   resolveToolResultStatus,
@@ -22,6 +23,7 @@ const {
   drainPendingMonitorNotificationsForToolResult,
 } = require('./monitor-event-service');
 const { handleToolOutputChunkNotification } = require('./chat-stream-tool-output-chunk');
+const { noteForegroundCommandStart } = require('./chat-stream-background-jobs');
 const {
   ingestToolResultAttachments,
   ingestedToolResultAttachmentRefs,
@@ -262,6 +264,9 @@ function handleToolNotification(service, context, notification, options = {}) {
       return true;
     }
     const toolName = String(params.tool_name || '').trim();
+    if (notification.method === 'tool.executing') {
+      noteForegroundCommandStart(service, context, params);
+    }
     const policyDecisionId = String(
       params.policy_decision_id || params.policyDecisionId || ''
     ).trim();
@@ -424,6 +429,7 @@ function handleToolNotification(service, context, notification, options = {}) {
       callId,
       toolName,
       input,
+      rootPath: context.workspaceRoot || null,
     };
     const persistedMetadata = normalizePersistedToolResultMetadata(normalizedMetadata, {
       ...metadataOptions,
@@ -613,9 +619,10 @@ function settlePendingApprovalsForStream(
     (toolCall) => String(toolCall.status || '').trim() === 'pending_approval'
       || String(toolCall.approval_state || '').trim() === 'pending'
   );
+  const rootPath = sessionRootPath(service, normalizedSessionId);
   let repairedCount = 0;
   for (const { message, toolCall, callId, input } of candidates) {
-    const persistedInputSnapshot = buildPersistedToolInputSnapshot(input);
+    const persistedInputSnapshot = buildPersistedToolInputSnapshot(input, { rootPath });
     const toolName = String(toolCall.tool_name || '').trim();
     const summary = sanitizeToolSummary(toolCall.summary || summarizeToolPayload(toolName, input)).trim();
     const policyDecisionId = String(toolCall.policy_decision_id || '').trim();
@@ -688,10 +695,11 @@ function settleUnfinishedToolsForStream(
     (toolCall, callId) => Boolean(callId)
       && String(toolCall.status || '').trim() === 'running'
   );
+  const rootPath = context?.workspaceRoot || sessionRootPath(service, normalizedSessionId);
   const noteTurnEvent = makeNoteTurnEvent(turnEventCollector, normalizedStreamId);
   const settlements = [];
   for (const { message, toolCall, callId, input } of candidates) {
-    const persistedInputSnapshot = buildPersistedToolInputSnapshot(input);
+    const persistedInputSnapshot = buildPersistedToolInputSnapshot(input, { rootPath });
     const toolName = String(toolCall.tool_name || '').trim();
     const policyDecisionId = String(toolCall.policy_decision_id || '').trim();
     const summary = sanitizeToolSummary(
@@ -705,6 +713,7 @@ function settleUnfinishedToolsForStream(
         policyDecisionId,
         toolName,
         input,
+        inputSnapshot: persistedInputSnapshot,
         summary,
         status: normalizedTerminalState,
         approvalState: 'auto',

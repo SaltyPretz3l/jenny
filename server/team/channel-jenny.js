@@ -185,9 +185,10 @@ function createChannelJenny({
   function cancel(ticket) { release(ticket); }
 
   /** The asking message `messageId` was stored: the reply runs in the background. */
-  function start(ticket, messageId) {
+  function start(ticket, messageId, options = {}) {
     if (!tickets.has(ticket)) return;
-    run(ticket, messageId).catch(() => { log('WARN', 'team_jenny.crashed'); });
+    const replyRequestId = typeof options?.requestId === 'string' && options.requestId ? options.requestId : `jenny_${messageId}`;
+    run(ticket, messageId, replyRequestId).catch(() => { log('WARN', 'team_jenny.crashed'); });
   }
 
   // Live frames of one reply or recap: `type`, the fixed fields `base`, the publish options `options()` (asked per frame).
@@ -282,7 +283,7 @@ function createChannelJenny({
     }
   }
 
-  async function run(ticket, askId) {
+  async function run(ticket, askId, replyRequestId = `jenny_${askId}`) {
     const { channelId, deviceId, memberId } = ticket;
     const chat = store();
     const asked = chat?.getMessage(channelId, askId);
@@ -343,7 +344,7 @@ function createChannelJenny({
         stillOpen();
         stream.stop();
         recipients = null;
-        const posted = await post({ channelId, actorId: memberId, deviceId, requestId: `jenny_${askId}`, text: reply,
+        const posted = await post({ channelId, actorId: memberId, deviceId, requestId: replyRequestId, text: reply,
           threadRootId: rootId, authorKind: 'jenny', servedBy, scopeNote: { ...context.scope, ...brainScope(brainBlock),
             project_files: tools.usedFiles() || context.refFiles > 0 } }); // files read, not offered
         if (posted?.ok !== true) throw fail(String(posted?.error?.reason || FAILED));

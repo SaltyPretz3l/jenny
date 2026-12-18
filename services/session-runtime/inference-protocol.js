@@ -6,6 +6,9 @@ const {
   CHAT_WORKSPACE_VERSION, EMPTY_CHAT_WORKSPACE_CAPABILITIES, REQUESTED_CHAT_WORKSPACE_CAPABILITIES,
   SESSION_HANDOFF_CONTEXT_KIND, intersectCapabilities,
 } = require('../backend/chat-workspace-capabilities');
+const {
+  EMPTY_SUBAGENT_CONTROL_CAPABILITIES, SUBAGENT_CONTROL_VERSION, intersectSubagentControlCapabilities,
+} = require('../backend/subagent-control-capabilities');
 const initializations = new WeakMap();
 const RUNTIME_INFERENCE_ADMISSION_VERSION = 1;
 
@@ -13,11 +16,11 @@ function beginRuntimeInferenceInitialization(client) {
   const token = Object.freeze({});
   initializations.set(client, { token, process: client.process, version: null, toolVersion: null,
     continuationVersion: null, budgetVersion: null, commandProposalVersion: null, inferencePerformanceVersion: null,
-    chatWorkspace: null });
+    chatWorkspace: null, subagentControl: null });
   return token;
 }
 
-function completeRuntimeInferenceInitialization(client, token, result) {
+function completeRuntimeInferenceInitialization(client, token, result, options = {}) {
   const state = initializations.get(client);
   if (!state || state.token !== token || state.process !== client.process || !client.process) return false;
   state.version = result?.runtime_inference_admission_version === RUNTIME_INFERENCE_ADMISSION_VERSION
@@ -31,6 +34,8 @@ function completeRuntimeInferenceInitialization(client, token, result) {
   // Electron requested; an old sidecar (no version) negotiates nothing.
   state.chatWorkspace = result?.chat_workspace_version === CHAT_WORKSPACE_VERSION
     ? intersectCapabilities(REQUESTED_CHAT_WORKSPACE_CAPABILITIES, result.chat_workspace_capabilities) : null;
+  state.subagentControl = result?.subagent_control_version === SUBAGENT_CONTROL_VERSION && options?.requestedSubagentControl
+    ? intersectSubagentControlCapabilities(options.requestedSubagentControl, result.subagent_control_capabilities) : null;
   return state.version !== null;
 }
 
@@ -125,6 +130,17 @@ function supportsMidTurnSteer(client) {
   return negotiatedChatWorkspaceCapabilities(client).mid_turn_steer === true;
 }
 
+// Row 257: per-control desktop subagent capabilities bound to this sidecar process.
+function negotiatedSubagentControlCapabilities(client) {
+  const state = client && initializations.get(client);
+  if (state?.process && state.process === client.process && state.subagentControl) return state.subagentControl;
+  return EMPTY_SUBAGENT_CONTROL_CAPABILITIES;
+}
+
+function supportsSubagentControl(client, key) {
+  return negotiatedSubagentControlCapabilities(client)[key] === true;
+}
+
 // The first-turn handoff context kind (cp5a): without it the handoff turn fails closed.
 function supportsSessionHandoffContext(client) {
   return negotiatedChatWorkspaceCapabilities(client).context_kinds.includes(SESSION_HANDOFF_CONTEXT_KIND);
@@ -145,4 +161,5 @@ module.exports = { RUNTIME_INFERENCE_ADMISSION_VERSION, beginRuntimeInferenceIni
   assertRuntimeBudgetProtocol, assertCommandProposalProtocol, supportsCommandProposalProtocol,
   supportsInferencePerformanceProtocol,
   negotiatedChatWorkspaceCapabilities, supportsSessionMessageContext, supportsSessionHandoffContext,
-  supportsProducerTool, supportsMidTurnMail, supportsMidTurnSteer };
+  supportsProducerTool, supportsMidTurnMail, supportsMidTurnSteer,
+  negotiatedSubagentControlCapabilities, supportsSubagentControl };

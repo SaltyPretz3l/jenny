@@ -71,3 +71,34 @@ test('a summary-only diff covers nothing, so the Write keeps its Input', () => {
   assert.match(html, /BIGCONTENT/);
   assert.match(html, /too long to show here/);
 });
+
+test('Team untrustedCompact tool diff identifies input-based preview and omits local editor links', () => {
+  const html = createToolDetailBody({ toolCallUtils }).buildDetailBodyMarkup(editModel(
+    { path: 'src/a.js', old_string: 'const a = 1;', new_string: 'const a = 2;' },
+    { untrustedCompact: true }
+  ));
+  assert.match(html, /tool-call-output-meta">Tool input</);
+  assert.doesNotMatch(html, /Open diff in editor/);
+  assert.doesNotMatch(html, /jenny-open-change-diff/);
+});
+
+test('Team untrustedCompact emits safe data-tool-detail-copy (zero data-inv-*) and copyDetailSection writes full text', async () => {
+  const { JSDOM } = require('jsdom');
+  const detailBody = require('../renderer/chat/renderer-tool-detail-body');
+  const full = 'x'.repeat(detailBody.TOOL_DETAIL_PREVIEW_MAX_CHARS + 50);
+  const html = createToolDetailBody({ toolCallUtils }).buildDetailBodyMarkup({
+    toolName: 'read_file', toolKind: 'Read', domToken: 'uc-copy', outputText: full, untrustedCompact: true,
+  });
+  assert.doesNotMatch(html, /data-inv-/);
+  assert.match(html, /data-tool-detail-copy="uc-copy-output"/);
+  assert.match(html, /tool-detail-copy-all/);
+  const dom = new JSDOM(`<body>${html}</body>`);
+  const copied = [];
+  dom.window.jennyShell = { clipboard: { writeText: (text) => { copied.push(text); return Promise.resolve(); } } };
+  const btn = dom.window.document.querySelector('.tool-detail-copy-all');
+  const ok = await detailBody.copyDetailSection(btn);
+  assert.equal(ok, true);
+  assert.equal(copied[0], full);
+  assert.equal(btn.textContent, 'Copied');
+  if (btn.__copyResetTimer) dom.window.clearTimeout(btn.__copyResetTimer);
+});

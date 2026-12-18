@@ -87,16 +87,19 @@
     return !String(text).trim();
   }
 
-  // options: projectionContext, threshold, tailCount.
+  // options: projectionContext, threadTree, editingMessageId, selectionModeActive, threshold, tailCount.
   function createTailFirstPass(options) {
     const opts = options || {};
     const projectionContext = opts.projectionContext || null;
     const threshold = Number.isFinite(opts.threshold) ? opts.threshold : VIRT_THRESHOLD;
     const tailCount = Number.isFinite(opts.tailCount) ? opts.tailCount : TAIL_ARTICLE_COUNT;
     const records = [];
+    const prebuiltShells = new Map();
+    const editingMessageId = String(opts.editingMessageId || '').trim();
+    const selectionModeActive = opts.selectionModeActive === true;
 
     function turnIdFor(messageId, openTag) {
-      return String(projectionContext?.turnIdByMessageId?.get?.(messageId) || readAttribute(openTag, 'data-turn-id') || '').trim();
+      return String(projectionContext?.turnIdByMessageId?.get?.(messageId) || (openTag ? readAttribute(openTag, 'data-turn-id') : '') || '').trim();
     }
 
     function isPinnedTurn(turnId) {
@@ -105,6 +108,67 @@
         || turnId === String(projectionContext?.liveTurnId || '').trim()) return true;
       const rows = projectionContext?.rowsByTurnId?.get?.(turnId);
       return Array.isArray(rows) && rows.some(rowRequiresPin);
+    }
+
+    // Pre-compute eligible older settled article ids from the thread tree so
+    // builders can emit placeholder shells directly without rendering markdown
+    // or row HTML for hundreds of off-screen articles (row 203 C2).
+    const candidateShellIds = new Set();
+    if (!selectionModeActive && opts.threadTree && Array.isArray(opts.threadTree.roots)) {
+      const coalesceUtils = globalThis.rendererTurnArticleCoalesceUtils || null;
+      const bubbleActions = globalThis.chatBubbleActionUtils
+        || (typeof require === 'function' ? (() => { try { return require('./chat-bubble-action-utils'); } catch { return null; } })() : null);
+      const isNodeExpanded = typeof opts.isNodeExpanded === 'function' ? opts.isNodeExpanded : null;
+      const hiddenAppTurns = new Set(['handoff_preparation', 'wake']);
+      const articleIds = [];
+      const stack = [];
+      let unknownExpansion = false;
+      for (let i = opts.threadTree.roots.length - 1; i >= 0; i -= 1) stack.push(opts.threadTree.roots[i]);
+      while (stack.length) {
+        const node = stack.pop();
+        if (!node) continue;
+        const msg = node.message;
+        const id = String(msg?.id || node.id || '').trim();
+        const appTurn = msg && typeof bubbleActions?.resolveApplicationTurnKind === 'function'
+          ? bubbleActions.resolveApplicationTurnKind(msg)
+          : String(msg?.metadata?.application_turn || msg?.metadata?.applicationTurn || '').trim();
+        if (id && msg && msg.kind !== 'tool_result' && msg.kind !== 'steer' && !hiddenAppTurns.has(appTurn)) {
+          let skipSibling = false;
+          if (msg.role === 'assistant' && projectionContext && typeof coalesceUtils?.deriveTurnArticleAnchorMessageId === 'function') {
+            const tid = turnIdFor(id, '');
+            const rows = tid ? projectionContext.rowsByTurnId?.get?.(tid) : null;
+            const anchor = tid && rows ? coalesceUtils.deriveTurnArticleAnchorMessageId(tid, rows, projectionContext) : '';
+            if (anchor && anchor !== id) skipSibling = true;
+          }
+          if (!skipSibling) articleIds.push({ id, msg });
+        }
+        if (Array.isArray(node.children) && node.children.length > 0) {
+          if (!isNodeExpanded) {
+            unknownExpansion = true;
+            break;
+          }
+          if (isNodeExpanded(node)) {
+            for (let c = node.children.length - 1; c >= 0; c -= 1) stack.push(node.children[c]);
+          }
+        }
+      }
+      if (!unknownExpansion && articleIds.length > threshold) {
+        const limit = articleIds.length - tailCount;
+        for (let i = 0; i < limit; i += 1) {
+          const { id, msg } = articleIds[i];
+          if (id === editingMessageId) continue;
+          if (msg.status === 'streaming' || msg.status === 'pending' || msg.status === 'sending') continue;
+          if (Array.isArray(msg.attachments) && msg.attachments.length > 0) continue;
+          const tid = turnIdFor(id, '');
+          if (isPinnedTurn(tid)) continue;
+          candidateShellIds.add(id);
+        }
+      }
+    }
+
+    function buildPlaceholder(role, status, rawText) {
+      const semanticPreview = entryStoreUtils.formatSemanticPreview(role, status, rawText);
+      return { semanticPreview, innerHtml: entryStoreUtils.buildPlaceholderHtml(semanticPreview) };
     }
 
     // The raw text the shell summary reads: a turn article's assistant messages, else the message.
@@ -152,9 +216,23 @@
     // Records each article in build order (the order the thread tree writes them).
     function wrap(buildArticle) {
       return function tailFirstBuildArticle(message, renderOptions) {
+        const messageId = String(message?.id || '').trim();
+        const pinned = Array.isArray(renderOptions?.rowListSegmentSink);
+        if (!pinned && messageId && candidateShellIds.has(messageId)) {
+          const sink = { buildPlaceholder, shell: null };
+          const html = buildArticle(message, { ...(renderOptions || {}), tailFirstShell: sink });
+          if (sink.shell && typeof html === 'string' && html.indexOf('data-virtualized="true"') >= 0) {
+            prebuiltShells.set(messageId, sink.shell);
+            return html;
+          }
+          if (typeof html === 'string' && /^\s*<article[\s>]/.test(html)) {
+            records.push({ message, html, pinned: false });
+          }
+          return html;
+        }
         const html = buildArticle(message, renderOptions);
         if (typeof html === 'string' && /^\s*<article[\s>]/.test(html)) {
-          records.push({ message, html, pinned: Array.isArray(renderOptions?.rowListSegmentSink) });
+          records.push({ message, html, pinned });
         }
         return html;
       };
@@ -163,11 +241,17 @@
     // The timeline markup with each older settled article swapped for its shell:
     // { html, shells } where shells (null when none) maps message id -> index data.
     function finish(html) {
-      if (records.length <= threshold || typeof html !== 'string') return { html, shells: null };
-      const shells = new Map();
+      if (typeof html !== 'string') return { html, shells: null };
+      const totalArticles = prebuiltShells.size + records.length;
+      if (totalArticles <= threshold) return { html, shells: prebuiltShells.size ? prebuiltShells : null };
+      if (prebuiltShells.size > 0 && records.length <= tailCount) {
+        return { html, shells: prebuiltShells };
+      }
+      const shells = new Map(prebuiltShells);
       const parts = [];
       let cursor = 0;
-      for (let index = 0; index < records.length - tailCount; index += 1) {
+      const limit = Math.max(0, records.length - tailCount);
+      for (let index = 0; index < limit; index += 1) {
         const shell = shellFor(records[index]);
         const at = shell && !shells.has(shell.messageId) ? html.indexOf(records[index].html, cursor) : -1;
         // An article the tree did not write as built: stop here, so a miss never rescans the timeline.
@@ -177,7 +261,7 @@
         cursor = at + records[index].html.length;
         shells.set(shell.messageId, shell.shell);
       }
-      if (!shells.size) return { html, shells: null };
+      if (parts.length === 0) return { html, shells: shells.size ? shells : null };
       parts.push(html.slice(cursor));
       return { html: parts.join(''), shells };
     }

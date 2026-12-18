@@ -1,40 +1,10 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(
-      require('./renderer-tool-shell-utils'),
-      require('./renderer-monitor-tool-utils'),
-      require('./renderer-error-recovery-utils'),
-      require('../inventory/codeblock'),
-      require('../inventory/badge'),
-      require('../inventory/action-button'),
-      require('./renderer-file-diff-view'),
-      require('./renderer-file-diff-bindings'),
-      require('./renderer-code-highlight')
-    );
+    module.exports = factory(require('./renderer-tool-shell-utils'), require('./renderer-monitor-tool-utils'), require('./renderer-error-recovery-utils'), require('../inventory/codeblock'), require('../inventory/badge'), require('../inventory/action-button'), require('./renderer-file-diff-view'), require('./renderer-file-diff-bindings'), require('./renderer-code-highlight'));
     return;
   }
-  root.rendererToolDetailBody = factory(
-    root.toolShellUtils || {},
-    root.rendererMonitorToolUtils || {},
-    root.rendererErrorRecoveryUtils || {},
-    root.inventoryCodeBlock || {},
-    root.inventoryBadge || null,
-    root.inventoryActionButton || null,
-    root.rendererFileDiffView || {},
-    root.rendererFileDiffBindings || {},
-    root.rendererCodeHighlight || {}
-  );
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (
-  toolShellUtils,
-  monitorToolUtils,
-  errorRecoveryUtils,
-  inventoryCodeBlock,
-  inventoryBadge,
-  inventoryActionButton,
-  fileDiffView,
-  fileDiffBindings,
-  codeHighlight
-) {
+  root.rendererToolDetailBody = factory(root.toolShellUtils || {}, root.rendererMonitorToolUtils || {}, root.rendererErrorRecoveryUtils || {}, root.inventoryCodeBlock || {}, root.inventoryBadge || null, root.inventoryActionButton || null, root.rendererFileDiffView || {}, root.rendererFileDiffBindings || {}, root.rendererCodeHighlight || {});
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (toolShellUtils, monitorToolUtils, errorRecoveryUtils, inventoryCodeBlock, inventoryBadge, inventoryActionButton, fileDiffView, fileDiffBindings, codeHighlight) {
   'use strict';
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
@@ -99,8 +69,8 @@
   function retireEvictedControls(copyId) {
     const doc = typeof globalThis !== 'undefined' ? globalThis.document : null;
     if (!doc || typeof doc.querySelectorAll !== 'function') return;
-    for (const control of doc.querySelectorAll('.tool-detail-copy-all[data-inv-copy-target]')) {
-      if (control.getAttribute('data-inv-copy-target') === copyId) control.hidden = true;
+    for (const control of doc.querySelectorAll('.tool-detail-copy-all[data-inv-copy-target], .tool-detail-copy-all[data-tool-detail-copy]')) {
+      if ((control.getAttribute('data-inv-copy-target') || control.getAttribute('data-tool-detail-copy')) === copyId) control.hidden = true;
     }
   }
 
@@ -183,19 +153,15 @@
 
     let renderUntrustedCompact = false;
     function copyButton(copyId, label, className) {
-      if (renderUntrustedCompact) return '';
       const normalizedLabel = String(label || 'Copy');
+      const cls = renderUntrustedCompact ? (className || 'tool-detail-copy') : `inv-codeblock-copy ${className || 'tool-detail-copy'}`;
+      const dataset = renderUntrustedCompact ? { 'tool-detail-copy': copyId } : { 'inv-copy-target': copyId };
+      const title = jt('chat.toolDetail.copyToClipboard', 'Copy to clipboard');
       if (typeof inventoryActionButton === 'function') {
-        return inventoryActionButton({
-          label: normalizedLabel,
-          ariaLabel: normalizedLabel,
-          title: jt('chat.toolDetail.copyToClipboard', 'Copy to clipboard'),
-          plain: true,
-          className: `inv-codeblock-copy ${className || 'tool-detail-copy'}`,
-          dataset: { 'inv-copy-target': copyId },
-        });
+        return inventoryActionButton({ label: normalizedLabel, ariaLabel: normalizedLabel, title, plain: true, className: cls, dataset });
       }
-      return `<span class="inv-codeblock-copy ${escapeHtml(className || 'tool-detail-copy')}" role="button" tabindex="0" data-inv-copy-target="${escapeHtml(copyId)}" aria-label="${escapeHtml(normalizedLabel)}" title="${escapeHtml(jt('chat.toolDetail.copyToClipboard', 'Copy to clipboard'))}">${escapeHtml(normalizedLabel)}</span>`;
+      const attr = renderUntrustedCompact ? `data-tool-detail-copy="${escapeHtml(copyId)}"` : `data-inv-copy-target="${escapeHtml(copyId)}"`;
+      return `<span class="${escapeHtml(cls)}" role="button" tabindex="0" ${attr} aria-label="${escapeHtml(normalizedLabel)}" title="${escapeHtml(title)}">${escapeHtml(normalizedLabel)}</span>`;
     }
 
     function actionButton(label, copyId) {
@@ -283,7 +249,7 @@
         ? ` data-tool-result-outcome="${escapeHtml(opts.resultOutcome)}"`
         : '';
       const footer = shouldClamp && (!capped || fullTextRegistered)
-        ? `<div class="tool-detail-more">${actionButton(moreLabel, copyId)}${capped && !renderUntrustedCompact ? `<span aria-hidden="true"> · </span>${copyButton(copyId, jt('chat.toolDetail.copyAll', 'Copy all ({size})', { size: formatBytes(utf8Bytes(raw)) }), 'tool-detail-copy-all')}` : ''}</div>`
+        ? `<div class="tool-detail-more">${actionButton(moreLabel, copyId)}${capped ? `<span aria-hidden="true"> · </span>${copyButton(copyId, jt('chat.toolDetail.copyAll', 'Copy all ({size})', { size: formatBytes(utf8Bytes(raw)) }), 'tool-detail-copy-all')}` : ''}</div>`
         : (capped
             ? '<div class="tool-detail-more tool-detail-limit-note">' + escapeHtml(jt('chat.toolDetail.previewOnlyLimit', 'Preview only · full payload exceeds the in-memory copy limit.')) + '</div>'
             : '');
@@ -333,7 +299,7 @@
       if (!grid) return '';
       const moreLabel = buildShowMoreLabel(fullLineCount, fullValueCharCount, previewCharCount);
       const footer = shouldClamp && (!hasCappedValue || fullTextRegistered)
-        ? `<div class="tool-detail-more">${actionButton(moreLabel, copyId)}${hasCappedValue && !renderUntrustedCompact ? `<span aria-hidden="true"> · </span>${copyButton(copyId, jt('chat.toolDetail.copyAll', 'Copy all ({size})', { size: formatBytes(utf8Bytes(fullText)) }), 'tool-detail-copy-all')}` : ''}</div>`
+        ? `<div class="tool-detail-more">${actionButton(moreLabel, copyId)}${hasCappedValue ? `<span aria-hidden="true"> · </span>${copyButton(copyId, jt('chat.toolDetail.copyAll', 'Copy all ({size})', { size: formatBytes(utf8Bytes(fullText)) }), 'tool-detail-copy-all')}` : ''}</div>`
         : (hasCappedValue
             ? '<div class="tool-detail-more tool-detail-limit-note">' + escapeHtml(jt('chat.toolDetail.previewOnlyLimit', 'Preview only · full payload exceeds the in-memory copy limit.')) + '</div>'
             : '');
@@ -593,7 +559,10 @@
       const metadata = model.metadata || {};
       const diffs = Array.isArray(metadata.diffs) && metadata.diffs.length ? metadata.diffs : [metadata.diff];
       const covered = diffs.every((diff) => diff && diff.truncated !== true && Array.isArray(diff.hunks) && diff.hunks.length > 0);
-      return rows ? `${inputSections(model, covered ? DIFF_COVERED_INPUT_KEYS : undefined)}<div class="file-diff-list">${rows}</div>` : '';
+      const sourceNote = model.untrustedCompact === true
+        ? `<div class="tool-call-output-meta">${escapeHtml(jt('team.turn.toolInputPreview', 'Tool input'))}</div>`
+        : '';
+      return rows ? `${inputSections(model, covered ? DIFF_COVERED_INPUT_KEYS : undefined)}${sourceNote}<div class="file-diff-list">${rows}</div>` : '';
     }
 
     // Script tool card (row 34 S5): Changed files follow the output and any error.
@@ -725,6 +694,28 @@
     return true;
   }
 
+  function copyDetailSection(control) {
+    if (!control || typeof control.closest !== 'function') return Promise.resolve(false);
+    const section = control.closest('[data-tool-detail-section]');
+    const copyId = String(control.dataset?.toolDetailCopy || '').trim();
+    const resolved = copyId ? getFullText(copyId) : null;
+    const codeEl = section && (section.querySelector('code') || section.querySelector('.tool-kv-grid'));
+    const text = resolved != null ? resolved : (codeEl ? String(codeEl.textContent || '') : '');
+    if (!text) return Promise.resolve(false);
+    const win = control.ownerDocument?.defaultView || (typeof window !== 'undefined' ? window : null);
+    const clip = win?.jennyShell?.clipboard || win?.navigator?.clipboard;
+    if (!clip || typeof clip.writeText !== 'function') return Promise.resolve(false);
+    const orig = control.dataset.origLabel || control.textContent;
+    if (!control.dataset.origLabel) control.dataset.origLabel = orig;
+    return Promise.resolve().then(() => clip.writeText(text)).then(() => {
+      control.textContent = jt('common.copied', 'Copied');
+      control.setAttribute('data-copy-status', 'copied');
+      if (control.__copyResetTimer) win.clearTimeout(control.__copyResetTimer);
+      control.__copyResetTimer = win.setTimeout(() => { control.textContent = control.dataset.origLabel || orig; control.removeAttribute('data-copy-status'); control.__copyResetTimer = null; }, 1500);
+      return true;
+    }, () => false);
+  }
+
   // ---- Row 215 (owner pick D3 A): a scheduled-check tool row opens to plain words ----
   // `schedule_change` and `schedule_list` answer the model with JSON (ids, a cadence object, ISO times). The
   // row shows the same facts in the Daybook's own words (the agenda module's label helpers): the name, when
@@ -815,13 +806,7 @@
   }
 
   return {
-    TOOL_DETAIL_PREVIEW_MAX_CHARS,
-    sanitizeConfig,
-    buildScheduleBodyMarkup,
-    createToolDetailBody,
-    buildDetailBodyMarkup,
-    registerFullText,
-    getFullText,
-    toggleDetailClamp,
+    TOOL_DETAIL_PREVIEW_MAX_CHARS, sanitizeConfig, buildScheduleBodyMarkup, createToolDetailBody,
+    buildDetailBodyMarkup, registerFullText, getFullText, toggleDetailClamp, copyDetailSection,
   };
 });

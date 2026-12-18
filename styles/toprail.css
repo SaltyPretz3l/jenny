@@ -126,9 +126,9 @@
   flex: none;
   min-width: 18px;
   padding: 0 var(--space-2);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-xs);
   background: var(--accent);
-  color: var(--bg-base);
+  color: var(--widget-button-primary-color);
   font-size: var(--font-size-caption);
   font-weight: 600;
   line-height: 18px;

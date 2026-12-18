@@ -1,8 +1,16 @@
 {
   "version": 1,
-  "directory_names": [".ssh", ".aws", ".kube", ".docker", ".gnupg"],
+  "directory_names": [".ssh", ".aws", ".kube", ".docker", ".gnupg", ".codex"],
   "profile_directory_names": [".config"],
-  "exact_names": [".env", ".netrc", ".pgpass", ".npmrc", ".pypirc", "credentials", "cookies.sqlite", "login data"],
-  "basename_globs": [".env*", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", "*.pem", "*.key", "*.p12", "*.pfx", "*.kdbx"],
-  "broad_basename_globs": ["*credentials*", "*secret*"]
+  "exact_names": [
+    ".env", ".netrc", ".pgpass", ".npmrc", ".pypirc", "credentials", "cookies.sqlite", "login data",
+    ".git-credentials", ".htpasswd", ".dockercfg", ".s3cfg", "kubeconfig", "terraform.tfstate"
+  ],
+  "allowed_exact_names": [".env.example", ".env.sample", ".env.template"],
+  "basename_globs": [
+    ".env*", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
+    "*.pem", "*.key", "*.p12", "*.pfx", "*.kdbx",
+    "*.jks", "*.keystore", "*.ppk", "*.ovpn"
+  ],
+  "broad_basename_globs": ["*credentials*", "*secret*", "auth.json", "cookies"]
 }

@@ -188,9 +188,13 @@
     return html;
   }
 
-  function turnOnConfirm(vm, data, host, hosted) {
+  function hasNetwork(vm, host) {
+    return Boolean(host && host.deployed && host.key === 'ok' && host.direct_port && (vm.stoppedHere || (vm.hosted && vm.hosted.owner)));
+  }
+
+  function turnOnSpec(vm, data, host, ctx, m) {
     const team = host.team_name || '';
-    const others = othersText(data, hosted);
+    const others = othersText(data, vm.hosted && vm.hosted.team);
     const items = [jt('settings.team.net.onPort', 'Jenny asks your router to open one port (UDP {port}) for this team, and closes it when you turn this off.', { port: host.direct_port }),
       jt('settings.team.net.onAnyone', 'Anyone on the internet can then try to connect. Only people you invited get in.'),
       jt('settings.team.net.onLearn', 'Members and anyone holding an invite learn this network’s public address.'),
@@ -203,10 +207,18 @@
     // Layout D6: two sentences, the six facts behind "What this changes" (closed until pressed; reset when the confirm closes).
     const facts = '<details class="team-net-fold team-net-changes"' + (ui.changes ? ' open' : '') + '><summary id="teamNetChanges" data-team-net-changes aria-expanded="' + ui.changes + '">'
       + escapeHtml(jt('settings.team.net.onChanges', 'What this changes')) + '</summary>' + (ui.changes ? '<ul>' + items.map((t) => '<li>' + escapeHtml(t) + '</li>').join('') + '</ul>' : '') + '</details>';
-    return '<div class="team-set-confirm" role="group" aria-label="' + escapeHtml(label) + '"><p>' + escapeHtml(jt('settings.team.net.onAsk', 'Let people join {team} over the internet?', { team }))
-      + '</p>' + line(jt('settings.team.net.onSummaryPort', 'Jenny asks your router to open one port for this team, and the server restarts now.'))
-      + line(jt('settings.team.net.onSummaryWho', 'Only people you invited get in. They, and anyone holding an invite, learn this network’s public address.')) + facts + '<div class="team-set-inline">'
-      + view.button(vm, 'net-on', label, { variant: 'primary', busyKey: 'net-save' }) + view.button(vm, 'confirm-cancel', jt('settings.team.cancel', 'Cancel')) + '</div></div>';
+    return {
+      key: 'net-on',
+      tone: 'default',
+      title: jt('settings.team.net.onAsk', 'Let people join {team} over the internet?', { team }),
+      bodyHtml: line(jt('settings.team.net.onSummaryPort', 'Jenny asks your router to open one port for this team, and the server restarts now.'))
+        + line(jt('settings.team.net.onSummaryWho', 'Only people you invited get in. They, and anyone holding an invite, learn this network’s public address.')) + facts,
+      actions: [m.cancel(), m.action('net-on', label, { variant: 'primary', busyKey: 'net-save' })],
+      initialFocus: 'cancel',
+      onAction: (id) => { if (id === 'net-on') { void save(ctx, { enabled: true }); return true; } },
+      onClose: () => { ui.changes = false; ctx.cancelConfirm(); },
+      restoreFocus: m.focusAny(['#teamNet', '#teamGroup-network']),
+    };
   }
 
   function codeKey(host) { const i = host.internet; return JSON.stringify([host.direct_port, i ? [i.public_address, i.relay_url] : null]); }
@@ -215,16 +227,9 @@
     const stopped = host.state !== 'running';
     const help = jt('settings.team.net.codeHelp', 'Helps a member’s Jenny find this PC again after its address changes. It holds no secret.')
       + (stopped ? ' ' + jt('settings.team.net.codeWhileRuns', 'Available while the server runs.') : '');
-    if (ui.code && ui.codeFor !== codeKey(host)) ui.code = ''; // the code was made for other addresses
-    const code = ui.code && !stopped ? ui.code : '';
-    let html = view.fieldRow('teamNetCodeRow', jt('settings.team.net.code', 'Reconnect code'), help,
-      code ? '' : view.button(vm, 'net-code', jt('settings.team.net.showCode', 'Show code'), { disabled: stopped }));
-    if (code) {
-      html += '<div class="team-set-code"><code>' + escapeHtml(code) + '</code>'
-        + view.button(vm, 'net-code-copy', ui.copied ? jt('common.copied', 'Copied') : jt('settings.team.code.copy', 'Copy'), { variant: 'primary' })
-        + '<p class="team-set-code__note">' + escapeHtml(jt('settings.team.net.codeNote', 'Send it to a member whose Jenny cannot find this PC. They enter it in Settings, Team, on the team’s row.')) + '</p></div>';
-    }
-    return html;
+    if (ui.code && (stopped || ui.codeFor !== codeKey(host))) ui.code = ''; // the code was made for other addresses or a prior run
+    return view.fieldRow('teamNetCodeRow', jt('settings.team.net.code', 'Reconnect code'), help,
+      view.button(vm, 'net-code', jt('settings.team.net.showCode', 'Show code'), { disabled: stopped }));
   }
 
   // ---------------------------------------------- the pool context length (row 201, OD-5)
@@ -267,19 +272,13 @@
     if (!host || !host.deployed || host.key !== 'ok' || !host.direct_port) return '';
     const on = Boolean(host.internet);
     const busy = vm.isBusy('net-save');
-    const asking = vm.confirm === 'net-on' || vm.confirm === 'net-off';
     if (vm.confirm !== 'net-on') ui.changes = false;
     const toggle = inv().toggleSwitch({ id: 'teamNet', domId: 'teamNet', bare: true, labelledBy: 'teamNetTitle', describedBy: 'teamNetHelp',
-      checked: asking ? vm.confirm === 'net-on' : on, disabled: busy || vm.forceLocal === true, ...(vm.forceLocal === true ? { tooltip: words.forceLocalText() } : {}) });
+      checked: on, disabled: busy || vm.forceLocal === true, ...(vm.forceLocal === true ? { tooltip: words.forceLocalText() } : {}) });
     let html = inv().settingsField({ id: 'teamNetRow', variant: 'row', titleId: 'teamNetTitle', helpId: 'teamNetHelp', controlHtml: toggle,
       label: jt('settings.team.net.switch', 'Let people join over the internet'),
       help: on ? jt('settings.team.net.onHelp', 'Only people you invited get in. Members and anyone holding an invite learn this network’s public address.')
         : jt('settings.team.net.offHelp', 'Only people on this network can join.') });
-    if (vm.confirm === 'net-on' && !on) html += turnOnConfirm(vm, data, host, hosted);
-    if (vm.confirm === 'net-off' && on) {
-      html += view.confirmBlock(vm, jt('settings.team.net.offAsk', 'Turn off internet joining? Members outside this network are cut off and cannot reconnect until you turn it on again. Jenny closes the router port. The server restarts now, so everyone is disconnected for a moment.'),
-        'net-off', jt('settings.team.net.turnOff', 'Turn off'), { variant: 'secondary', busyKey: 'net-save' });
-    }
     if (on) html += onBody(vm, host, busy);
     html += codeRow(vm, host);
     if (!poolInGpus(vm, data, hosted)) html += poolRowHtml(vm, data, 'network');
@@ -318,13 +317,64 @@
     return {};
   }
 
-  function codeEntry(vm, team) {
-    const ids = { teamId: team.team_id };
-    return '<div class="team-set-confirm" role="group" aria-label="' + escapeHtml(jt('settings.team.member.enterCode', 'Enter reconnect code')) + '"><p>'
-      + escapeHtml(jt('settings.team.member.paste', 'Paste the reconnect code the owner sent you.')) + '</p><div class="team-set-inline">'
-      + input({ id: 'teamReconnectInput', value: '', ariaLabel: jt('settings.team.net.code', 'Reconnect code'), maxLength: 512, dataset: SECRET })
-      + view.button(vm, 'reconnect', jt('settings.team.member.reconnect', 'Reconnect'), { variant: 'primary', ids, busyKey: 'reconnect:' + team.team_id })
-      + view.button(vm, 'confirm-cancel', jt('settings.team.cancel', 'Cancel')) + '</div>' + view.note(vm.errors['reconnect:' + team.team_id]) + '</div>';
+  function confirmSpec(vm, data, ctx, m) {
+    const host = data.host;
+    if (vm.confirm !== 'net-on') ui.changes = false;
+    if (vm.confirm === 'net-on' && hasNetwork(vm, host) && !host.internet && vm.forceLocal !== true) {
+      return turnOnSpec(vm, data, host, ctx, m);
+    }
+    if (vm.confirm === 'net-off' && hasNetwork(vm, host) && Boolean(host.internet) && vm.forceLocal !== true) {
+      return {
+        key: 'net-off',
+        tone: 'default',
+        title: jt('settings.team.net.offTitle', 'Turn off internet joining?'),
+        summary: jt('settings.team.net.offAsk', 'Turn off internet joining? Members outside this network are cut off and cannot reconnect until you turn it on again. Jenny closes the router port. The server restarts now, so everyone is disconnected for a moment.'),
+        actions: [m.cancel(), m.action('net-off', jt('settings.team.net.turnOff', 'Turn off'), { variant: 'secondary', busyKey: 'net-save' })],
+        initialFocus: 'cancel',
+        onAction: (id) => { if (id === 'net-off') { void save(ctx, { enabled: false }); return true; } },
+        restoreFocus: m.focusAny(['#teamNet', '#teamGroup-network']),
+      };
+    }
+    if ((vm.confirm || '').startsWith('code:')) {
+      const teamId = vm.confirm.slice('code:'.length);
+      const team = (vm.joined || []).find((item) => item.team_id === teamId && memberRow(item).code === true);
+      if (!team) return null;
+      return {
+        key: 'code:' + team.team_id,
+        tone: 'default',
+        title: jt('settings.team.member.enterCode', 'Enter reconnect code'),
+        summary: jt('settings.team.member.paste', 'Paste the reconnect code the owner sent you.'),
+        bodyHtml: '<div class="team-modal-form">'
+          + input({ id: 'teamReconnectInput', value: '', ariaLabel: jt('settings.team.net.code', 'Reconnect code'), maxLength: 512, dataset: SECRET })
+          + '</div>' + view.note(vm.errors['reconnect:' + team.team_id]),
+        actions: [m.cancel(), m.action('reconnect', jt('settings.team.member.reconnect', 'Reconnect'), { variant: 'primary', busyKey: 'reconnect:' + team.team_id })],
+        initialFocus: 'field',
+        submitAction: 'reconnect',
+        onAction: (id) => { if (id === 'reconnect') { void reconnect(ctx, team.team_id); return true; } },
+        restoreFocus: m.focusAny(['[data-team-action="enter-code"][data-team-id="' + m.escAttr(team.team_id) + '"]', '[data-team-joined] button', '#teamGroup-joined']),
+      };
+    }
+    return null;
+  }
+
+  function codeModalSpec(vm, data, ctx, m) {
+    const host = data.host;
+    if (!ui.code) return null;
+    if (!hasNetwork(vm, host) || host.state !== 'running' || ui.codeFor !== codeKey(host)) {
+      ui.code = '';
+      return null;
+    }
+    return {
+      key: 'net-code',
+      title: jt('settings.team.net.code', 'Reconnect code'),
+      bodyHtml: '<div class="team-set-code"><code>' + escapeHtml(ui.code) + '</code>'
+        + view.button(vm, 'net-code-copy', ui.copied ? jt('common.copied', 'Copied') : jt('settings.team.code.copy', 'Copy'), { variant: 'primary' })
+        + '<p class="team-set-code__note">' + escapeHtml(jt('settings.team.net.codeNote', 'Send it to a member whose Jenny cannot find this PC. They enter it in Settings, Team, on the team’s row.')) + '</p></div>',
+      actions: [m.close()],
+      initialFocus: 'copy',
+      onClose: () => { ui.code = ''; ui.copied = false; clearTimeout(copyTimer); copyTimer = null; ctx.render(); },
+      restoreFocus: m.focusAny(['[data-team-action="net-code"]', '#teamGroup-network']),
+    };
   }
 
   // ------------------------------------------------------------- actions
@@ -420,14 +470,18 @@
     }
     if (target.closest && target.closest('[data-team-net-changes]')) {
       event.preventDefault();
+      const details = target.closest('details');
       ui.changes = !ui.changes;
-      ctx.render(true);
+      if (details) details.open = ui.changes;
+      ctx.render();
       return true;
     }
     const sw = target.closest && target.closest('#teamNet');
     const host = ctx.data().host;
     if (sw && host) {
-      if (!sw.disabled) { ctx.setConfirm(ctx.confirm().startsWith('net-') ? '' : (host.internet ? 'net-off' : 'net-on')); ctx.render(true); }
+      if (!sw.disabled) ctx.setConfirm(ctx.confirm().startsWith('net-') ? '' : (host.internet ? 'net-off' : 'net-on'));
+      if (typeof event.stopPropagation === 'function') event.stopPropagation();
+      ctx.render(true);
       return true;
     }
     const button = target.closest && target.closest('[data-team-action]');
@@ -474,5 +528,5 @@
     ui = fresh();
   }
 
-  return { networkGroup, poolRowHtml, inviteLine, memberRow, codeEntry, onClick, onInput, reset, _pathOf: pathOf };
+  return { networkGroup, poolRowHtml, inviteLine, memberRow, confirmSpec, codeModalSpec, onClick, onInput, reset, _pathOf: pathOf };
 });

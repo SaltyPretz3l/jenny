@@ -570,3 +570,11 @@ test('remounting after unmount requests a queued diff again instead of waiting f
   const requested = new Set(h.calls.diff.map((request) => request.path));
   assert.ok(requested.has('src/f5.js'), 'a diff that was still queued at unmount is requested after the remount');
 });
+
+test('a deleted working-tree file omits the invalid Open in Workspace button', async () => {
+  const h = harness({ listChanges: () => listing([{ path: 'src/gone.js', orig_path: null, change: 'deleted', binary: false, additions: 0, deletions: 4 }]) });
+  await flush();
+  const row = h.row('src/gone.js');
+  assert.ok(row, 'deleted file row renders');
+  assert.equal(row.querySelector('[data-changes-wt-open]'), null, 'removed file offers no invalid Open action');
+});

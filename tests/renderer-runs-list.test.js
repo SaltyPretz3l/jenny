@@ -66,17 +66,15 @@ function harness({ jobs = [], items = [], messages = [], openHelper = async () =
 
 const FEED = { jobs: [server('aaaaaaaaaaaa'), job('bbbbbbbbbbbb', 'running', { startedAtMs: NOW - 20_000 })], messages: withHelpers(helperStep()) };
 
-test('Runs: a server, a command and a helper are one list, in that order, and Helpers leaves only the helper', async () => {
+test('Runs: a server and a command are one list, in that order, and Helpers stay out of Runs', async () => {
   const h = harness(FEED);
   await h.panel.open({ sessionId: 's1' });
-  assert.deepEqual(h.ids().map((id) => id.split(':')[0]), ['job', 'job', 'helper']);
-  assert.deepEqual(h.ids().slice(0, 2), ['job:aaaaaaaaaaaa', 'job:bbbbbbbbbbbb']);
-  const row = h.$('[data-bgt-open^="helper:"]');
-  assert.equal(row.querySelector('.session-rail-ellip').textContent, 'Helper: Scan the docs');
-  assert.match(row.querySelector('.status-dot').className, /status-dot--active session-rail-dot-pulse/, 'running dot while it runs');
-  assert.equal(row.querySelector('.session-rail-meta').textContent, 'Running', 'its short status is the second signal');
-  h.$('[data-value="helpers"]').click();
-  assert.deepEqual(h.ids().map((id) => id.split(':')[0]), ['helper']);
+  assert.deepEqual(h.ids(), ['job:aaaaaaaaaaaa', 'job:bbbbbbbbbbbb']);
+  assert.equal(h.$('[data-bgt-open^="helper:"]'), null, 'helpers live in the dedicated Helpers panel');
+  h.$('[data-value="servers"]').click();
+  assert.deepEqual(h.ids(), ['job:aaaaaaaaaaaa']);
+  h.$('[data-value="commands"]').click();
+  assert.deepEqual(h.ids(), ['job:aaaaaaaaaaaa', 'job:bbbbbbbbbbbb']);
   h.close();
 });
 
@@ -84,43 +82,34 @@ test('Runs: the filter options, Tests only with a test run, linked chats under A
   const none = harness({ jobs: [], items: [chatItem('kid', 'running')] });
   await none.panel.open({ sessionId: 's1' });
   const options = () => [...none.panelEl.querySelectorAll('[data-action="bgt-filter"] [data-value]')].map((node) => node.getAttribute('data-value'));
-  assert.deepEqual(options(), ['all', 'servers', 'commands', 'helpers'], 'no Tests option without a test run');
+  assert.deepEqual(options(), ['all', 'servers', 'commands'], 'no Tests option without a test run');
   assert.deepEqual(none.ids(), ['chat:kid']);
-  none.$('[data-value="helpers"]').click();
-  assert.equal(none.$('.background-tasks-empty').textContent, 'No helpers yet. Jenny starts one when a job is big enough to split.');
   none.$('[data-value="commands"]').click();
   assert.deepEqual(none.ids(), [], 'a linked chat is not a command');
   none.close();
 
   const tests = harness({ items: [testItem('t1', 'running')] });
   await tests.panel.open({ sessionId: 's1' });
-  assert.deepEqual([...tests.panelEl.querySelectorAll('[data-action="bgt-filter"] [data-value]')].map((node) => node.getAttribute('data-value')), ['all', 'servers', 'commands', 'helpers', 'tests']);
+  assert.deepEqual([...tests.panelEl.querySelectorAll('[data-action="bgt-filter"] [data-value]')].map((node) => node.getAttribute('data-value')), ['all', 'servers', 'commands', 'tests']);
   tests.$('[data-value="tests"]').click();
   assert.deepEqual(tests.ids(), ['test:t1']);
   assert.equal(tests.$('[data-bgt-open="test:t1"] .session-rail-ellip').textContent, 'Test run');
   tests.close();
 });
 
-test('Runs: runningCount() and runningRows() cover every kind, are readable while closed, and tell the module that listens', async () => {
+test('Runs: runningCount() and runningRows() cover servers, commands and linked chats, are readable while closed, and tell the module that listens', async () => {
   const signals = [];
   const h = harness({ ...FEED, items: [chatItem('kid', 'running')], signals });
   await flush();
   assert.equal(h.panel.isOpen(), false);
-  assert.deepEqual(h.panel.runningRows().map((row) => [row.kind, row.canStop]), [['server', true], ['command', true], ['helper', false]], 'jobs and helpers are held without opening');
-  assert.equal(h.panel.runningCount(), 3);
+  assert.deepEqual(h.panel.runningRows().map((row) => [row.kind, row.canStop]), [['server', true], ['command', true]], 'jobs are held without opening; helpers are owned by the Helpers rail');
+  assert.equal(h.panel.runningCount(), 2);
   assert.deepEqual(Object.keys(h.panel.runningRows()[0]).sort(), ['canStop', 'detail', 'id', 'kind', 'label', 'startedAt']);
-  const helper = h.panel.runningRows()[2];
-  assert.equal(helper.label, 'Helper: Scan the docs');
-  assert.equal(helper.startedAt, NOW - 40_000);
   signals.length = 0;
   h.push([FEED.jobs[0]]);
-  assert.deepEqual(signals.at(-1), [2, ['job:aaaaaaaaaaaa', 'helper:call-1:task-1']], 'a push while closed is announced');
-  h.set({ messages: withHelpers(helperStep({ status: 'completed', childTerminal: true })) });
-  h.panel.refreshHelpers();
-  assert.equal(h.panel.runningCount(), 1);
-  assert.deepEqual(signals.at(-1), [1, ['job:aaaaaaaaaaaa']]);
+  assert.deepEqual(signals.at(-1), [1, ['job:aaaaaaaaaaaa']], 'a push while closed is announced');
   const before = signals.length;
-  h.panel.refreshHelpers();
+  h.push([FEED.jobs[0]]);
   assert.equal(signals.length, before, 'no change, no signal');
   await h.panel.open({ sessionId: 's1' });
   assert.equal(h.panel.runningCount(), 2, 'the linked chat counts once its summary is read');
@@ -129,21 +118,6 @@ test('Runs: runningCount() and runningRows() cover every kind, are readable whil
   assert.equal(h.panel.runningCount(), 0, 'unbound: nothing');
   assert.deepEqual(h.panel.runningRows(), []);
   h.close();
-});
-
-test('Runs: a helper row opens that helper through the monitor; an unreachable one stays on the list', async () => {
-  const h = harness(FEED);
-  await h.panel.open({ sessionId: 's1' });
-  h.$('[data-bgt-open="helper:call-1:task-1"]').click();
-  await flush();
-  assert.deepEqual(h.calls.openHelper.map(({ sessionId, key, childKey }) => [sessionId, key, childKey]), [['s1', 'call-1', 'task-1']]);
-  h.close();
-  const refused = harness({ ...FEED, openHelper: async () => false });
-  await refused.panel.open({ sessionId: 's1' });
-  refused.$('[data-bgt-open="helper:call-1:task-1"]').click();
-  await flush();
-  assert.ok(refused.$('.background-tasks-list'), 'still on the list');
-  refused.close();
 });
 
 test('Runs: openRun(id) opens the tab on that run, and open() with focusTaskId lands on its row whatever the filter was', async () => {
@@ -155,36 +129,26 @@ test('Runs: openRun(id) opens the tab on that run, and open() with focusTaskId l
   assert.match(h.panel.titleHtml(), /Background tasks/, 'the header stays the panes own header');
   await h.panel.open({ sessionId: 's1' });
   h.$('[data-value="servers"]').click();
-  await h.panel.open({ sessionId: 's1', focusTaskId: 'helper:call-1:task-1' });
+  await h.panel.open({ sessionId: 's1', focusTaskId: 'job:bbbbbbbbbbbb' });
   assert.equal(h.$('[aria-checked="true"]').textContent, 'All', 'the filter that hides the row is dropped');
-  assert.equal(h.doc.activeElement, h.$('[data-bgt-open="helper:call-1:task-1"]'));
+  assert.equal(h.doc.activeElement, h.$('[data-bgt-open="job:bbbbbbbbbbbb"]'));
   h.close();
 });
 
-test('Runs: a finished helper sits in the fold with its status, is not cleared by Clear, and a failed one has the error dot', async () => {
+test('Runs: a finished job sits in the fold with its status, and helpers do not enter the fold', async () => {
   const h = harness({ jobs: [job('dddddddddddd', 'completed', { exitCode: 0, endedAtMs: NOW - 60_000 })],
     messages: withHelpers(helperStep({ status: 'completed', childTerminal: true }), helperStep({ childTaskId: 'task-2', childLabel: 'Check links', status: 'failed', childTerminal: true })) });
   await h.panel.open({ sessionId: 's1' });
   assert.equal(h.$('.session-rail-divider-text').textContent, 'Finished');
-  assert.equal(h.$('.background-tasks-group-count').textContent, '3');
-  assert.equal(h.$('[data-bgt-open="helper:call-1:task-1"] .session-rail-meta').textContent, 'Completed');
-  assert.match(h.$('[data-bgt-open="helper:call-1:task-2"] .status-dot').className, /status-dot--error/);
-  assert.equal(h.$('[data-bgt-open="helper:call-1:task-1"] .status-dot'), null);
+  assert.equal(h.$('.background-tasks-group-count').textContent, '1');
+  assert.equal(h.$('[data-bgt-open^="helper:"]'), null);
   assert.equal(h.panel.runningCount(), 0);
   h.close();
 });
 
-test('Runs: helper names are text, never markup', async () => {
-  const h = harness({ messages: withHelpers(helperStep({ childLabel: '<img src=x onerror=alert(1)>' })) });
-  await h.panel.open({ sessionId: 's1' });
-  assert.equal(h.$('[data-bgt-open^="helper:"] img'), null);
-  assert.ok(h.panelEl.textContent.includes('Helper: <img src=x onerror=alert(1)>'));
-  h.close();
-});
-
-test('render: buildTasks puts helpers beside commands and leaves a message-less chat alone', () => {
+test('render: buildTasks excludes helpers and leaves a message-less chat alone', () => {
   const tasks = rr.buildTasks({ jobs: [job('aaaaaaaaaaaa', 'running')], sessionId: 's1', helpers: [{ id: 'helper:c:k', delegationKey: 'c', childKey: 'k', label: 'x', live: true, failed: false, statusLabel: 'Running', startedAtMs: NOW - 1, endedAtMs: 0 }] });
-  assert.deepEqual(tasks.map((task) => task.kind), ['helper', 'command']);
+  assert.deepEqual(tasks.map((task) => task.kind), ['command']);
   assert.deepEqual(rr.buildTasks({ jobs: [], sessionId: 's1' }), []);
 });
 
@@ -226,7 +190,7 @@ test('Runs: a live row says its state in words, has no Stop, shows under All onl
   assert.match(row.querySelector('.status-dot').className, /status-dot--active/);
   assert.equal(h.$('[data-bgt-stop]'), null, 'no Stop button for the live run');
   assert.equal(row.disabled, false);
-  for (const value of ['servers', 'commands', 'helpers']) {
+  for (const value of ['servers', 'commands']) {
     h.$(`[data-value="${value}"]`).click();
     assert.equal(h.$('[data-bgt-open="live:p1"]'), null, `${value} does not list it`);
   }

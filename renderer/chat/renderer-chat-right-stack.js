@@ -47,7 +47,7 @@
     live: 'live-view',
     terminal: 'terminal',
     background_tasks: 'runs',
-    subagents: 'runs',
+    subagents: 'helpers',
   });
 
   // Wave 4: each other room's stack by its view name ('ide', 'board'); the side panel asks for the one on screen.
@@ -312,6 +312,7 @@
       artifacts: () => jt('chat.workbench.view.artifacts', 'Artifacts'),
       project: () => jt('chat.workbench.view.project', 'Project'),
       runs: () => jt('chat.workbench.view.runs', 'Runs'),
+      helpers: () => jt('chat.workbench.view.helpers', 'Helpers'),
     };
     function views() {
       const out = {};

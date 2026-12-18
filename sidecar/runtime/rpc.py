@@ -475,7 +475,9 @@ AUXILIARY_FAMILY_BY_METHOD: dict[str, str] = {
 }
 DEFAULT_MAX_WORKERS_BY_FAMILY: dict[str, int] = {
     "context_preview": 2,
-    "models": 2,
+    # listModels() fans out up to 3 concurrent engine reads (primary + ollama + chatgpt),
+    # plus occasional concurrent UI/tool catalog reads.
+    "models": 4,
     "resident": 2,
     # Must stay >= OLLAMA_SOURCE_BATCH in services/main/llama-server-ipc-handlers.js.
     "blob": 4,

@@ -115,7 +115,7 @@ test('Copy to a team project: the copy menu and the "Copied to" toast with every
   const copy = teamBoard(7, 'Mine');
   const m = await mounted(t, { ownBoard: true, answers: { projectList: () => listOf(), boardImport: { ok: true, board: K.row(copy), pictures: [] } } });
   for (const [i] of VALUES.entries()) {
-    m.q('[data-board-id] [data-board-action="export"]').click();
+    m.q('[data-board-id] [data-board-action="menu"]').click();
     await K.tick();
     items(m).find((el) => el.textContent.trim() === 'Copy to a team project…').click();
     await K.tick();
@@ -193,6 +193,8 @@ const memberMount = async (t) => {
   const board = authored(VALUES.length);
   const m = await mounted(t, { boards: [board], answers: { members: roster(), boardOpen: K.opened(board, { viewers: [DOT], cursors: [], locks: [] }) } });
   await K.pickTeam(m);
+  await m.page.openBoard(board.id);
+  await K.tick();
   assert.equal(m.captured.part.openChat(), true);
   await K.tick();
   return m;
@@ -298,6 +300,8 @@ test('a member, project, board, card or conversation id named like a property of
   assert.ok(items(m).length >= 3, 'the menu is drawn with such project ids');
   hide(m);
   await K.pickTeam(m);
+  await m.page.openBoard(board.id);
+  await K.tick();
   assert.equal(m.captured.part.openChat(), true);
   await K.tick();
   K.pushPresence(m, { viewers: [DOT, ...KEYS], cursors: KEYS.map((key, i) => ({ member_id: key, x: i, y: i, selected: [] })), locks: KEYS.map((key) => ({ card_id: key, member_id: key })) });
@@ -423,7 +427,7 @@ test('answers from the host that are not what was asked for become the file\'s o
   // Through the page: New board with a shape draws the page's sentence in a toast.
   for (const shape of SHAPES.slice(0, 14)) {
     m.bridge.answers.boardCreate = shape;
-    m.q('[data-board-action="new"]').click();
+    m.q('[data-board-action="new"], [data-wb-action="view:new-board"]').click();
     await K.tick();
   }
   m.toasts.forEach((toast) => { assert.ok(String(toast.message).length <= 300); });

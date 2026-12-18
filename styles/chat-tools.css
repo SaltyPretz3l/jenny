@@ -178,12 +178,6 @@
 /* ── Tool approval block ── */
 
 .tool-approval-block {
-  --tool-approval-button-min-height: 36px;
-  --tool-approval-button-transition:
-    transform var(--motion-duration-fast) var(--motion-ease-standard),
-    background-color var(--motion-duration-fast) var(--motion-ease-standard),
-    border-color var(--motion-duration-fast) var(--motion-ease-standard),
-    color var(--motion-duration-fast) var(--motion-ease-standard);
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -314,35 +308,6 @@
 .tool-deny-btn {
   flex: 0 1 auto;
   min-width: 0;
-  min-height: var(--tool-approval-button-min-height);
-  padding: var(--space-2) var(--space-8);
-  border-radius: var(--tl-radius-chip);
-  border: 1px solid var(--tool-approval-button-border);
-  background: var(--tool-approval-button-bg);
-  color: var(--tool-approval-button-color);
-  font-size: var(--tl-font-detail);
-  font-weight: var(--tl-weight-label);
-  cursor: pointer;
-  transition: var(--tool-approval-button-transition);
-}
-
-.tool-approve-btn {
-  --tool-approval-button-border: var(--widget-approve-border);
-  --tool-approval-button-bg: var(--widget-approve-bg);
-  --tool-approval-button-color: var(--widget-approve-color);
-  --tool-approval-button-hover-border: var(--widget-approve-hover-border);
-  --tool-approval-button-hover-bg: var(--widget-approve-bg);
-  --tool-approval-button-hover-color: var(--widget-approve-color);
-}
-
-/* The persistent choice sits between the two one-off ones and is drawn
-   quieter: an outline, filling in only on hover, so the reflex click lands
-   on "Allow once". */
-.tool-approve-always-btn,
-.tool-approve-btn--quiet {
-  --tool-approval-button-bg: transparent;
-  --tool-approval-button-color: var(--text-secondary);
-  --tool-approval-button-border: color-mix(in srgb, var(--widget-approve-border) 60%, transparent);
 }
 
 /* The Team approval card (row 123 layout D1): one Allow with a caret beside it, a split button. */
@@ -357,13 +322,11 @@
 }
 
 .tool-approve-split > .tool-approve-caret {
-  display: inline-flex;
-  align-items: center;
+  --btn-padding-inline: var(--space-3);
   margin-inline-start: -1px;
-  padding-inline: var(--space-3);
   border-start-start-radius: 0;
   border-end-start-radius: 0;
-  border-inline-start-color: color-mix(in srgb, var(--widget-approve-color) 28%, var(--widget-approve-border));
+  border-inline-start-color: color-mix(in srgb, var(--btn-color) 28%, var(--btn-border));
 }
 
 .tool-approve-caret svg {
@@ -377,35 +340,6 @@
 }
 
 .tool-approve-caret[aria-expanded="true"] svg { rotate: 180deg; }
-
-.tool-deny-btn {
-  --tool-approval-button-border: var(--widget-deny-border);
-  --tool-approval-button-bg: var(--widget-deny-bg);
-  --tool-approval-button-color: var(--widget-deny-color);
-  --tool-approval-button-hover-border: var(--widget-deny-hover-border);
-  --tool-approval-button-hover-bg: var(--widget-deny-hover-bg);
-  --tool-approval-button-hover-color: var(--text-bright);
-}
-
-.tool-approve-btn:hover,
-.tool-deny-btn:hover {
-  transform: translateY(-1px);
-  background: var(--tool-approval-button-hover-bg);
-  border-color: var(--tool-approval-button-hover-border);
-  color: var(--tool-approval-button-hover-color);
-}
-
-.tool-approve-btn:focus-visible,
-.tool-deny-btn:focus-visible {
-  outline: 2px solid var(--focus-outline);
-  outline-offset: 2px;
-  border-color: var(--tool-approval-button-hover-border);
-}
-
-.tool-approve-btn:active,
-.tool-deny-btn:active {
-  transform: translateY(0);
-}
 
 .interactive-recap-block {
   width: min(100%, var(--chat-card-max-width));
@@ -677,8 +611,6 @@
      --motion-duration-* reduce override in foundation.css; the explicit
      transition:none matches the coverage style of the sibling chat files. */
   .tool-call-details,
-  .tool-approve-btn,
-  .tool-deny-btn,
   .interactive-recap-block,
   .interactive-recap-row {
     transition: none;

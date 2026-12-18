@@ -33,10 +33,10 @@ const {
   resolveLaunchAcceleration,
   shouldRetryWithoutAcceleration,
 } = require('./llama-server-acceleration-launch');
-const { planLaunchMemory } = require('../backend/llama-server-memory-fit');
+const { planLaunchMemory, resolveKvCacheType, resolveSlotCount } = require('../backend/llama-server-memory-fit');
 const { launchMemoryLayout } = require('../backend/llama-server-launch-layout');
 const {
-  cardSampleOption, directLoadArgs, planLaunchFit, shouldReplanLive, startWithFitRetry,
+  cardSampleOption, concurrencyLaunchArgs, directLoadArgs, planLaunchFit, shouldReplanLive, startWithFitRetry,
 } = require('./llama-server-launch-plan');
 const {
   createRuntimePickRegistry,
@@ -82,12 +82,18 @@ function normalizeSpec(spec, { platform = process.platform } = {}) {
       ...(Number.isInteger(draftNMax) && draftNMax >= 1 && draftNMax <= 6 ? { draftNMax } : {}),
     };
   }
+  const slotsRaw = Number(source.slots);
+  if (Number.isInteger(slotsRaw) && slotsRaw >= 1 && slotsRaw <= 4) normalized.slots = slotsRaw;
+  const kvRaw = typeof source.kvCacheType === 'string' ? source.kvCacheType.trim().toLowerCase() : '';
+  if (kvRaw === 'f16' || kvRaw === 'q8_0' || kvRaw === 'q4_0') normalized.kvCacheType = kvRaw;
+  if (typeof source.skipFitCap === 'boolean') normalized.skipFitCap = source.skipFitCap;
   return Object.keys(normalized).length > 0 ? normalized : null;
 }
 
 // What every stop and failed launch resets.
 const STOPPED_RESET = Object.freeze({
   pid: 0, reused: false, accelerationMode: 'off', accelerationReason: '', accelerationDrafter: '', contextSize: 0, servedContextSize: 0,
+  slots: 1, servedPerSlotContextSize: 0, fittedContextSize: 0, kvCacheType: '', skipFitCap: false,
   memoryLayout: null,
 });
 
@@ -127,6 +133,7 @@ function createLlamaServerManager({
   planLaunchMemoryImpl = planLaunchMemory,
   fitCache = null, probeVramImpl, // D5: remembered memory plans (llama-server-launch-plan.js)
   directLoadArgsImpl = directLoadArgs,
+  concurrencyLaunchArgsImpl = concurrencyLaunchArgs,
   resolveSettingsImpl = resolveLlamaServerSettings,
   loadProfileImpl = loadLlamaServerProfile,
   buildFeatureFlagsImpl = buildFeatureFlags,
@@ -163,6 +170,7 @@ function createLlamaServerManager({
   // The tag the tracked server was launched for, unstripped: status.alias drops
   // ':latest', but per-model settings are keyed by the full tag.
   let runningModelTag = '';
+  let runningConfiguredSlots = 1;
   // A launch or stop that could not prove its child dead (the PID record is
   // retained) sets the machine's cleanup latch: no clean 'stopped' and no
   // second server until the reconcile below sees the record gone. Fails
@@ -179,6 +187,7 @@ function createLlamaServerManager({
       accelerationReason: '',
       accelerationDrafter: '',
       contextSize: 0, servedContextSize: 0,
+      slots: 1, servedPerSlotContextSize: 0, fittedContextSize: 0, kvCacheType: '', skipFitCap: false,
       // Row 187 W2: what the running server's argv says about layers and cache (llama-server-launch-layout.js); null when unknown.
       memoryLayout: null,
       mmproj: '',
@@ -196,6 +205,7 @@ function createLlamaServerManager({
     onDown: () => {
       runningBinaryPath = '';
       runningModelTag = '';
+      runningConfiguredSlots = 1;
     },
     reconcile: () => lifecycle.reconcileRetainedPid({ userDataPath: resolveUserDataPath(), logger: log }),
   });
@@ -331,7 +341,11 @@ function createLlamaServerManager({
         : null)
       // An engine profile's context is the owner's (its file must state one); else a model file's first-load choice.
       || (profile ? effectiveProfile.contextSize : (modelPath ? firstLoad.contextFor({ modelPath }) : DEFAULT_MANAGED_SHELL_CONTEXT_LENGTH));
-    const modelExtraArgs = persistedEntryFor(managed, modelTag)?.extraArgs || []; // row 205 S5b
+    const persistedEntry = persistedEntryFor(managed, modelTag);
+    const modelExtraArgs = persistedEntry?.extraArgs || []; // row 205 S5b
+    const slots = resolveSlotCount(spec?.slots ?? persistedEntry?.slots ?? 1);
+    const kvCacheType = resolveKvCacheType(spec?.kvCacheType ?? persistedEntry?.kvCacheType);
+    const skipFitCap = typeof spec?.skipFitCap === 'boolean' ? spec.skipFitCap : persistedEntry?.skipFitCap === true;
     const accel = await resolveLaunchAccelerationImpl({
       settings: modelPath === settings.modelPathOverride
         ? settings
@@ -353,7 +367,7 @@ function createLlamaServerManager({
       modelPath,
       runtimeShadowed: runtime.shadowed,
       featureFlags,
-      accel, modelExtraArgs,
+      accel, modelExtraArgs, slots, kvCacheType, skipFitCap,
       launchOptions: {
         modelTag,
         binaryPath: runtime.binaryPath,
@@ -389,7 +403,7 @@ function createLlamaServerManager({
       accelerationMode: 'off',
       accelerationReason: '',
       accelerationDrafter: '',
-      contextSize: 0, servedContextSize: 0, memoryLayout: null,
+      contextSize: 0, servedContextSize: 0, slots: 1, servedPerSlotContextSize: 0, fittedContextSize: 0, kvCacheType: '', skipFitCap: false, memoryLayout: null,
       lastError: `llama_server_exited:${exitReason(info)}`,
     });
     log('WARN', 'llama.server.crashed_pending_recovery', {
@@ -449,11 +463,13 @@ function createLlamaServerManager({
       // Cap the context where every layer still fits on the GPU (q8_0 KV,
       // acceleration headroom kept free); llama-server-memory-fit.js says why,
       // llama-server-launch-plan.js reuses a plan the files and card still match.
+      const effectiveSlots = resolveSlotCount(plan.slots, profileExtraArgs);
       const fit = await planLaunchFit({
         planImpl: planLaunchMemoryImpl, cache: fitCache, probeVram: probeVramImpl, log, accelArgs: accel.extraArgs,
         options: {
           binaryPath: launchOptions.binaryPath, modelPath: launchOptions.modelPath, projectorPath: launchOptions.projectorPath,
-          requestedContext: launchOptions.contextSize, profileExtraArgs, signal: abortController.signal,
+          requestedContext: launchOptions.contextSize, slots: effectiveSlots, kvCacheType: plan.kvCacheType,
+          skipFitCap: plan.skipFitCap === true, profileExtraArgs, signal: abortController.signal,
           headroomMb: accel.extraArgs.length > 0 ? accel.vramHeadroomMb : 0,
         },
       });
@@ -463,9 +479,11 @@ function createLlamaServerManager({
         const memory = fit.memory;
         const spawnOptions = { ...launchOptions, contextSize: memory.contextSize };
         // Read after the plan: a replan after a failed launch may keep layers on the CPU.
-        const memoryArgs = [...memory.extraArgs, ...await directLoadArgsImpl({
-          memory, ownArgs: profileExtraArgs, binaryPath: launchOptions.binaryPath,
-        })];
+        const memoryArgs = [
+          ...memory.extraArgs,
+          ...await directLoadArgsImpl({ memory, ownArgs: profileExtraArgs, binaryPath: launchOptions.binaryPath }),
+          ...await concurrencyLaunchArgsImpl({ slots: effectiveSlots, ownArgs: profileExtraArgs, binaryPath: launchOptions.binaryPath }),
+        ];
         try {
           launchedArgs = [...profileExtraArgs, ...memoryArgs, ...accel.extraArgs];
           nextHandle = await lifecycle.startLlamaServer({
@@ -533,6 +551,7 @@ function createLlamaServerManager({
       currentPlan = plan;
       runningBinaryPath = nextHandle.reused ? '' : String(launchOptions.binaryPath || '');
       runningModelTag = String(launchOptions.modelTag || '');
+      runningConfiguredSlots = nextHandle.reused ? 1 : resolveSlotCount(plan.slots);
       if (nextHandle.reused) {
         log('INFO', 'llama.server.start_skipped_reused', { baseUrl: nextHandle.baseUrl });
       } else {
@@ -552,7 +571,12 @@ function createLlamaServerManager({
         accelerationReason: reportedReason,
         accelerationDrafter: reportedDrafter,
         contextSize: reportedContextSize,
-        servedContextSize: nextHandle.reused ? 0 : fit.memory.contextSize, // after the memory plan's cap
+        servedContextSize: nextHandle.reused ? 0 : fit.memory.contextSize, // total served -c across all slots
+        slots: nextHandle.reused ? 1 : effectiveSlots,
+        servedPerSlotContextSize: nextHandle.reused ? 0 : Math.floor(fit.memory.contextSize / effectiveSlots),
+        fittedContextSize: nextHandle.reused ? 0 : (Number(fit.memory.fittedContext) || 0),
+        kvCacheType: nextHandle.reused ? '' : String(plan.kvCacheType || 'q8_0'),
+        skipFitCap: !nextHandle.reused && plan.skipFitCap === true,
         memoryLayout: nextHandle.reused ? null : launchMemoryLayout(launchedArgs),
         mmproj: nextHandle.reused ? 'unknown' : String(nextHandle.mmproj || ''),
         runtimeLabel: nextHandle.reused ? 'unknown' : String(launchOptions.runtimeLabel || ''),
@@ -671,6 +695,16 @@ function createLlamaServerManager({
     if (spec.contextSize && status.contextSize > 0 && spec.contextSize !== status.contextSize) {
       return true;
     }
+    if (status.reused === false) {
+      const targetTag = spec.modelTag || runningModelTag || status.alias;
+      const persisted = persistedEntryFor(managedSettings(), targetTag);
+      const targetSlots = resolveSlotCount(spec.slots ?? persisted?.slots ?? 1);
+      const targetKv = resolveKvCacheType(spec.kvCacheType ?? persisted?.kvCacheType);
+      const targetSkipFit = typeof spec.skipFitCap === 'boolean' ? spec.skipFitCap : persisted?.skipFitCap === true;
+      if (targetSlots !== runningConfiguredSlots) return true;
+      if (status.kvCacheType && targetKv !== status.kvCacheType) return true;
+      if (targetSkipFit !== status.skipFitCap) return true;
+    }
     return Boolean(spec.mtp) && !sameMtp(spec.mtp, lastSpec?.mtp || null);
   }
 
@@ -745,6 +779,9 @@ function createLlamaServerManager({
       modelPath: entry.modelPath,
       profileId: managed?.profileId,
       mtp: entry.mtp,
+      slots: entry.slots || 1,
+      kvCacheType: entry.kvCacheType || 'q8_0',
+      skipFitCap: entry.skipFitCap === true,
     });
   }
 

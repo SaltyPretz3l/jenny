@@ -208,12 +208,7 @@
   --widget-tool-code-bg: #eef1f4;
   --widget-tool-code-color: #47505b;
   --widget-approve-bg: #1f6fa8;
-  --widget-approve-border: rgba(23, 89, 138, 0.34);
   --widget-approve-color: #ffffff;
-  --widget-approve-hover-border: rgba(23, 89, 138, 0.48);
-  --widget-deny-bg: rgba(21, 24, 28, 0.05);
-  --widget-deny-border: rgba(21, 24, 28, 0.16);
-  --widget-deny-color: rgba(21, 24, 28, 0.84);
 
   /* Composer — send uses the reserved slate-blue accent */
   --widget-placeholder-color: #67717d;

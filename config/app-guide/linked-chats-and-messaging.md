@@ -1,6 +1,6 @@
 # Linked chats and messages
 
-Jenny can hand work off to a separate chat, and chats can pass short notes to each other. Both work the same way: nothing starts or sends until you choose, and nothing wakes a chat that is not already running a turn.
+Jenny can hand work off to a separate chat, and chats can pass short notes to each other. Starting a linked chat or sending a message still needs your authorization, and a delivered message or linked-child report wakes an idle destination chat to answer in its own run mode (depth capped at 3; Pause stops wakes).
 
 ## Session offers
 
@@ -25,9 +25,13 @@ A chat started from another chat nests below it in the chats panel. Several chil
 
 Starting several chats does not authorize conflicting writes to a shared checkout. Chats are queued or marked Needs attention when they cannot run.
 
-## Report back
+## Report back and auto-resume
 
-A linked child reports each finished, failed or cancelled turn to its immediate parent. The parent sees a report card with the outcome (turn finished, failed, cancelled or waiting for a decision), a clipped preview of the answer, Open chat and Discard. A report is one card per terminal turn, not one per internal step, and it does not start any model call by itself.
+A linked child reports each finished, failed or cancelled turn to its immediate parent. The parent sees a report card with the outcome (turn finished, failed, cancelled or waiting for a decision), a clipped preview of the answer, Open chat and Discard. A report is one card per terminal turn, not one per internal step.
+
+- Waking the parent: when a linked child reports back to an idle parent, the parent wakes and continues with that result in its own run mode, model and effort (subject to the wake depth cap of 3). If the parent is busy, the report is delivered mid-turn or waits until its current turn settles.
+- Child auto-resume: if a linked child stopped on a resumable turn budget (tool cap, max iterations or context budget), Jenny automatically resumes the child (up to 5 times in a row, with a no-progress check) instead of waking the parent with a half-finished result. Once the child finishes, its final report wakes the parent.
+- Pause stops both: pausing the Jenny chat (Pause Jenny in its row menu) stops child auto-resume chains and report wakes until you Resume.
 
 You can turn reporting off per chat: in a linked child's row menu, clear Report back to the original chat.
 
@@ -44,13 +48,17 @@ Any chat's row menu has Send to chat. It opens a picker, titled "Share a note wi
 Jenny can send a message to another chat only through the session_message tool, and only with your authorization:
 
 - A message grant: in the send dialog you can allow messages in one direction (from this chat to that chat) for seven days. A grant needs a purpose, has a limited number of sends, shows "N sends left", and can be revoked at any time.
-- Otherwise each send asks for approval, showing the exact recipient and the full text, even in Auto mode. Approval is for that one send.
+- Otherwise each send asks for approval, showing the exact recipient and the full text, even in Auto mode (except in Full auto). Approval is for that one send.
 
 Jenny's tool can list targets, read messages already included in this chat, and send. It cannot send in Plan mode or a read-only chat. A limit applies to how many messages one reply may send.
 
-## What a received message is
+## What a received message is and how wakes work
 
-A message from another chat is attributed context, not an instruction. It names its source chat and is shown as data. It never grants Jenny any permission, never authorizes a reply, and never wakes the recipient or interrupts its turn. It waits for the recipient's next turn.
+A message from another chat is attributed context, not an instruction. It names its source chat and is shown as data. It never grants Jenny any permission and never raises the recipient's run mode.
+
+- Idle recipient: a delivered message or report wakes an idle destination chat and starts a turn under that chat's own run mode, model and effort. When a live turn sends a message to an idle chat, the wake waits until the sender's turn finishes, and the woken chat's final reply reports back to the sender automatically.
+- Busy recipient: if the destination chat is already replying, the message is delivered mid-turn into its live turn (or waits for the turn to settle).
+- Bounds and Pause: wake chains are capped at depth 3 to prevent message ping-pong. Pause stops wakes until you resume, and a restart never wakes waiting messages on its own.
 
 ## The message strip and Review
 

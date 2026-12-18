@@ -59,6 +59,7 @@
       // D3 thread-DOM pipeline methods:
       renderThreadTree = () => '',
       renderThreadNode = () => '',
+      isNodeExpanded = null,
       updateThreadRailExtents = () => {},
       measureThreadRailExtentsNow = () => {},
       scheduleRailResizeUpdate = () => {},
@@ -179,14 +180,14 @@
 
     // A full render of another chat (a cold reopen) of a long chat mounts its older settled articles
     // as shells (renderer-render-pipeline-tail-first-reopen.js); null when this render mounts them all.
-    function beginTailFirstPass(paneSessionId, messageCount, projectionContext) {
+    function beginTailFirstPass(paneSessionId, messageCount, projectionContext, extra) {
       // Also cold: the timeline holds no article (an empty chat opened in between clears it without a
       // full render, so mountedSessionId still names the chat before it).
       const coldReopen = paneSessionId !== mountedSessionId || !chatTimeline?.querySelector?.('article[data-message-id]');
       if (messageCount > 0) mountedSessionId = paneSessionId;
       if (!coldReopen || state.features?.featureFlags?.chat_tail_first_reopen === false
         || virtualizerFacade.canAdoptShells?.() !== true) return null;
-      return tailFirstReopenUtils.createTailFirstPass({ projectionContext });
+      return tailFirstReopenUtils.createTailFirstPass({ projectionContext, ...(extra || {}) });
     }
 
     // Both render paths use the same per-render buildArticle closure; centralize it so the dispatcher argument order has one owner.
@@ -318,7 +319,6 @@
         projectionContext,
       });
       virtualizedArticleSource.remember(buildArticle, messages);
-      const tailFirst = beginTailFirstPass(paneSessionId, messages.length, projectionContext);
 
       // Finding 3: settled-root markup memoization. Flag-gated the same way
       // other renderer rollout flags read straight off state.features.featureFlags
@@ -416,12 +416,20 @@
       const reconcileRootId = activeRootId
         || rememberedRootId
         || String(tailRootNode?.message?.id || tailRootNode?.id || '').trim();
+      const tailFirst = beginTailFirstPass(paneSessionId, messages.length, projectionContext, {
+        threadTree,
+        editingMessageId,
+        selectionModeActive,
+        isNodeExpanded: typeof isNodeExpanded === 'function'
+          ? (node) => isNodeExpanded(node, paneSessionId, forcedOpenIds)
+          : null,
+      });
       const activeTurnMessageIds = collectTurnMessageIds(threadTree, reconcileRootId);
       const activeRowList = captureRowListSegments(tailFirst ? tailFirst.wrap(buildArticle) : buildArticle,
         (message) => activeTurnMessageIds.has(String(message?.id || '').trim()));
       const html = renderThreadTree(threadTree, paneSessionId, forcedOpenIds, activeRowList.buildArticle, {
         dividerByMessageId: timelineDividerByMessageId,
-        markupCache: (memoEnabled && messageFingerprintById) ? uiRuntime.threadRootMarkupCache : null,
+        markupCache: (!tailFirst && memoEnabled && messageFingerprintById) ? uiRuntime.threadRootMarkupCache : null,
         activeTurnRootMessageId: String(projectionContext?.activeTurnRootMessageId || ''),
         editingMessageId,
         selectionModeActive,

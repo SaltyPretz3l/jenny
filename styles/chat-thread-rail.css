@@ -4,26 +4,20 @@
   display: none;
 }
 
+/* Timeline rows sit flush with the chat column and composer edge; .chat-thread-toggle
+   floats in the left rail gutter via position: absolute, so reserving a first grid
+   column indented nested assistant turns inward from the composer. */
 .chat-thread-node-row {
   display: grid;
-  grid-template-columns: var(--thread-dot-hit-size) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  column-gap: var(--space-5);
   position: relative;
   min-width: 0;
 }
 
 .chat-thread-node-article {
-  grid-column: 2;
-  min-width: 0;
-}
-
-.chat-thread-root-assistant > .chat-thread-node-row {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.chat-thread-root-assistant > .chat-thread-node-row > .chat-thread-node-article {
   grid-column: 1;
+  min-width: 0;
 }
 
 .thread-compat-anchor {

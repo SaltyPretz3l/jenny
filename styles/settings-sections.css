@@ -64,7 +64,7 @@
   position: relative;
   padding: var(--space-2) var(--space-2) var(--space-8);
   border: 1px solid transparent;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: none;
   box-shadow: none;
   transition:
@@ -106,7 +106,7 @@
   align-items: center;
   min-height: 24px;
   padding: 0 var(--space-4);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-xs);
   border: 1px solid var(--settings-shell-badge-border);
   background: var(--widget-settings-badge-bg);
   color: var(--settings-shell-badge-color);

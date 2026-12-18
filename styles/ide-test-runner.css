@@ -178,7 +178,7 @@
   align-items: center;
   gap: 4px;
   padding: 1px 7px;
-  border-radius: var(--radius-pill, 999px);
+  border-radius: var(--radius-xs);
   background: var(--bg-surface-2);
   color: var(--text-muted);
   font-size: var(--font-size-caption);

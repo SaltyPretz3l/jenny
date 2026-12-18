@@ -50,14 +50,12 @@ _FAILED_STATUSES = frozenset({"failed", "cancelled"})
 _SUPPORTED_EVIDENCE_TOOLS = frozenset({"read_file", "grep_search", "git_status"})
 _WHITESPACE_RE = re.compile(r"\s+")
 _SENTENCE_END_RE = re.compile(r"[.?!] ")
-# A head shorter than this ("1.", "Dr.", "Check e.g.") is a list marker or an
-# abbreviation, not a sentence: the label keeps reading past it.
+# A head shorter than this is a list marker or abbreviation, not a sentence.
 _MIN_LABEL_SENTENCE_CHARS = 12
 _LABEL_ABBREVIATIONS = frozenset({"e.g.", "i.e.", "etc.", "vs.", "cf.", "dr.", "mr.", "ms.", "no."})
 _SPACE_RUN_RE = re.compile(r"[ \t]+")
 _BLANK_RUN_RE = re.compile(r"\n{3,}")
-# Bidi overrides, zero-width and C1 controls survive the tool-output
-# sanitizer; in a UI label or step line they only spoof what the row says.
+# Bidi/zero-width/C1 controls survive sanitization and only spoof UI labels.
 _FORMAT_CONTROL_RE = re.compile(
     "[\u0080-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]"
 )
@@ -303,8 +301,7 @@ def _aggregate_candidate_bytes(raw_tasks: Iterable[object]) -> int:
             try:
                 total += _task_utf8_size(value, ordinal=ordinal)
             except ToolExecutionFailure:
-                # Invalid Unicode belongs to this task, not the whole call. The
-                # per-item normalizer below records the structured rejection.
+                # Invalid Unicode belongs to this task; per-item normalizer rejects it.
                 continue
     return total
 
@@ -433,8 +430,10 @@ def _compact_result(report: dict[str, Any], answer_chars: int) -> dict[str, Any]
     if isinstance(report.get("worktree"), dict):
         item["worktree"] = dict(report["worktree"])
     if status in _FAILED_STATUSES:
-        # The model reads `answer` as findings; a failure is reported in `error` only.
-        item["answer"] = ""
+        item["answer"] = ""  # model reads `answer` as findings; failures go in `error`.
+    if report.get("terminal_reason") == "owner_stopped" or report.get("guidance_received"):
+        from sidecar.runtime.subagent_control_hooks import apply_compact_control_fields
+        apply_compact_control_fields(item, report)
     return item
 
 
@@ -453,7 +452,10 @@ def _result_error(report: dict[str, Any], status: str) -> str:
 
 
 def _failure_summary(results: list[dict[str, Any]]) -> str:
-    """One line saying how many helpers finished and how many failed; empty if none failed."""
+    from sidecar.runtime.subagent_control_hooks import failure_summary_with_owner_stops
+    owner_summary = failure_summary_with_owner_stops(results)
+    if owner_summary:
+        return owner_summary
     failed = [item for item in results if item["status"] in _FAILED_STATUSES]
     if not failed:
         return ""
@@ -498,6 +500,10 @@ def _normalize_evidence_record(raw_record: object) -> dict[str, Any] | None:
 
 
 def _aggregate_status(results: list[dict[str, Any]]) -> str:
+    from sidecar.runtime.subagent_control_hooks import aggregate_status_with_owner_stops
+    owner_status = aggregate_status_with_owner_stops(results)
+    if owner_status:
+        return owner_status
     statuses = [str(result.get("status") or "failed") for result in results]
     if statuses and all(status == "completed" for status in statuses):
         return "completed"
@@ -537,8 +543,7 @@ def _bound_compact_report(report: dict[str, Any], answer_chars: int) -> tuple[di
 def _safe_relative_path(value: object) -> str:
     if not isinstance(value, str) or len(value) > MAX_DELEGATE_EVIDENCE_FIELD_CHARS:
         return ""
-    # Paths are identifiers: omit unsafe metadata rather than sanitize it into
-    # a different clickable file name.
+    # Paths are identifiers: omit unsafe metadata rather than renaming it.
     if strip_format_controls(value) != value or sanitize_tool_output(
         value, max_chars=MAX_DELEGATE_EVIDENCE_FIELD_CHARS, tool_name=DELEGATE_TOOL_NAME
     ) != value:

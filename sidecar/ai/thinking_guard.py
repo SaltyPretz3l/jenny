@@ -10,6 +10,31 @@ from typing import Any, Callable
 from sidecar.ai.config import read_environment_value
 
 _WORD_RE = re.compile(r"\b\w+\b")
+_CLAUSE_SPLIT_RE = re.compile(r"(?:[.!?\n]+|;\s+)")
+_ACTION_CUE_RE = re.compile(
+    r"\b(?:click|clicking|press|pressing|hold|holding|drag|dragging|scroll|scrolling|"
+    r"type|typing|move|moving|focus|open|screenshot|wait|waiting|tap|tapping|send|"
+    r"let'?s|let me|i'?ll|i will|going to|now click|now press|try clicking|try pressing)\b",
+    re.IGNORECASE,
+)
+_CODE_OR_DATA_CUE_RE = re.compile(
+    r"(?:```|=>|\b(?:def|class|function)\s+\w+|\b(?:return|import|export)\s+[\w{(*]|"
+    r"\b(?:const|let|var)\s+[A-Za-z_$]\w*\s*=|\bselect\b.+\bfrom\b|[{}]|^\s*\|.*\|\s*$)",
+    re.IGNORECASE,
+)
+_ACTION_STOPWORDS = frozenset({
+    "a", "an", "the", "to", "at", "in", "on", "of", "for", "and", "or", "is", "it", "s", "t",
+    "now", "then", "so", "okay", "ok", "well", "just", "actually", "hmm", "let", "me",
+    "i", "ll", "will", "go", "ahead", "try", "going", "again", "next", "this", "that",
+    "let's", "i'll", "should", "need", "can", "do",
+})
+_ACTION_STEMS = {
+    "clicking": "click", "clicked": "click", "pressing": "press", "pressed": "press",
+    "holding": "hold", "held": "hold", "dragging": "drag", "dragged": "drag",
+    "scrolling": "scroll", "scrolled": "scroll", "typing": "type", "typed": "type",
+    "moving": "move", "moved": "move", "waiting": "wait", "waited": "wait",
+    "tapping": "tap", "tapped": "tap", "sending": "send", "sent": "send",
+}
 
 # Measured on local GGUF reasoning streams (Bonsai 2 27B: 51,969 reasoning
 # chars for 16,384 tokens). The old value of 4 overstated the budget by a
@@ -159,7 +184,11 @@ def take_hidden_reasoning_notice(guard: "ThinkingRepetitionGuard | None") -> str
 class ThinkingRepetitionGuard:
     """Suppress repetitive thinking deltas once a spiral pattern is detected."""
 
-    def __init__(
+    _MAX_ACTION_CLAUSE_COMMAS = 4
+    _MIN_ACTION_CLAUSE_TOKENS = 2
+    _MAX_RECENT_ACTION_CLAUSES = 4
+
+    def __init__(  # noqa: PLR0913 - keyword-only guard tuning parameters.
         self,
         *,
         max_chars: int,
@@ -167,25 +196,50 @@ class ThinkingRepetitionGuard:
         similarity_threshold: float = 0.7,
         max_repetitive_windows: int = 3,
         repetition_check: bool = True,
+        action_loop_check: bool = False,
+        action_loop_min_clauses: int = 6,
+        action_loop_elapsed_min_clauses: int = 5,
+        action_loop_elapsed_seconds: float = 5.0,
+        action_loop_max_clause_chars: int = 160,
+        action_loop_novelty_threshold: float = 0.28,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.max_chars = max(1, int(max_chars))
         self.window_chars = max(1, int(window_chars))
         self.similarity_threshold = float(similarity_threshold)
         self.max_repetitive_windows = max(1, int(max_repetitive_windows))
         self.repetition_check = bool(repetition_check)
+        self.action_loop_check = bool(action_loop_check)
+        self.action_loop_min_clauses = max(3, int(action_loop_min_clauses))
+        self.action_loop_elapsed_min_clauses = max(3, int(action_loop_elapsed_min_clauses))
+        self.action_loop_elapsed_seconds = max(0.0, float(action_loop_elapsed_seconds))
+        self.action_loop_max_clause_chars = max(40, int(action_loop_max_clause_chars))
+        self.action_loop_novelty_threshold = float(action_loop_novelty_threshold)
+        self._clock = clock
         self.should_stop = False
         self.stop_reason: str | None = None
         self._recent_chunks: deque[str] = deque()
         self._buffered_chars = 0
         self._total_chars = 0
         self._consecutive_repetitive_windows = 0
-        self._started_at = time.monotonic()
+        self._started_at = self._clock()
         self._dropped_deltas = 0
         self._dropped_chars = 0
         self._first_trip_reason: str | None = None
+        self._trip_subreason: str | None = None
         self._trip_offset_chars: int | None = None
+        self._repetition_onset_offset_chars: int | None = None
         self._trip_elapsed_ms: int | None = None
         self._hidden_notice_claimed = False
+        # Incremental short-action-declaration loop detector (opt-in for Computer Use).
+        self._clause_pending = ""
+        self._clause_start_offset = 0
+        self._in_code_fence = False
+        self._action_loop_streak = 0
+        self._action_loop_vocab: set[str] = set()
+        self._action_loop_recent_clauses: list[set[str]] = []
+        self._action_loop_onset_at: float | None = None
+        self._action_loop_onset_chars: int | None = None
 
     def feed(self, text: str) -> bool:
         """Return True when the incoming delta should be suppressed.
@@ -204,16 +258,23 @@ class ThinkingRepetitionGuard:
             return self.should_stop
 
         self._total_chars += len(delta)
-        if self._total_chars > self.max_chars:
-            if self.stop_reason != "char_limit":
-                self._trip("char_limit")
-            return self._drop(delta)
-        if self.should_stop:
+        if self._total_chars > self.max_chars and self.stop_reason != "char_limit":
+            self._trip("char_limit")
+        if self._total_chars > self.max_chars or self.should_stop:
             return self._drop(delta)
 
         self._recent_chunks.append(delta)
         self._buffered_chars += len(delta)
         self._prune_buffer()
+
+        if self.repetition_check and self.action_loop_check:
+            if self._feed_action_loop_detector(delta):
+                self._trip(
+                    "repetition",
+                    subreason="action_loop",
+                    onset_chars=self._action_loop_onset_chars,
+                )
+                return self._drop(delta)
 
         # No verdict until two full windows exist. Halving a short buffer
         # compared a few words against a few words, so a think that opened
@@ -231,7 +292,11 @@ class ThinkingRepetitionGuard:
                 self._consecutive_repetitive_windows = 0
 
             if self._consecutive_repetitive_windows >= self.max_repetitive_windows:
-                self._trip("repetition")
+                self._trip(
+                    "repetition",
+                    subreason="window_similarity",
+                    onset_chars=max(0, self._total_chars - self.window_chars * 2),
+                )
                 return self._drop(delta)
 
         return False
@@ -255,13 +320,21 @@ class ThinkingRepetitionGuard:
         return self._first_trip_reason
 
     @property
+    def trip_subreason(self) -> str | None:
+        return self._trip_subreason
+
+    @property
+    def repetition_onset_offset_chars(self) -> int | None:
+        return self._repetition_onset_offset_chars
+
+    @property
     def dropped_deltas(self) -> int:
         """Deltas suppressed since the first trip, the tripping delta included."""
         return self._dropped_deltas
 
     def verdict_data(self) -> dict[str, Any]:
         """Structured guard state for the trip/abort/suppression log events."""
-        return {
+        data: dict[str, Any] = {
             "stop_reason": self.stop_reason,
             "first_trip_reason": self._first_trip_reason,
             "trip_offset_chars": self._trip_offset_chars,
@@ -271,6 +344,11 @@ class ThinkingRepetitionGuard:
             "dropped_deltas": self._dropped_deltas,
             "dropped_chars": self._dropped_chars,
         }
+        if self._trip_subreason is not None:
+            data["trip_subreason"] = self._trip_subreason
+        if self._repetition_onset_offset_chars is not None:
+            data["repetition_onset_offset_chars"] = self._repetition_onset_offset_chars
+        return data
 
     @property
     def total_chars(self) -> int:
@@ -308,11 +386,123 @@ class ThinkingRepetitionGuard:
             normalized = re.sub(r"\w+$", "", normalized)
         return normalized
 
-    def _trip(self, reason: str) -> None:
+    def _reset_action_loop(self) -> None:
+        self._action_loop_streak = 0
+        self._action_loop_vocab.clear()
+        self._action_loop_recent_clauses.clear()
+        self._action_loop_onset_at = None
+        self._action_loop_onset_chars = None
+
+    def _feed_action_loop_detector(self, delta: str) -> bool:
+        """Detect recurring short action declarations with little new info across varied wording."""
+        delta_start = self._total_chars - len(delta)
+        if not self._clause_pending:
+            self._clause_start_offset = delta_start
+        self._clause_pending += delta
+        # Prevent unbounded pending buffer if a stream omits punctuation.
+        if len(self._clause_pending) > self.action_loop_max_clause_chars * 4:
+            self._reset_action_loop()
+            self._clause_pending = self._clause_pending[-self.action_loop_max_clause_chars :]
+            self._clause_start_offset = self._total_chars - len(self._clause_pending)
+            return False
+
+        tripped = False
+        while True:
+            match = _CLAUSE_SPLIT_RE.search(self._clause_pending)
+            if match is None:
+                break
+            clause = self._clause_pending[: match.start()].strip()
+            consumed = match.end()
+            clause_offset = self._clause_start_offset
+            self._clause_pending = self._clause_pending[consumed:]
+            self._clause_start_offset += consumed
+            if not clause:
+                continue
+            if "```" in clause:
+                if clause.count("```") % 2 == 1:
+                    self._in_code_fence = not self._in_code_fence
+                self._reset_action_loop()
+                continue
+            if self._in_code_fence:
+                self._reset_action_loop()
+                continue
+            if self._score_action_clause(clause, clause_offset):
+                tripped = True
+                break
+        return tripped
+
+    def _score_action_clause(self, clause: str, clause_offset: int) -> bool:
+        if (
+            len(clause) > self.action_loop_max_clause_chars
+            or _CODE_OR_DATA_CUE_RE.search(clause)
+            or clause.count(",") >= self._MAX_ACTION_CLAUSE_COMMAS
+            or not _ACTION_CUE_RE.search(clause)
+        ):
+            self._reset_action_loop()
+            return False
+        tokens = {
+            _ACTION_STEMS.get(t, t)
+            for t in self._tokenize(clause)
+            if t not in _ACTION_STOPWORDS and len(t) > 0
+        }
+        if len(tokens) < self._MIN_ACTION_CLAUSE_TOKENS:
+            return False
+        if self._action_loop_streak == 0:
+            self._action_loop_streak = 1
+            self._action_loop_vocab = set(tokens)
+            self._action_loop_recent_clauses = [set(tokens)]
+            self._action_loop_onset_at = self._clock()
+            self._action_loop_onset_chars = clause_offset
+            return False
+        novel = tokens - self._action_loop_vocab
+        novelty_ratio = len(novel) / len(tokens)
+        # Also compare against the union of the last 2-3 clauses so alternating short
+        # action phrasings (e.g. "Let's click play." / "I'll press play.") stay in the streak.
+        recent_union: set[str] = set()
+        for prev in self._action_loop_recent_clauses[-3:]:
+            recent_union.update(prev)
+        shared_with_recent = len(tokens & recent_union)
+        alternating_repeat = (
+            len(self._action_loop_recent_clauses) >= 1
+            and shared_with_recent >= max(len(tokens) - 1, self._MIN_ACTION_CLAUSE_TOKENS)
+            and len(tokens - recent_union) <= 1
+        )
+        if novelty_ratio <= self.action_loop_novelty_threshold or alternating_repeat:
+            self._action_loop_streak += 1
+            self._action_loop_vocab.update(novel)
+            self._action_loop_recent_clauses.append(set(tokens))
+            if len(self._action_loop_recent_clauses) > self._MAX_RECENT_ACTION_CLAUSES:
+                del self._action_loop_recent_clauses[:-self._MAX_RECENT_ACTION_CLAUSES]
+            elapsed = (
+                self._clock() - self._action_loop_onset_at
+                if self._action_loop_onset_at is not None
+                else 0.0
+            )
+            return self._action_loop_streak >= self.action_loop_min_clauses or (
+                self._action_loop_streak >= self.action_loop_elapsed_min_clauses
+                and elapsed >= self.action_loop_elapsed_seconds
+            )
+        # Meaningful new action/target information starts a fresh candidate window.
+        self._action_loop_streak = 1
+        self._action_loop_vocab = set(tokens)
+        self._action_loop_recent_clauses = [set(tokens)]
+        self._action_loop_onset_at = self._clock()
+        self._action_loop_onset_chars = clause_offset
+        return False
+
+    def _trip(
+        self,
+        reason: str,
+        *,
+        subreason: str | None = None,
+        onset_chars: int | None = None,
+    ) -> None:
         if self._first_trip_reason is None:
             self._first_trip_reason = reason
+            self._trip_subreason = subreason
             self._trip_offset_chars = self._total_chars
-            self._trip_elapsed_ms = int((time.monotonic() - self._started_at) * 1000)
+            self._repetition_onset_offset_chars = onset_chars
+            self._trip_elapsed_ms = int((self._clock() - self._started_at) * 1000)
         self.should_stop = True
         self.stop_reason = reason
 

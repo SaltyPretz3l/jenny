@@ -108,3 +108,32 @@ test('Python dependency fingerprint and stamp checks follow their inputs', { ski
   assert.equal(result.emptyFile, false);
   assert.equal(result.nullFingerprint, false);
 });
+
+test('Node dependency fingerprint catches same-size edits with preserved timestamps and arch/version changes', { skip: SKIP }, (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-dev-node-deps-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const lockPath = path.join(root, 'package-lock.json');
+  const pkgPath = path.join(root, 'package.json');
+  fs.writeFileSync(lockPath, '{"lockfileVersion":3,"a":"1111"}\n', 'utf8');
+  fs.writeFileSync(pkgPath, '{"name":"jenny","v":"1"}\n', 'utf8');
+  const fixedTime = new Date('2026-12-01T00:00:00.000Z');
+  fs.utimesSync(lockPath, fixedTime, fixedTime);
+  fs.utimesSync(pkgPath, fixedTime, fixedTime);
+
+  const probe = (nodeVer, arch) => runPowerShell([
+    `. ($env:JENNY_TEST_DEPS_SCRIPT)`,
+    `Get-JennyNodeDepsFingerprint -RepoRoot $env:JENNY_TEST_ROOT -NodeVersion '${nodeVer}' -Arch '${arch}'`,
+  ].join('\n'), { JENNY_TEST_DEPS_SCRIPT: DEPS_SCRIPT, JENNY_TEST_ROOT: root });
+
+  const fpInitial = probe('v22.23.2', 'AMD64');
+  assert.match(fpInitial, /^[0-9A-F]{64}\|[0-9A-F]{64}\|v22\.23\.2\|AMD64$/);
+  assert.equal(probe('v22.23.2', 'AMD64'), fpInitial);
+  assert.notEqual(probe('v24.19.0', 'AMD64'), fpInitial, 'Node version change invalidates fingerprint');
+  assert.notEqual(probe('v22.23.2', 'ARM64'), fpInitial, 'CPU arch change invalidates fingerprint');
+
+  // Same-size edit with identical preserved mtime/atime must still invalidate the hash.
+  fs.writeFileSync(lockPath, '{"lockfileVersion":3,"a":"2222"}\n', 'utf8');
+  fs.utimesSync(lockPath, fixedTime, fixedTime);
+  const fpEdited = probe('v22.23.2', 'AMD64');
+  assert.notEqual(fpEdited, fpInitial, 'same-size edit with preserved timestamp changes SHA-256 fingerprint');
+});

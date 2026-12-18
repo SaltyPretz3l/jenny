@@ -295,7 +295,7 @@
     const rightStackUtils = globalThis.rendererChatRightStack || null;
     const roomStack = workbench && layoutModel && layoutOps && rightStackUtils?.createRoomStack ? rightStackUtils.createRoomStack({
       workbench, getLayout, commit: commitLayout, model: layoutModel, ops: layoutOps, jt,
-      modeViews: { artifact: 'artifacts', tasks: 'project', notes: 'project', background_tasks: 'runs', subagents: 'runs' }, near: ['runs', 'project', 'artifacts', 'changes', 'chat'],
+      modeViews: { artifact: 'artifacts', tasks: 'project', notes: 'project', background_tasks: 'runs', subagents: 'helpers' }, near: ['helpers', 'runs', 'project', 'artifacts', 'changes', 'chat'],
     }) : null;
     if (roomStack) Object.assign(views, roomStack.views());
     const leaveRoom = roomStack ? rightStackUtils.registerRoom('ide', () => roomStack) : () => {};

@@ -52,8 +52,8 @@ test('approval batch offers exactly two answers: Allow all once and Deny all (ro
     text: button.textContent,
     className: button.className,
   })), [
-    { action: 'approve-all-once', text: 'Allow all once', className: 'approval-batch-action approval-batch-action--allow-once' },
-    { action: 'deny-all', text: 'Deny all', className: 'approval-batch-action approval-batch-action--deny' },
+    { action: 'approve-all-once', text: 'Allow all once', className: 'btn btn--primary btn--sm approval-batch-action approval-batch-action--allow-once' },
+    { action: 'deny-all', text: 'Deny all', className: 'btn btn--sm approval-batch-action approval-batch-action--deny' },
   ]);
   assert.equal(window.document.querySelector('[data-approval-batch-action="approve-all"]'), null, 'no Always allow all');
 });

@@ -35,6 +35,7 @@ _LIST_KEYS = (
     "directory_names",
     "profile_directory_names",
     "exact_names",
+    "allowed_exact_names",
     "basename_globs",
     "broad_basename_globs",
 )
@@ -49,6 +50,7 @@ class SensitivePathList:
     directory_names: frozenset[str]
     profile_directory_names: frozenset[str]
     exact_names: frozenset[str]
+    allowed_exact_names: frozenset[str]
     core: re.Pattern[str]
     broad: re.Pattern[str]
 
@@ -89,6 +91,7 @@ def parse_sensitive_path_list(payload: object) -> SensitivePathList | None:
             [*payload["directory_names"], *payload["profile_directory_names"]]
         ),
         exact_names=frozenset(payload["exact_names"]),
+        allowed_exact_names=frozenset(payload["allowed_exact_names"]),
         core=_compile(core_globs),
         broad=_compile([*core_globs, *payload["broad_basename_globs"]]),
     )
@@ -146,12 +149,15 @@ class SensitivePathMatcher:
         return self._check(
             name,
             lambda names, lowered: (
-                lowered in names.exact_names or names.broad.match(lowered) is not None
+                lowered not in names.allowed_exact_names
+                and (lowered in names.exact_names or names.broad.match(lowered) is not None)
             ),
         )
 
 
 def _is_core(names: SensitivePathList, lowered: str) -> bool:
+    if lowered in names.allowed_exact_names:
+        return False
     return lowered in names.exact_names or names.core.match(lowered) is not None
 
 
@@ -218,7 +224,7 @@ def _folded_part(part: str) -> str:
     return part.split(":", 1)[0].rstrip(". ")
 
 
-def is_sensitive_file_parts(parts: Iterable[str]) -> bool:
+def is_sensitive_file_parts(parts: Iterable[str], *, external: bool = False) -> bool:
     """Whether a file's workspace-relative path names a credential file (row 214 S3/Q7).
 
     The core tier on the last part, or a credential folder name on any part. A
@@ -230,6 +236,10 @@ def is_sensitive_file_parts(parts: Iterable[str]) -> bool:
     names = [name for name in map(_folded_part, parts) if name and name != "."]
     if not names:
         return False
+    if external:
+        return matcher.is_sensitive_basename_broad(names[-1]) or any(
+            map(matcher.is_sensitive_profile_directory_name, names)
+        )
     return matcher.is_sensitive_basename(names[-1]) or any(
         map(matcher.is_sensitive_directory_name, names)
     )

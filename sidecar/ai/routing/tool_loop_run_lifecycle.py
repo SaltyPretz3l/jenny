@@ -72,6 +72,9 @@ if TYPE_CHECKING:
         empty_sanitized_generations: int
         checkpoint_created: bool
         thinking_budget_checkpoints: int
+        consecutive_repetition_recoveries: int
+        total_repetition_recoveries: int
+        computer_pacing: Any | None
         reflexive_retries_used: dict[str, int]
         pending_retry_response_format: Any | None
         post_tool_continuations: int

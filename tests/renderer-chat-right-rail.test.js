@@ -40,7 +40,7 @@ test('a fresh profile starts closed: Session and the detail pane are hidden, no 
 test('the roster: chat group, a hairline, tools, then contextual icons behind a second hairline while open', () => {
   const rig = setup({ width: 1600 });
   rig.bench.mount();
-  assert.deepEqual(rig.icons(), ['session', 'artifacts', 'changes', 'project', 'runs', 'terminal', 'live-view']);
+  assert.deepEqual(rig.icons(), ['session', 'artifacts', 'changes', 'project', 'runs', 'helpers', 'terminal', 'live-view']);
   assert.equal(rig.doc.querySelectorAll('.chat-right-rail-divider').length, 1);
   assert.ok(rig.q('.chat-right-rail > .chat-right-rail-customize:last-child'), 'Customize is last');
   rig.rail.open('file_preview');
@@ -146,7 +146,7 @@ test('Customize hides and restores a tool across a remount; a hidden tool shows 
   rig.icon('runs').click();
   rig.q('[data-rail-action="customize"]').click();
   const items = () => Array.from(rig.doc.querySelectorAll('.inv-context-menu-item'));
-  assert.deepEqual(items().map((b) => b.textContent), ['Runs', 'Terminal', 'Live', 'Reset drawer widths']);
+  assert.deepEqual(items().map((b) => b.textContent), ['Runs', 'Helpers', 'Terminal', 'Live', 'Reset drawer widths']);
   items()[0].click();
   assert.equal(rig.icon('runs'), null, 'Runs leaves the rail');
   assert.equal(rig.bench.getDrawerState().open, false, 'hiding the tool on screen closes the detail pane');
@@ -341,8 +341,10 @@ test('layout store v3: fresh default, a v1 record carried over once, renamed and
   assert.equal(onChanges.rightDrawer.wideWidth, 2400, 'clamped to 2400');
   assert.equal(load({ [V1_KEY]: v1(all, 'changes', false, 200) }).rightDrawer.wideWidth, 320, 'clamped to the class minimum');
   const renamed = load({ [V1_KEY]: v1(['session', 'notes', 'artifacts', 'changes', 'helpers'], 'helpers', false, 360) });
-  assert.equal(renamed.rightDrawer.activeView, 'runs', 'Helpers became Runs');
+  assert.equal(renamed.rightDrawer.activeView, 'helpers', 'Helpers stays its own right-rail view');
   assert.equal(renamed.rightDrawer.compactWidth, 360);
+  const renamedBg = load({ [V1_KEY]: v1(['session', 'notes', 'artifacts', 'changes', 'background'], 'background', false, 360) });
+  assert.equal(renamedBg.rightDrawer.activeView, 'runs', 'Background became Runs');
   const contextual = load({ [V1_KEY]: v1([...all, 'browser'], 'browser', false, 500) });
   assert.deepEqual([contextual.session.open, contextual.rightDrawer.open, contextual.rightDrawer.activeView], [true, false, 'artifacts'], 'a contextual view was read as Session');
   for (const damaged of [

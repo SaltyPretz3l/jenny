@@ -534,7 +534,7 @@
 .ide-atlas-bucket-glyph { color: var(--text-muted); }
 .ide-atlas-bucket-count {
   padding: 0 5px;
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
   background: color-mix(in srgb, var(--text-muted) 18%, transparent);
 }
 

@@ -74,7 +74,7 @@ def glob_files_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> 
     ignore_filter = load_search_ignore_filter(base_root)
     roots = _walk_roots(plans, ignore_filter)
     budget = _ScanBudget(started_at=monotonic())
-    sensitive = SensitiveWalkFilter(workspace.root)
+    sensitive = SensitiveWalkFilter(workspace.root, external=is_external_folder(workspace))
     try:
         for candidate in _iter_search_files(
             roots, workspace, budget=budget, ignore_filter=ignore_filter

@@ -10,7 +10,7 @@ const test = require('node:test');
 
 const { dmChannelId } = require('../services/host/team-chat-schema');
 const {
-  OTHER, ME, DOT, MAYA, CHAN, flush, memberTeam, harness, layout, chatChannel, chatMember, message, overview, key, menu,
+  OTHER, ME, DOT, MAYA, CHAN, flush, heldAnswers, memberTeam, harness, layout, chatChannel, chatMember, message, overview, key, menu,
 } = require('./helpers/team-settings-harness');
 
 const SAM = 'member_sam';
@@ -51,14 +51,17 @@ const item = (h, value) => menu(h).querySelector(`[data-value="${value}"]`);
 const reason = (h, value) => (item(h, value).querySelector('.inv-context-menu-description') || { textContent: '' }).textContent;
 const sent = (h, method) => h.sent(method).map((call) => call.payload);
 
-test('right-click on a channel row opens Mark read, Rename, Archive and Copy link with the head menu\'s rules', async (t) => {
+test('right-click on a channel row opens Mark read, Mark unread, Notifications, Rename, Edit topic, Daily brief, Archive, Export and Copy link', async (t) => {
   const h = await open({ team: asOwner() });
   t.after(h.restore);
   context(h, rowFor(h, DESIGN));
   await flush();
   assert.equal(menu(h).querySelector('.inv-context-menu-heading').textContent, '#design');
-  assert.deepEqual(values(h), ['mark-read', 'rename', 'archive', 'copy-link']);
-  for (const value of values(h)) assert.equal(item(h, value).disabled, false, value);
+  assert.deepEqual(values(h), ['mark-read', 'mark-unread', 'notifications', 'rename', 'topic', 'brief', 'archive', 'export', 'copy-link']);
+  assert.equal(item(h, 'mark-read').disabled, false);
+  assert.equal(item(h, 'mark-unread').disabled, true, 'already unread');
+  assert.equal(reason(h, 'mark-unread'), 'Already unread.');
+  for (const value of ['notifications', 'rename', 'topic', 'brief', 'archive', 'export', 'copy-link']) assert.equal(item(h, value).disabled, false, value);
   assert.equal(h.view.q('[data-team-channel][aria-current="true"]').dataset.teamChannel, CHAN, 'the right-click does not change the shown channel');
 });
 
@@ -91,31 +94,32 @@ test('a member who did not make the channel, #team and a read-only member find t
   assert.equal(reason(reader, 'archive'), 'Read-only members can read channels but not change them.');
 });
 
-test('an archived channel offers Unarchive in place of Archive, owner only', async (t) => {
+test('an archived channel offers Unarchive and Delete channel… for the owner', async (t) => {
   const h = await open({ team: asOwner() });
   t.after(h.restore);
   h.view.q('[data-team-tab-action="archived-fold"]').click();
   await flush();
   context(h, rowFor(h, OLD));
   await flush();
-  assert.deepEqual(values(h), ['mark-read', 'rename', 'unarchive', 'copy-link']);
+  assert.deepEqual(values(h), ['mark-read', 'mark-unread', 'notifications', 'rename', 'unarchive', 'export', 'copy-link', 'delete']);
   assert.equal(item(h, 'unarchive').disabled, false);
+  assert.equal(item(h, 'delete').classList.contains('inv-context-menu-item--danger'), true);
   item(h, 'unarchive').click();
   await flush();
   assert.deepEqual(sent(h, 'chatChannelArchive'), [{ team_id: OTHER, channel_id: OLD, on: false }]);
 });
 
-test('a direct conversation row has Mark read; Rename, Archive and Copy link say why they are off', async (t) => {
+test('a direct conversation row shows DM-only items (never Rename, Archive, or Copy link)', async (t) => {
   const h = await open({ team: asOwner() });
   t.after(h.restore);
   context(h, rowFor(h, DM));
   await flush();
-  assert.deepEqual(values(h), ['mark-read', 'rename', 'archive', 'copy-link']);
+  assert.deepEqual(values(h), ['mark-read', 'mark-unread', 'notifications', 'export']);
   assert.equal(item(h, 'mark-read').disabled, false);
-  assert.equal(reason(h, 'rename'), 'This channel cannot be changed here.');
-  assert.equal(reason(h, 'archive'), 'This channel cannot be changed here.');
-  assert.equal(item(h, 'copy-link').disabled, true);
-  assert.equal(reason(h, 'copy-link'), 'A direct conversation has no link.');
+  assert.equal(item(h, 'mark-unread').disabled, true);
+  assert.equal(item(h, 'rename'), null);
+  assert.equal(item(h, 'archive'), null);
+  assert.equal(item(h, 'copy-link'), null);
 });
 
 test('Mark read sends the newest seq; a row with nothing unread says so', async (t) => {
@@ -141,8 +145,9 @@ test('Rename shows the channel and opens the name field; Archive acts on the row
   await flush();
   item(h, 'rename').click();
   await flush();
-  const field = h.view.q('[data-chan-edit="name"]');
-  assert.ok(field, 'the name field is open');
+  const field = h.modal('[data-chan-edit="name"]');
+  assert.ok(field, 'the name field is open in a modal');
+  assert.equal(h.view.q('[data-chan-edit]'), null, 'no inline field in the header');
   assert.equal(field.value, 'design');
   assert.equal(h.view.q('[data-team-channel][aria-current="true"]').dataset.teamChannel, DESIGN);
   assert.equal(h.window.document.activeElement, field);
@@ -159,7 +164,7 @@ test('Rename shows the channel and opens the name field; Archive acts on the row
   assert.deepEqual(sent(h, 'chatChannelArchive'), [{ team_id: OTHER, channel_id: DESIGN, on: true }]);
 });
 
-test('Copy link writes the channel\'s jenny-team token', async (t) => {
+test('Copy link writes the channel\'s jenny-team token and shows a Link copied toast', async (t) => {
   const h = await open({ team: asOwner() });
   t.after(h.restore);
   context(h, rowFor(h, DESIGN));
@@ -167,6 +172,7 @@ test('Copy link writes the channel\'s jenny-team token', async (t) => {
   item(h, 'copy-link').click();
   await flush();
   assert.deepEqual(h.copied, ['jenny-team:' + OTHER + '/' + DESIGN]);
+  assert.equal(h.view.q('.team-copied .inv-toast__message').textContent, 'Link copied');
 });
 
 test('Shift+F10 and the Menu key open the row menu, Esc closes it and the focus is back on the row', async (t) => {
@@ -176,7 +182,7 @@ test('Shift+F10 and the Menu key open the row menu, Esc closes it and the focus 
   row.focus();
   key(h, row, 'F10', { shiftKey: true });
   await flush();
-  assert.deepEqual(values(h), ['mark-read', 'rename', 'archive', 'copy-link']);
+  assert.deepEqual(values(h), ['mark-read', 'mark-unread', 'notifications', 'rename', 'topic', 'brief', 'archive', 'export', 'copy-link']);
   key(h, item(h, 'rename'), 'Escape');
   await flush();
   assert.equal(menu(h), null);
@@ -184,7 +190,7 @@ test('Shift+F10 and the Menu key open the row menu, Esc closes it and the focus 
   key(h, rowFor(h, DM), 'ContextMenu');
   await flush();
   assert.equal(menu(h).querySelector('.inv-context-menu-heading').textContent.length > 0, true);
-  assert.equal(item(h, 'copy-link').disabled, true);
+  assert.deepEqual(values(h), ['mark-read', 'mark-unread', 'notifications', 'export']);
 });
 
 // OD-8: a project channel is a first-class human channel, so its row has the same menu, named by its project.
@@ -202,7 +208,7 @@ test('a project channel row opens the menu: Mark read and Copy link work, Rename
   context(h, el);
   await flush();
   assert.equal(menu(h).querySelector('.inv-context-menu-heading').textContent, '#Site plan');
-  assert.deepEqual(values(h), ['mark-read', 'rename', 'archive', 'copy-link']);
+  assert.deepEqual(values(h), ['mark-read', 'mark-unread', 'notifications', 'rename', 'archive', 'export', 'copy-link']);
   assert.equal(item(h, 'mark-read').disabled, false);
   assert.equal(item(h, 'rename').disabled, true);
   assert.equal(reason(h, 'rename'), 'This channel cannot be changed here.');
@@ -211,4 +217,123 @@ test('a project channel row opens the menu: Mark read and Copy link work, Rename
   item(h, 'copy-link').click();
   await flush();
   assert.deepEqual(h.copied, ['jenny-team:' + OTHER + '/' + SITE]);
+});
+
+test('C5/C8: Mark unread, Notifications submenu radio items, Edit topic, and project #general header menu title', async (t) => {
+  const SITE = 'chan_project_site';
+  const before = globalThis.rendererTeamProjectStore;
+  globalThis.rendererTeamProjectStore = { getProjectStore: () => ({ project: (teamId, id) => (teamId === OTHER && id === 'project_site' ? { id, name: 'Site plan', role: 'admin' } : null), conversationsOf: () => [] }) };
+  t.after(() => { if (before === undefined) delete globalThis.rendererTeamProjectStore; else globalThis.rendererTeamProjectStore = before; });
+  const readChan = custom(DESIGN, 'design', { last_seq: 7, unread: 0, last_read_seq: 7, notify: 'mentions' });
+  const projChan = chatChannel({ channel_id: SITE, kind: 'project', audience: [ME, DOT], last_seq: 6, unread: 0, last_read_seq: 6 });
+  const h = await open({ team: asOwner(), channels: [ROWS[0], readChan, projChan, ROWS[3]] });
+  t.after(h.restore);
+
+  // Mark unread on a read channel sends chatMarkRead with unread: true.
+  context(h, rowFor(h, DESIGN));
+  await flush();
+  assert.equal(item(h, 'mark-unread').disabled, false);
+  item(h, 'mark-unread').click();
+  await flush();
+  assert.deepEqual(sent(h, 'chatMarkRead').filter((p) => p.channel_id === DESIGN), [{ team_id: OTHER, channel_id: DESIGN, seq: 7, unread: true }]);
+
+  // Notifications submenu reflects current notify level and sends chatSetNotify on click.
+  context(h, rowFor(h, DESIGN));
+  await flush();
+  item(h, 'notifications').click();
+  const sub = h.window.document.querySelector('.inv-context-menu--sub');
+  assert.ok(sub, 'Notifications submenu opened');
+  const radios = [...sub.querySelectorAll('[role="menuitemradio"]')];
+  assert.deepEqual(radios.map((r) => [r.dataset.value, r.getAttribute('aria-checked')]),
+    [['notify-all', 'false'], ['notify-mentions', 'true'], ['notify-none', 'false']]);
+  sub.querySelector('[data-value="notify-none"]').click();
+  await flush();
+  assert.deepEqual(sent(h, 'chatSetNotify'), [{ team_id: OTHER, channel_id: DESIGN, level: 'none' }]);
+
+  // Edit topic shows channel and opens topic modal.
+  context(h, rowFor(h, DESIGN));
+  await flush();
+  item(h, 'topic').click();
+  await flush();
+  assert.ok(h.modal('[data-chan-edit="topic"]'), 'topic editor modal opened');
+  key(h, h.modal('[data-chan-edit="topic"]'), 'Escape');
+  await flush();
+
+  // C5: header channel options menu on project #general shows #Site plan, not raw project ID #site.
+  const el = h.window.document.createElement('button');
+  el.dataset.teamChannel = SITE;
+  h.view.q('[data-team-region="lists"]').appendChild(el);
+  el.click();
+  await flush();
+  h.view.q('[data-team-tab-action="channel-menu"]').click();
+  await flush();
+  assert.equal(menu(h).querySelector('.inv-context-menu-heading').textContent, '#Site plan');
+});
+
+test('C8: createRowMenu remains fail-soft with minimal legacy deps (no optional callbacks)', async (t) => {
+  const h = await open({ team: asOwner() });
+  t.after(h.restore);
+  const rowMenus = require('../renderer/team/renderer-team-channel-row-menu');
+  const host = h.window.document.createElement('div');
+  const dmBtn = h.window.document.createElement('button');
+  dmBtn.dataset.teamChannel = DM;
+  host.appendChild(dmBtn);
+  h.window.document.body.appendChild(host);
+  const notes = [];
+  const dmRow = ROWS[3];
+  const rm = rowMenus.createRowMenu({
+    container: () => host,
+    team: () => asOwner(),
+    chat: () => ({ channel: () => dmRow, markRead: () => {} }),
+    channels: require('../renderer/team/renderer-team-channels'),
+    channelActions: () => ({ rename: 'no', archive: 'no', unarchive: 'no' }),
+    nameOf: () => () => 'Maya',
+    show: () => {},
+    rename: () => {},
+    archive: () => {},
+    note: (text) => notes.push(text),
+  });
+  rm.attach();
+  t.after(() => { rm.dispose(); host.remove(); });
+  context(h, dmBtn);
+  await flush();
+  assert.deepEqual(values(h), ['mark-read', 'mark-unread', 'notifications']);
+  assert.equal(item(h, 'export'), null, 'Export omitted when callback not provided');
+});
+
+test('C13: channel delete modal blocks Escape/Cancel while busy and closes on channel switch or hideTeamTab', async (t) => {
+  const gate = heldAnswers();
+  const h = await open({ team: asOwner(), answers: { chatChannelDelete: gate.answer } });
+  t.after(h.restore);
+  h.view.q('[data-team-tab-action="archived-fold"]').click();
+  await flush();
+  rowFor(h, OLD).click();
+  await flush();
+  context(h, rowFor(h, OLD));
+  await flush();
+  item(h, 'delete').click();
+  await flush();
+  assert.ok(h.modal('[role="dialog"][aria-modal="true"]'), 'delete modal opened');
+  rowFor(h, DESIGN).click();
+  await flush();
+  assert.equal(h.modal(), null, 'switching channel closes open delete modal');
+  context(h, rowFor(h, OLD));
+  await flush();
+  item(h, 'delete').click();
+  await flush();
+  h.modal('[data-step-modal-action="delete"]').click();
+  await flush();
+  assert.equal(h.modal('[data-step-modal-action="delete"]').disabled, true, 'busy disables delete');
+  assert.equal(h.modal('[data-step-modal-action="cancel"]').disabled, true, 'busy disables cancel');
+  h.window.document.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  assert.ok(h.modal(), 'Escape blocked while delete is in flight');
+  gate.release({ ok: true });
+  await flush();
+  assert.equal(h.modal(), null, 'delete completes and closes modal');
+  context(h, rowFor(h, OLD));
+  await flush();
+  item(h, 'delete').click();
+  await flush();
+  h.tab.hideTeamTab();
+  assert.equal(h.modal(), null, 'hideTeamTab disposes open delete modal');
 });

@@ -118,7 +118,7 @@ def _folder_guard(folder: str) -> ExternalFolderGuard:
         raise outside_project_failure()
     # The folder itself must not be (or sit in) a credentials folder such as ``.ssh``: tested as
     # the folder of a file inside it.
-    refuse_sensitive_read(Path(real) / "x", None)
+    refuse_sensitive_read(Path(real) / "x", None, external=True)
     guard = ExternalFolderGuard(real)
     if guard.root is None:
         raise outside_project_failure()
@@ -184,7 +184,7 @@ def external_read_target(requested: str, granted: str) -> tuple[Path, str, Path]
     if is_not_local(resolved):
         raise not_local_failure(requested)
     # No root: every component of the outside path is checked, not only the part under a root.
-    refuse_sensitive_read(resolved, None, requested)
+    refuse_sensitive_read(resolved, None, requested, external=True)
     return resolved, str(resolved), resolved.parent
 
 

@@ -174,6 +174,12 @@ def generate_commit_message(  # noqa: PLR0913 -- keyword-only request ports
         stack.config.feature_flags or {},
         FEATURE_PROMPT_CACHE,
     )
+    # Thinking must be off: a thinking-capable model can burn its 220-token
+    # budget reasoning and return nothing, or trigger a thinking-budget cap.
+    # For most Ollama/llama-server models only "none" disables thinking ("low"
+    # keeps it on), while the Codex CLI rejects "none" so "low" is its floor
+    # (same split as sidecar/runtime/session_title.py).
+    reasoning_effort = "low" if stack.config.engine_type == "codex-cli" else "none"
 
     try:
         raw = execute_with_provider_retry(
@@ -181,11 +187,7 @@ def generate_commit_message(  # noqa: PLR0913 -- keyword-only request ports
                 prompt=user_message,
                 max_tokens=context.max_tokens,
                 temperature=_TEMPERATURE,
-                # Background classifier call: "low" sends an explicit
-                # think:false so a thinking-capable model cannot burn its
-                # 16k thinking headroom on a commit message while holding
-                # the single Ollama slot (see suggestions.py).
-                reasoning_effort="low",
+                reasoning_effort=reasoning_effort,
                 prompt_cache_enabled=prompt_cache_enabled,
                 system=_SYSTEM_PROMPT,
                 response_format=None,

@@ -193,7 +193,7 @@ test('showShellErrorToast keeps distinct failures apart and coalesces true repea
   assert.equal(snapshot.length, 2, 'the same message coalesces rather than stacking');
   assert.equal(snapshot[0].message, 'Export failed: EPERM');
   assert.equal(snapshot[0].repeatCount, 2);
-  assert.match(app.nodes()[0].textContent, /Export failed: EPERM ×2/);
+  assert.match(app.nodes().at(-1).textContent, /Export failed: EPERM ×2/);
 });
 
 test('showSessionActionError and showComposerActionError scope their dedupe by message too', (t) => {
@@ -224,8 +224,8 @@ test('a re-render reuses surviving nodes rather than rebuilding the stack', (t) 
   );
   assert.deepEqual(
     app.nodes().map((node) => node.querySelector('.inv-toast__message').textContent),
-    ['Third.', 'Second.', 'First.'],
-    'newest first'
+    ['First.', 'Second.', 'Third.'],
+    'oldest on top, newest anchored at the bottom-right corner (D1 A)'
   );
 });
 
@@ -298,7 +298,7 @@ test('generic error titles render no eyebrow; real ones do', (t) => {
   assert.equal(generic.querySelector('.inv-toast__message').textContent, 'Copy failed: clipboard unavailable');
 
   app.showToastMessage('Added 2 attachments.', { tone: 'success', title: 'Attachments' });
-  const named = app.nodes()[0];
+  const named = app.nodes().at(-1);
   assert.equal(named.querySelector('.inv-toast__eyebrow').textContent, 'Attachments');
 });
 
@@ -307,10 +307,10 @@ test('tone drives the ARIA role and the mark, not the surface', (t) => {
   t.after(() => app.dispose());
 
   app.showToastMessage('Draft restored.', { tone: 'info' });
-  assert.equal(app.nodes()[0].getAttribute('role'), 'status');
+  assert.equal(app.nodes().at(-1).getAttribute('role'), 'status');
 
   app.showToastMessage('Streaming failed.', { tone: 'danger' });
-  const danger = app.nodes()[0];
+  const danger = app.nodes().at(-1);
   assert.equal(danger.getAttribute('role'), 'alert');
   assert.ok(danger.classList.contains('inv-toast--danger'));
   assert.equal(danger.querySelector('.inv-toast__mark').getAttribute('aria-hidden'), 'true');
@@ -344,7 +344,9 @@ test('the queued remainder is surfaced instead of silently dropped', (t) => {
   }
 
   assert.equal(app.nodes().length, 4);
-  assert.equal(app.toastViewport.querySelector('.toast-viewport__overflow').textContent, '2 more notifications');
+  const overflow = app.toastViewport.querySelector('.toast-viewport__overflow');
+  assert.equal(overflow.textContent, '2 more notifications');
+  assert.equal(app.toastViewport.firstChild, overflow, 'overflow cap sits above the bottom-right stack');
   assert.equal(app.toastViewport.querySelector('[data-toast-clear-all]'), null, 'nothing sticky: no Clear all');
 
   app.dismissToast(app.toastStore.getSnapshot()[0].id);
@@ -383,7 +385,7 @@ test('Escape inside the stack dismisses the focused toast', (t) => {
   app.showToastMessage('Export failed.', { tone: 'danger' });
   assert.equal(app.nodes().length, 2);
 
-  const dismissButton = app.nodes()[0].querySelector('.inv-toast__dismiss');
+  const dismissButton = app.nodes().at(-1).querySelector('.inv-toast__dismiss');
   dismissButton.focus();
   dismissButton.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 
@@ -420,31 +422,6 @@ test('action handlers stay wired to the ids the click delegation looks up', (t) 
 
   app.dismissToast(toastId);
   assert.equal(app.toastActionHandlers.has(toastId), false, 'handlers are released with the toast');
-});
-
-// Split view gate D14 (2026-09-26): with two panes on the chat view the stack starts below pane 1's
-// header row, measured on render (the row's position follows the font scale); anywhere else the
-// CSS default holds (styles/toast.css reads --toast-split-top).
-test('two panes on the chat view: the toast stack is placed below pane 1\'s header row', (t) => {
-  const ctx = mount();
-  t.after(() => ctx.dispose());
-  const doc = ctx.window.document;
-  doc.documentElement.dataset.activeView = 'chat';
-  doc.body.insertAdjacentHTML('afterbegin', '<main id="chatView" data-pane-count="2">'
-    + '<section class="chat-pane" data-pane-id="0"><div class="chat-timeline-utility-cluster"></div></section>'
-    + '<section class="chat-pane" data-pane-id="1"><div class="chat-timeline-utility-cluster"></div></section></main>');
-  doc.querySelector('.chat-pane[data-pane-id="1"] > .chat-timeline-utility-cluster').getBoundingClientRect = () => ({ bottom: 172.4 });
-  ctx.showToastMessage('Saved', { tone: 'info' });
-  assert.equal(ctx.toastViewport.style.getPropertyValue('--toast-split-top'), '181px', 'header row bottom (ceil) + 8px');
-
-  doc.documentElement.dataset.activeView = 'ide';
-  ctx.showToastMessage('Another', { tone: 'info' });
-  assert.equal(ctx.toastViewport.style.getPropertyValue('--toast-split-top'), '', 'other views keep the CSS default');
-
-  doc.documentElement.dataset.activeView = 'chat';
-  doc.getElementById('chatView').dataset.paneCount = '1';
-  ctx.showToastMessage('One pane', { tone: 'info' });
-  assert.equal(ctx.toastViewport.style.getPropertyValue('--toast-split-top'), '', 'one pane keeps the CSS default');
 });
 
 test('a countdown toast draws its line from the time left; others draw none', (t) => {

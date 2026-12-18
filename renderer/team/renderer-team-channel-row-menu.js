@@ -1,11 +1,11 @@
-/* The Team column's channel and direct conversation rows: their context menu (TEAM_CHAT_PARITY_GAPS item 14). A right-click,
- * Shift+F10 or the Menu key on a row (`[data-team-channel]`) opens the inventory context menu with Mark read, Rename, Archive
- * (Unarchive on an archived channel) and Copy link. The rules are the header menu's (`channelActions`): an action this member
- * may not take is disabled with its reason, never hidden. A direct conversation has no link and cannot be renamed or archived.
- * Rename shows that channel and opens the header's name field; Archive acts on the row it was asked of without showing it.
- * A project channel (`kind: 'project'`, OD-8) has the same menu, named by its project; its rename and archive are the project's, so they are greyed with the reason.
- * A project's sub-channel (`kind: 'project_sub'`, row 223) has it on the host's rules for it: its maker or a project admin renames and archives.
- * Created by the channel menu's controller (renderer-team-channel-menu.js), which owns the edit and the archive call.
+/* The Team column's channel and direct conversation rows: their context menu (TEAM_CHAT_PARITY_GAPS item 14; row 259
+ * C5/C8). A right-click, Shift+F10 or the Menu key on a row (`[data-team-channel]`) opens the inventory context menu:
+ * - Direct conversations (`kind: 'dm'`): Mark read, Mark unread, Notifications submenu (All messages / Mentions only /
+ *   Muted), and Export conversation… — never channel-only items (Rename, Archive, Copy link).
+ * - Channels, project channels (`kind: 'project'`) and project sub-channels (`kind: 'project_sub'`): Mark read, Mark
+ *   unread, Notifications submenu, Rename channel, Edit topic (when editable), Daily brief… (when permitted), Archive /
+ *   Unarchive, Export conversation…, Copy link (with toast feedback), and Delete channel… (when permitted).
+ * Created by the channel menu's controller (renderer-team-channel-menu.js); every optional callback is fail-soft.
  * Names are other members' text: they reach the menu as text, never markup. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -21,9 +21,10 @@
   const isMenuKey = (event) => event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
   const rowOf = (target) => (target && typeof target.closest === 'function' ? target.closest(ROW) : null);
 
-  // `deps`: container(), team() (the shown team row or null), chat() (the chat store), channels (renderer-team-channels.js),
-  // channelActions(row, team, nameOf), nameOf(teamId) -> (memberId) => name, show(teamId, channelId), rename(team, row),
-  // archive(team, row, on), note(text) (a sentence in the header's note line).
+  // `deps`: container(), team(), chat(), channels, channelActions(row, team, nameOf), nameOf(teamId) -> (memberId) => name,
+  // show(teamId, channelId), rename(team, row), archive(team, row, on), note(text), plus optional editTopic(team, row),
+  // briefWhy(row, team), openBrief(team, row), deleteChannel(team, row), markUnread(team, row, seq),
+  // notifyLevel(team, row), setNotifyLevel(team, row, level), exportConversation(team, row), toast(text).
   function createRowMenu(deps) {
     let openFor = ''; // the channel id whose menu is open
     let listening = null; // the container the contextmenu listener is on
@@ -36,33 +37,103 @@
       return deps.channels.namesText(deps.channels.others(row, team.member_id).map((id) => name(id) || former));
     }
 
+    function notifyFeedback(text, isError = false) {
+      if (!text) return;
+      if (!isError && typeof deps.toast === 'function') { deps.toast(text); return; }
+      if (typeof deps.note === 'function') { deps.note(text); return; }
+      if (typeof deps.toast === 'function') deps.toast(text);
+    }
+
     async function copyLink(team, row) {
       const link = globalThis.rendererTeamLink || (typeof require === 'function' ? require('./renderer-team-link') : null);
       const token = link ? link.build({ teamId: team.team_id, channelId: row.channel_id }) : '';
       const clipboard = globalThis.window && globalThis.window.jennyShell && globalThis.window.jennyShell.clipboard;
       let ok;
       try { ok = Boolean(token && clipboard && typeof clipboard.writeText === 'function') && (await clipboard.writeText(token), true); } catch (_error) { ok = false; }
-      if (!ok) deps.note(jt('team.link.copyFailed', 'The link could not be copied.'));
+      if (ok) notifyFeedback(jt('team.link.copied', 'Link copied'), false);
+      else notifyFeedback(jt('team.link.copyFailed', 'The link could not be copied.'), true);
     }
 
-    // The menu's items for one row; each action this member may not take is disabled with its reason.
+    async function setNotify(team, row, level) {
+      if (typeof deps.setNotifyLevel === 'function') {
+        await deps.setNotifyLevel(team, row, level);
+        return;
+      }
+      const chat = deps.chat && deps.chat();
+      if (!chat || typeof chat.setNotify !== 'function') return;
+      const answer = await chat.setNotify(team.team_id, row.channel_id, level);
+      if (answer && answer.ok === false) {
+        const words = globalThis.rendererSettingsTeamStrings || (typeof require === 'function' ? (() => { try { return require('../shell/renderer-settings-team-strings'); } catch (_e) { return null; } })() : null);
+        notifyFeedback(words && typeof words.errorText === 'function' ? words.errorText(answer.error) : jt('team.channels.notifyFailed', 'Notification setting could not be updated.'), true);
+      }
+    }
+
+    function notifyItemFor(team, row) {
+      const level = (typeof deps.notifyLevel === 'function' ? deps.notifyLevel(team, row) : row.notify) || 'all';
+      return {
+        value: 'notifications',
+        label: jt('team.channels.rowMenu.notifications', 'Notifications'),
+        items: [
+          { value: 'notify-all', label: jt('team.chat.notify.all', 'All messages'), checked: level === 'all', action: () => { void setNotify(team, row, 'all'); } },
+          { value: 'notify-mentions', label: jt('team.chat.notify.mentions', 'Mentions only'), checked: level === 'mentions', action: () => { void setNotify(team, row, 'mentions'); } },
+          { value: 'notify-none', label: jt('team.channels.rowMenu.muted', 'Muted'), checked: level === 'none', action: () => { void setNotify(team, row, 'none'); } },
+        ],
+      };
+    }
+
+    // The menu's items for one row; DM rows get DM-only items, channels keep their role rules.
     function itemsFor(team, row) {
       const direct = deps.channels.isDirect(row);
-      const can = deps.channelActions(row, team, deps.nameOf(team.team_id));
       const unread = row.unread > 0 || row.unread_capped === true;
       const seq = Number.isSafeInteger(row.last_seq) && row.last_seq > 0 ? row.last_seq : 0;
       const off = (reason) => (reason ? { disabled: true, description: reason } : {});
-      const archive = row.archived
-        ? { value: 'unarchive', label: jt('team.channels.menu.unarchive', 'Unarchive'), ...off(can.unarchive), action: () => deps.archive(team, row, false) }
-        : { value: 'archive', label: jt('team.channels.menu.archive', 'Archive channel'), ...off(can.archive), action: () => deps.archive(team, row, true) };
-      return [
+      const unreadReason = unread ? jt('team.channels.rowMenu.alreadyUnread', 'Already unread.')
+        : (!seq ? jt('team.channels.rowMenu.noMessages', 'No messages to mark unread.') : '');
+      const doExport = typeof deps.exportConversation === 'function'
+        ? () => deps.exportConversation(team, row)
+        : (typeof deps.exportChannel === 'function' ? () => deps.exportChannel(team.team_id, row.channel_id) : null);
+
+      const common = [
         { value: 'mark-read', label: jt('team.channels.rowMenu.markRead', 'Mark read'), ...off(unread && seq ? '' : jt('team.channels.rowMenu.nothingUnread', 'Nothing unread.')),
-          action: () => { deps.chat().markRead(team.team_id, row.channel_id, seq); } },
-        { value: 'rename', label: jt('team.channels.menu.rename', 'Rename channel'), ...off(can.rename), action: () => deps.rename(team, row) },
-        archive,
-        { value: 'copy-link', label: jt('team.link.copyLabel', 'Copy link'), ...off(direct ? jt('team.channels.rowMenu.noLink', 'A direct conversation has no link.') : ''),
-          action: () => copyLink(team, row) },
+          action: () => { const chat = deps.chat && deps.chat(); if (chat && typeof chat.markRead === 'function') chat.markRead(team.team_id, row.channel_id, seq); } },
+        { value: 'mark-unread', label: jt('team.acts.unread', 'Mark unread'), ...off(unreadReason),
+          action: () => {
+            if (typeof deps.markUnread === 'function') { void deps.markUnread(team, row, seq); return; }
+            const chat = deps.chat && deps.chat();
+            if (chat && typeof chat.markUnread === 'function') void chat.markUnread(team.team_id, row.channel_id, seq);
+          } },
+        notifyItemFor(team, row),
       ];
+
+      if (direct) {
+        if (doExport) common.push({ separator: true }, { value: 'export', label: jt('team.channels.rowMenu.export', 'Export conversation…'), action: () => doExport() });
+        return common;
+      }
+
+      const can = deps.channelActions(row, team, deps.nameOf(team.team_id));
+      const archive = row.archived
+        ? { value: 'unarchive', label: jt('team.channels.menu.unarchive', 'Unarchive'), ...off(can.unarchive), action: () => deps.archive && deps.archive(team, row, false) }
+        : { value: 'archive', label: jt('team.channels.menu.archive', 'Archive channel'), ...off(can.archive), action: () => deps.archive && deps.archive(team, row, true) };
+
+      const items = [
+        ...common,
+        { separator: true },
+        { value: 'rename', label: jt('team.channels.menu.rename', 'Rename channel'), ...off(can.rename), action: () => deps.rename && deps.rename(team, row) },
+      ];
+      if (typeof deps.editTopic === 'function' && !can.topic) {
+        items.push({ value: 'topic', label: jt('team.channels.menu.topic', 'Edit topic'), action: () => deps.editTopic(team, row) });
+      }
+      const briefBlocked = typeof deps.briefWhy === 'function' ? deps.briefWhy(row, team) : '';
+      if (typeof deps.openBrief === 'function' && !briefBlocked) {
+        items.push({ value: 'brief', label: jt('team.brief.menu', 'Daily brief…'), action: () => deps.openBrief(team, row) });
+      }
+      items.push(archive, { separator: true });
+      if (doExport) items.push({ value: 'export', label: jt('team.channels.rowMenu.export', 'Export conversation…'), action: () => doExport() });
+      items.push({ value: 'copy-link', label: jt('team.link.copyLabel', 'Copy link'), action: () => copyLink(team, row) });
+      if (typeof deps.deleteChannel === 'function' && !can.delete) {
+        items.push({ separator: true }, { value: 'delete', label: jt('team.channels.menu.delete', 'Delete channel…'), danger: true, action: () => deps.deleteChannel(team, row) });
+      }
+      return items;
     }
 
     function open(el, where) {

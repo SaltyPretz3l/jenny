@@ -186,7 +186,7 @@ test('grantLaunch: project check, wildcard, idempotence, validation, capacity', 
 
   for (const bad of [
     { project_id: '' }, { project_id: 7 }, {}, { project_id: '*', run_modes: [] }, { project_id: '*', run_modes: ['x'] },
-    { project_id: '*', run_modes: 'ask' }, { project_id: '*', max_children_per_turn: 0 }, { project_id: '*', max_children_per_turn: 4 },
+    { project_id: '*', run_modes: 'ask' }, { project_id: '*', max_children_per_turn: 0 }, { project_id: '*', max_children_per_turn: 5 },
     { project_id: '*', max_children_per_turn: 1.5 }, null,
   ]) {
     assert.deepEqual(controls.grantLaunch(bad), { ok: false, reason: 'invalid_request' }, JSON.stringify(bad));

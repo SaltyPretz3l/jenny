@@ -68,7 +68,7 @@
 
   // `ctx()` is the frame's context for its team (see renderer-team-tab.js `timelineContext`). `onClose` for
   // Close, Back and Esc; `onGone` when the host no longer has the root.
-  function createThreadColumn({ shell, chat, teamId, channelId, rootId, ctx, writes, onClose, onGone, onReply }) {
+  function createThreadColumn({ shell, chat, teamId, channelId, rootId, ctx, writes, onClose, onGone, onReply, onAfterPatch = null }) {
     const doc = shell.ownerDocument;
     const el = doc.createElement('aside');
     el.className = 'team-thread';
@@ -86,10 +86,13 @@
         return made;
       } });
     el.innerHTML = headHtml(ctx()) + '<p class="team-thread__note" role="status" hidden></p>'
-      + '<div class="team-scroll team-thread__scroll" role="log" aria-live="polite" tabindex="-1" aria-label="' + escapeHtml(jt('team.thread.logLabel', 'Replies')) + '"></div>'
+      + '<div class="team-thread__log"><div class="team-scroll team-thread__scroll" role="log" aria-live="polite" tabindex="-1" aria-label="' + escapeHtml(jt('team.thread.logLabel', 'Replies')) + '"></div>'
+      + inv().actionButton({ label: jt('team.chat.jump', 'Jump to latest'), size: 'sm', className: 'team-jump', dataset: { 'team-thread-action': 'jump' } }) + '</div>'
       + '<div class="team-composer-root" data-team-region="thread-composer"></div>';
     shell.appendChild(el);
     const scroll = el.querySelector('.team-thread__scroll');
+    const jump = el.querySelector('.team-jump');
+    jump.hidden = true;
     const note = el.querySelector('.team-thread__note');
     const actionsBar = el.querySelector('.team-head__actions');
     const composerRoot = el.querySelector('[data-team-region="thread-composer"]');
@@ -108,7 +111,9 @@
       redraw: draw, focusComposer: () => Boolean(composer && composer.focus()) });
     composer = composers.createComposer({ root: composerRoot, chat, teamId, channelId, ctx, writes, threadRootId: rootId, onEditLast: () => acts.editLast(),
       pool: () => channelControls().poolRead(teamId) });
-    const herPart = jenny().createThreadJenny({ scroll, chat, teamId, channelId, rootId, ctx, writes, rootText: () => (data.state.root ? data.state.root.text : ''), redraw: () => draw() });
+    let stickLive = false;
+    const herPart = jenny().createThreadJenny({ scroll, chat, teamId, channelId, rootId, ctx, writes, rootText: () => (data.state.root ? data.state.root.text : ''), redraw: () => draw(),
+      onLivePatch: () => { if (stickLive) scroll.scrollTop = scroll.scrollHeight; syncJump(); } });
 
     function headHtml(c) {
       const back = c.direct ? jt('team.dm.threadBack', 'Back to {names}', { names: c.channelTitle }) : jt('team.thread.back', 'Back to #{channel}', { channel: c.channelName });
@@ -169,7 +174,7 @@
         const part = acts.parts(message, related.get(message.id) || [], c);
         const block = files.row(message, c);
         const her = herPart.after(message, c);
-        items.push({ key: 'msg:' + message.id, kind: 'msg', message, first, inThread: true, edit: part.edit, chips: part.chips, facts: part.facts, foot: part.foot, acts: part.acts, after: her.html,
+        items.push({ key: 'msg:' + message.id, kind: 'msg', message, first, inThread: true, edit: part.edit, chips: part.chips, facts: part.facts, foot: part.foot, acts: part.acts, after: (part.after || '') + (her.html || ''), versionsOpen: part.versionsOpen,
           body: message.deleted ? '' : body(message.id, rows.bodyKey(message), names, message.text, ids, c), files: block.html,
           sig: part.sig === 'edit' ? 'edit' : [message.rev, first, author.name, author.former, deletedBy, message.edited_at, names, part.sig, block.sig, her.sig].join('|') });
         prev = message;
@@ -213,7 +218,7 @@
         else if (item.role) node.setAttribute('role', item.role);
         else node.removeAttribute('role');
         node.innerHTML = item.html;
-        rows.hydrateRichBlocks(node);
+        rows.hydrateRichBlocks(node, { isStreaming: Boolean(item.writing) });
         return;
       }
       node.className = 'team-msg';
@@ -225,27 +230,37 @@
         node.removeAttribute('data-pending');
       }
       node.innerHTML = rows.rowInnerHtml(item, ctx());
+      const editedBtn = node.querySelector('.team-msg__edited');
+      if (editedBtn) { editedBtn.removeAttribute('aria-haspopup'); editedBtn.setAttribute('aria-expanded', String(Boolean(item.versionsOpen))); }
       rows.hydrateRichBlocks(node);
+    }
+
+    const atBottom = () => scroll.clientHeight > 0 && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= BOTTOM_SLACK_PX;
+    function syncJump() {
+      const show = scroll.clientHeight > 0 && !atBottom();
+      if (jump.hidden === show) jump.hidden = !show;
     }
 
     // One pass: the log brought to what it should hold (renderer-team-message-row.js `patchRows`), the bell.
     function draw() {
       if (disposed) return;
-      const stick = scroll.clientHeight > 0 && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= BOTTOM_SLACK_PX;
+      const stick = atBottom();
       rows.patchRows(scroll, nodes, wanted(chat.pending(teamId)), fill, (key) => bodies.delete(key.startsWith('msg:') ? key.slice(4) : key));
       if (stick) scroll.scrollTop = scroll.scrollHeight;
       files.scan();
       syncBell();
+      syncJump();
       catchUp.sync();
       revealWanted();
       markRead();
+      if (typeof onAfterPatch === 'function') onAfterPatch();
     }
 
-    const atBottom = () => scroll.clientHeight > 0 && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= BOTTOM_SLACK_PX;
     function patchLive() {
-      const stick = atBottom();
+      stickLive = atBottom();
       if (!herPart.patchLive(ctx())) return false;
-      if (stick) scroll.scrollTop = scroll.scrollHeight;
+      if (stickLive) scroll.scrollTop = scroll.scrollHeight;
+      syncJump();
       return true;
     }
     const focused = () => !doc.hidden && (typeof doc.hasFocus === 'function' ? doc.hasFocus() : true);
@@ -278,8 +293,16 @@
         case 'back': onClose(); return;
         case 'follow': void data.toggleFollow(); return;
         case 'retry': data.retry(); return;
+        case 'jump': scroll.scrollTop = scroll.scrollHeight; syncJump(); markRead(); return;
         default:
       }
+    }
+
+    function onScroll() {
+      if (disposed) return;
+      stickLive = atBottom();
+      syncJump();
+      markRead();
     }
 
     function onKeydown(event) {
@@ -293,7 +316,7 @@
     const win = doc.defaultView;
     el.addEventListener('click', onClick);
     el.addEventListener('keydown', onKeydown);
-    scroll.addEventListener('scroll', markRead, { passive: true });
+    scroll.addEventListener('scroll', onScroll, { passive: true });
     if (win) win.addEventListener('focus', markRead);
     data.load();
     draw();
@@ -339,7 +362,7 @@
         unwatch();
         el.removeEventListener('click', onClick);
         el.removeEventListener('keydown', onKeydown);
-        scroll.removeEventListener('scroll', markRead);
+        scroll.removeEventListener('scroll', onScroll);
         if (win) win.removeEventListener('focus', markRead);
         el.remove();
         nodes.clear();

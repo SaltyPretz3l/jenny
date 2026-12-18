@@ -37,7 +37,7 @@
   padding: var(--space-6);
   background: var(--surface-card-elevated);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   box-shadow: var(--shadow-float);
   animation: palette-in var(--motion-duration-regular) var(--motion-ease-emphasis) both;
 }

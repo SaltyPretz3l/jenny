@@ -479,63 +479,8 @@ button.artifact-panel-title:focus-visible { background: var(--rail-hover-bg); }
   font: var(--font-size-code)/1.6 var(--font-family-mono);
 }
 
-/* The artifact/code-review rail still consumes the legacy two-gutter hunk
-   markup. Keep that presentation scoped here so timeline diffs stay flat. */
-.artifact-output-body .diff-hunk {
-  min-width: max-content;
-  font-family: var(--font-family-mono);
-  font-size: var(--tl-font-code);
-  line-height: 1.55;
-}
-.artifact-output-body .diff-hunk-header {
-  padding: var(--space-2) var(--side-panel-gutter);
-  color: var(--text-decorative);
-  font-size: var(--tl-font-meta);
-  font-style: italic;
-  border-bottom: 1px solid var(--widget-tool-border);
-}
-.artifact-output-body .diff-hunk-separator {
-  padding: var(--space-1) var(--side-panel-gutter);
-  border-top: 1px solid var(--widget-tool-border);
-  border-bottom: 1px solid var(--widget-tool-border);
-  color: var(--text-decorative);
-  font-size: var(--tl-font-meta);
-  text-align: center;
-}
-.artifact-output-body .diff-line { display: flex; min-height: 20px; padding-inline-start: var(--side-panel-gutter); }
-.artifact-output-body .diff-line-context { background: transparent; }
-.artifact-output-body .diff-line-meta { background: color-mix(in srgb, var(--widget-tool-border) 18%, transparent); }
-.artifact-output-body .diff-gutter {
-  flex: 0 0 40px;
-  padding: 0 var(--space-3);
-  color: var(--text-decorative);
-  font-size: var(--tl-font-meta);
-  line-height: 20px;
-  text-align: right; /* rtl:physical */
-  user-select: none;
-}
-.artifact-output-body .diff-gutter-old,
-.artifact-output-body .diff-gutter-new { border-right: 1px solid var(--widget-tool-border); /* rtl:physical */ }
-.artifact-output-body .diff-marker {
-  flex: 0 0 16px;
-  font-weight: 600;
-  line-height: 20px;
-  text-align: center;
-  user-select: none;
-}
-.artifact-output-body .diff-line-add .diff-marker { color: var(--widget-tool-success-color); }
-.artifact-output-body .diff-line-remove .diff-marker { color: var(--widget-tool-error-color); }
-.artifact-output-body .diff-line-context .diff-marker { color: transparent; }
-.artifact-output-body .diff-content {
-  flex: 1 1 auto;
-  padding-inline-end: var(--side-panel-gutter);
-  color: var(--widget-tool-code-color);
-  line-height: 20px;
-  overflow: visible;
-  white-space: pre;
-  word-break: normal;
-}
-.artifact-output-body .diff-line-meta .diff-content { color: var(--widget-tool-denied-color); font-style: italic; }
+/* Structured diffs reuse the shared .file-diff-body layout from styles/chat-tool-diff.css.
+   Keep only the artifact summary, receipt and seamless panel container rules here. */
 .artifact-output-body .diff-summary {
   display: flex;
   align-items: center;
@@ -544,8 +489,8 @@ button.artifact-panel-title:focus-visible { background: var(--rail-hover-bg); }
   color: var(--widget-tool-color);
   font: var(--tl-font-ui)/1.4 var(--font-family-mono);
 }
-.artifact-output-body .diff-summary-add { color: var(--widget-tool-success-color); font-weight: 600; }
-.artifact-output-body .diff-summary-remove { color: var(--widget-tool-error-color); font-weight: 600; }
+.artifact-output-body .diff-summary-add { color: var(--tl-status-ok); font-weight: 600; }
+.artifact-output-body .diff-summary-remove { color: var(--tl-status-error); font-weight: 600; }
 .artifact-output-body .diff-summary-note { color: var(--widget-tool-denied-color); font-style: italic; }
 .artifact-output-body .diff-status {
   padding: var(--space-3) var(--side-panel-gutter);
@@ -575,36 +520,32 @@ button.artifact-panel-title:focus-visible { background: var(--rail-hover-bg); }
    never a class on the re-rendered body. */
 .artifact-review-panel:not(.artifact-panel-nowrap) .artifact-output-line-content { padding-inline-start: calc(4px + 2ch); text-indent: -2ch; }
 .artifact-review-panel:not(.artifact-panel-nowrap) .artifact-output-line-content,
-.artifact-review-panel:not(.artifact-panel-nowrap) .artifact-output-body .diff-content { overflow-wrap: anywhere; white-space: pre-wrap; }
-.artifact-review-panel:not(.artifact-panel-nowrap) .artifact-output-body .diff-hunk { min-width: 0; }
+.artifact-review-panel:not(.artifact-panel-nowrap) .artifact-output-body .diff-content { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.artifact-review-panel:not(.artifact-panel-nowrap) .artifact-output-body .diff-line { min-width: 0; }
 .artifact-review-panel.artifact-panel-nowrap .artifact-output-line { width: max-content; }
+.artifact-review-panel.artifact-panel-nowrap .artifact-output-body .diff-container { overflow-x: visible; width: max-content; min-width: 100%; }
 .artifact-review-panel.artifact-panel-nowrap .artifact-output-line-content,
 .artifact-review-panel.artifact-panel-nowrap .artifact-output-body .diff-content { white-space: pre; }
 
 .artifact-output-line--file { color: var(--text-secondary); }
-.artifact-output-line--hunk,
-.artifact-output-body .diff-hunk-header {
+.artifact-output-line--hunk {
   background: color-mix(in srgb, var(--accent-cyan) 7%, transparent);
   color: color-mix(in srgb, var(--accent-cyan) 78%, var(--text-primary));
 }
 
-.artifact-output-line--add,
-.artifact-output-body .diff-line-add {
-  background: color-mix(in srgb, var(--widget-tool-success-color) 9%, transparent);
-  color: color-mix(in srgb, var(--widget-tool-success-color) 76%, var(--text-primary));
+.artifact-output-line--add {
+  background: color-mix(in srgb, var(--tl-status-ok) 9%, transparent);
+  color: color-mix(in srgb, var(--tl-status-ok) 76%, var(--text-primary));
 }
 
-.artifact-output-line--remove,
-.artifact-output-body .diff-line-remove {
-  background: color-mix(in srgb, var(--widget-tool-error-color) 9%, transparent);
-  color: color-mix(in srgb, var(--widget-tool-error-color) 76%, var(--text-primary));
+.artifact-output-line--remove {
+  background: color-mix(in srgb, var(--tl-status-error) 9%, transparent);
+  color: color-mix(in srgb, var(--tl-status-error) 76%, var(--text-primary));
 }
-.artifact-output-body .diff-line-add .diff-content { color: color-mix(in srgb, var(--widget-tool-success-color) 76%, var(--text-primary)); }
-.artifact-output-body .diff-line-remove .diff-content { color: color-mix(in srgb, var(--widget-tool-error-color) 76%, var(--text-primary)); }
 
 .artifact-output-body .diff-summary,
 .artifact-output-body .diff-status { border-bottom: 1px solid color-mix(in srgb, var(--border-default) 60%, transparent); }
-.artifact-output-body .diff-container { margin: 0; overflow: visible; border: 0; border-radius: 0; background: none; }
+.artifact-output-body .diff-container { margin: 0; border: 0; border-radius: 0; background: none; }
 /* read_file's header (path / requested / returned): caption-weight key and
    value in the body font, unnumbered, never tokenized. */
 .artifact-output-line--meta .artifact-output-line-content {

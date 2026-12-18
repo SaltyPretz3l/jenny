@@ -106,15 +106,9 @@ def delegate_validation_outcome(  # noqa: PLR0913 - synthetic validation boundar
     return None
 
 
-def execute_delegate_tool(  # noqa: PLR0913 - synthetic boundary mirrors router inputs.
-    *,
-    router: Any,
-    arguments: dict[str, Any],
-    runtime: Any,
-    outcome_type: Any,
-    visible_tool_arguments: dict[str, object] | None = None,
-    call_id: str = "",
-) -> Any:
+def _prepare_delegate_context(
+    *, arguments: dict[str, Any], runtime: Any, call_id: str
+) -> tuple[str, Any, str, Any, str, SubAgentIdentity]:
     canonical_call_id = str(call_id or "").strip()
     if not canonical_call_id:
         raise ToolExecutionFailure(
@@ -142,7 +136,6 @@ def execute_delegate_tool(  # noqa: PLR0913 - synthetic boundary mirrors router 
             message="delegate runtime is unavailable",
             retryable=False,
         )
-
     parent_agent_id = (
         str(getattr(parent_context, "agent_id", "") or "").strip() or f"main@{parent_request_id}"
     )
@@ -152,7 +145,38 @@ def execute_delegate_tool(  # noqa: PLR0913 - synthetic boundary mirrors router 
         parent_agent_id=parent_agent_id,
         operation=DELEGATE_OPERATION,
     )
+    return canonical_call_id, parent_context, parent_request_id, request, parent_agent_id, identity
+
+
+def execute_delegate_tool(  # noqa: PLR0913 - synthetic boundary mirrors router inputs.
+    *,
+    router: Any,
+    arguments: dict[str, Any],
+    runtime: Any,
+    outcome_type: Any,
+    visible_tool_arguments: dict[str, object] | None = None,
+    call_id: str = "",
+) -> Any:
+    (
+        canonical_call_id,
+        parent_context,
+        parent_request_id,
+        request,
+        parent_agent_id,
+        identity,
+    ) = _prepare_delegate_context(arguments=arguments, runtime=runtime, call_id=call_id)
     started_at = time.monotonic()
+    from sidecar.runtime import subagent_control_hooks as _ctrl
+
+    control_registry, control_records = _ctrl.register_delegate_controls(
+        runtime=runtime,
+        router=router,
+        parent_context=parent_context,
+        parent_request_id=parent_request_id,
+        call_id=canonical_call_id,
+        parent_agent_id=parent_agent_id,
+        tasks=request.tasks,
+    )
     _emit_delegate_start(
         runtime,
         router,
@@ -160,6 +184,7 @@ def execute_delegate_tool(  # noqa: PLR0913 - synthetic boundary mirrors router 
         request,
         canonical_call_id,
         parent_request_id=parent_request_id,
+        control_records=control_records,
     )
     settled_count = sum(1 for task in request.tasks if task.error is not None)
     progress_lock = threading.Lock()
@@ -170,6 +195,9 @@ def execute_delegate_tool(  # noqa: PLR0913 - synthetic boundary mirrors router 
         task: DelegateTask, task_identity: SubAgentIdentity, route: dict[str, str] | None = None,
     ) -> None:
         with progress_lock:
+            record = control_records.get(task.ordinal)
+            if _ctrl.record_is_fenced(record):
+                return
             child_routes[task.ordinal] = route or selected_route(router)
             _emit_task_started(
                 runtime,
@@ -180,14 +208,20 @@ def execute_delegate_tool(  # noqa: PLR0913 - synthetic boundary mirrors router 
                 task_count=len(request.tasks),
                 call_id=canonical_call_id,
                 route=child_routes[task.ordinal],
+                record=record,
             )
 
     def on_task_event(task: DelegateTask, task_identity: SubAgentIdentity, event: Any) -> None:
+        record = control_records.get(task.ordinal)
+        if _ctrl.record_is_fenced(record):
+            return
         # Each child has one producer; the shared writer is serialized below.
         activity = live_children.get(task.ordinal)
         if activity is None:
             def publish(snapshot: dict[str, Any]) -> None:
                 with progress_lock:
+                    if _ctrl.record_is_fenced(record):
+                        return
                     route = child_routes.get(task.ordinal, {})
                     emit_progress(
                         runtime, identity, stage=f'task_{task.ordinal}_activity',
@@ -198,6 +232,7 @@ def execute_delegate_tool(  # noqa: PLR0913 - synthetic boundary mirrors router 
                         child_count=len(request.tasks), child_label=delegate_task_label(task),
                         route=route, reasoning_effort=route.get('reasoning_effort'),
                         usage=snapshot['usage'], activity=snapshot, source=DELEGATE_TOOL_NAME,
+                        **_ctrl.record_progress_fields(record),
                     )
             activity = live_children[task.ordinal] = SubagentLiveActivity(publish)
         activity(event)
@@ -216,20 +251,25 @@ def execute_delegate_tool(  # noqa: PLR0913 - synthetic boundary mirrors router 
                 task_count=len(request.tasks),
                 call_id=canonical_call_id,
                 activity=snapshot,
+                record=control_records.get(invocation.task.ordinal),
             )
 
-    schedule = schedule_delegate_tasks(
-        router=router,
-        parent_context=parent_context,
-        runtime=runtime,
-        request=request,
-        parent_request_id=parent_request_id,
-        call_id=canonical_call_id,
-        parent_agent_id=parent_agent_id,
-        on_task_started=on_task_started,
-        on_task_settled=on_task_settled,
-        on_task_event=on_task_event,
-    )
+    try:
+        schedule = schedule_delegate_tasks(
+            router=router,
+            parent_context=parent_context,
+            runtime=runtime,
+            request=request,
+            parent_request_id=parent_request_id,
+            call_id=canonical_call_id,
+            parent_agent_id=parent_agent_id,
+            on_task_started=on_task_started,
+            on_task_settled=on_task_settled,
+            on_task_event=on_task_event,
+            control_records=control_records,
+        )
+    finally:
+        _ctrl.retire_delegate_controls(control_registry, control_records, runtime)
     invocation_by_ordinal = {
         invocation.task.ordinal: invocation for invocation in schedule.invocations
     }
@@ -250,6 +290,7 @@ def execute_delegate_tool(  # noqa: PLR0913 - synthetic boundary mirrors router 
                 live_children[task.ordinal].snapshot() if task.ordinal in live_children else None
             ),
             parent_chars=answer_chars * 2,
+            record=control_records.get(task.ordinal),
         )
         for task in request.tasks
     ]
@@ -340,6 +381,7 @@ def _task_report(  # noqa: PLR0913 - terminal and live fallback report inputs.
     default_runtime_ms: int,
     activity: dict[str, Any] | None = None,
     parent_chars: int = 0,
+    record: Any | None = None,
 ) -> dict[str, Any]:
     if invocation is None:
         rejected_error = dict(task.error or {}) or {
@@ -393,6 +435,16 @@ def _task_report(  # noqa: PLR0913 - terminal and live fallback report inputs.
     )
     if not answer and error:
         answer = str(error["message"])
+    resolved_reason = terminal_reason(
+        completion_reason=result.completion_reason,
+        status=status,
+        error_message=result.error_message,
+    )
+    if resolved_reason == "owner_stopped":
+        answer = "Stopped by user."
+        stored_answer = ""
+        answer_truncated = False
+        parent_answer = ""
     live = activity or {}
     report: dict[str, Any] = {
         "task_id": identity.task_id,
@@ -422,11 +474,7 @@ def _task_report(  # noqa: PLR0913 - terminal and live fallback report inputs.
         "model": invocation.model,
         "provider": invocation.provider,
         "reasoning_effort": invocation.reasoning_effort,
-        "terminal_reason": terminal_reason(
-            completion_reason=result.completion_reason,
-            status=status,
-            error_message=result.error_message,
-        ),
+        "terminal_reason": resolved_reason,
         "error": error,
         # Monitor fields. The parent-facing output (build_compact_delegate_settlement)
         # reads answer (else summary), evidence and status; steps and the
@@ -436,6 +484,15 @@ def _task_report(  # noqa: PLR0913 - terminal and live fallback report inputs.
         "answer_truncated": answer_truncated,
         "transcript": live.get("transcript") or [],
     }
+    if record is not None:
+        report["attempt_id"] = record.attempt_id
+        if record.helper_id:
+            report["helper_id"] = record.helper_id
+        if record.mode in {"read", "write"}:
+            report["mode"] = record.mode
+        included_count = record.included_message_count()
+        if included_count > 0:
+            report["guidance_received"] = included_count
     if parent_answer and status not in {"failed", "cancelled"}:
         report["parent_answer"] = parent_answer
     if result.worktree:  # row 184 W3: where a write task's change is, for monitor and parent.
@@ -492,6 +549,7 @@ def _emit_delegate_start(  # noqa: PLR0913 - fixed progress-envelope fields.
     call_id: str,
     *,
     parent_request_id: str,
+    control_records: dict[int, Any] | None = None,
 ) -> None:
     route = selected_route(router)
     emit_progress(
@@ -511,6 +569,7 @@ def _emit_delegate_start(  # noqa: PLR0913 - fixed progress-envelope fields.
         request,
         call_id,
         parent_request_id=parent_request_id,
+        control_records=control_records,
     )
     _log_delegate(
         runtime,
@@ -525,14 +584,17 @@ def _emit_delegate_start(  # noqa: PLR0913 - fixed progress-envelope fields.
     )
 
 
-def _emit_initial_task_states(
+def _emit_initial_task_states(  # noqa: PLR0913 - fixed progress-envelope fields.
     runtime: Any,
     identity: SubAgentIdentity,
     request: DelegateRequest,
     call_id: str,
     *,
     parent_request_id: str,
+    control_records: dict[int, Any] | None = None,
 ) -> None:
+    from sidecar.runtime.subagent_control_hooks import record_progress_fields
+
     task_count = len(request.tasks)
     initial_percent = task_percent(
         sum(1 for task in request.tasks if task.error is not None),
@@ -542,6 +604,12 @@ def _emit_initial_task_states(
     for task in request.tasks:
         rejected = task.error is not None
         status = "failed" if rejected else "queued"
+        record = None if rejected else (control_records or {}).get(task.ordinal)
+        bound_route = (
+            {"provider": record.provider, "model": record.model}
+            if record is not None and record.route_bound
+            else None
+        )
         emit_progress(
             runtime,
             identity,
@@ -564,8 +632,13 @@ def _emit_initial_task_states(
             child_count=task_count,
             child_label=delegate_task_label(task),
             child_terminal=rejected,
+            route=bound_route,
+            reasoning_effort=(
+                record.reasoning_effort if record is not None and record.route_bound else None
+            ),
             terminal_reason="rejected" if rejected else None,
             source=DELEGATE_TOOL_NAME,
+            **record_progress_fields(record),
         )
 
 
@@ -579,7 +652,10 @@ def _emit_task_started(  # noqa: PLR0913 - fixed progress-envelope fields.
     task_count: int,
     call_id: str,
     route: dict[str, str],
+    record: Any | None = None,
 ) -> None:
+    from sidecar.runtime.subagent_control_hooks import record_progress_fields
+
     emit_progress(
         runtime,
         identity,
@@ -595,6 +671,7 @@ def _emit_task_started(  # noqa: PLR0913 - fixed progress-envelope fields.
         route=route,
         reasoning_effort=route.get('reasoning_effort'),
         source=DELEGATE_TOOL_NAME,
+        **record_progress_fields(record),
     )
 
 
@@ -607,7 +684,10 @@ def _emit_task_settled(  # noqa: PLR0913 - fixed progress-envelope fields.
     task_count: int,
     call_id: str,
     activity: dict[str, Any] | None = None,
+    record: Any | None = None,
 ) -> None:
+    from sidecar.runtime.subagent_control_hooks import record_progress_fields
+
     status = str(invocation.result.status or "failed")
     emit_progress(
         runtime,
@@ -633,6 +713,7 @@ def _emit_task_settled(  # noqa: PLR0913 - fixed progress-envelope fields.
             error_message=invocation.result.error_message,
         ),
         source=DELEGATE_TOOL_NAME,
+        **record_progress_fields(record),
     )
     log_event(
         logger,

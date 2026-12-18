@@ -573,7 +573,8 @@ test('C5 spokenSegments: splits pre-tool lead-in and post-tool answer only when 
   const res = msg('r1', { role: 'tool', kind: 'tool_result', turn_id: 't1', content: '' });
   const post = msg('a2', { role: 'assistant', turn_id: 't1', content: 'Here is the full plan.' });
   assert.deepEqual(timeline.spokenSegments([pre, tool, res, post]), { leadIn: 'Let me dig in a bit.', finalText: 'Here is the full plan.' });
-  assert.deepEqual(timeline.spokenSegments([pre, tool, res]), { leadIn: '', finalText: 'Let me dig in a bit.' }, 'lone pre-tool stays normal brightness');
+  assert.deepEqual(timeline.spokenSegments([pre, tool, res]), { leadIn: '', finalText: 'Let me dig in a bit.' }, 'settled lone pre-tool stays visible as answer');
+  assert.deepEqual(timeline.spokenSegments([pre, tool, res], { running: true }), { leadIn: 'Let me dig in a bit.', finalText: '' }, 'running pre-tool classifies as leadIn immediately (F6)');
   assert.deepEqual(timeline.spokenSegments([tool, res, post]), { leadIn: '', finalText: 'Here is the full plan.' });
   assert.deepEqual(timeline.spokenSegments([pre, post]), { leadIn: '', finalText: 'Let me dig in a bit.\n\nHere is the full plan.' });
   const items = timeline.groupTurns([msg('u1', { turn_id: 't1' }), pre, tool, res, post]);

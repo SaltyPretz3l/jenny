@@ -22,6 +22,12 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_INVALID_PATH,
     CMP_TOOL_OUTSIDE_WORKSPACE,
 )
+from sidecar.ai.tools.builtins.filesystem_common import (  # noqa: F401 - re-exported for knowledge sub-modules.
+    SensitiveWalkFilter,
+    is_sensitive_read,
+    refuse_sensitive_read,
+    sensitive_files_note,
+)
 from sidecar.ai.tools.config_utils import config_value
 from sidecar.ai.tools.contracts import ToolExecutionFailure, ToolHandlerResult
 from sidecar.ai.tools.workspace import WorkspaceGuard

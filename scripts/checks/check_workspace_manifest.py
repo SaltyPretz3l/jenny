@@ -32,6 +32,41 @@ DEFAULT_MERGE_BASE_REFS = ("origin/main", "main")
 CHANGED_FILES_ENV = "JENNYGC3_CHANGED_FILES"
 LINK_PATTERN = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 FRONTMATTER_PATTERN = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n?", re.DOTALL)
+FENCED_CODE_BLOCK_PATTERN = re.compile(r"(?ms)^[ \t]*```.*?^[ \t]*```[ \t]*$")
+INLINE_CODE_PATTERN = re.compile(r"`([^`\n]+)`")
+BODY_PATH_SUFFIX_PATTERN = re.compile(r"(::.*|:\d+(?:-\d+)?|#.*)$")
+BODY_PATH_ROOT_DIRS = frozenset(
+    {
+        ".github",
+        "assets",
+        "build",
+        "cli",
+        "config",
+        "docker",
+        "docs",
+        "locales",
+        "native",
+        "renderer",
+        "scripts",
+        "server",
+        "services",
+        "shared",
+        "sidecar",
+        "skills",
+        "styles",
+        "tests",
+        "vendor",
+    }
+)
+# Untracked gitignored archives and build-time outputs that may be absent on a
+# fresh checkout; skip existence checks for paths under these prefixes.
+BODY_PATH_SKIP_PREFIXES = (
+    "docs/archive",
+    "build/sidecar",
+    "build/remote",
+    "vendor/sidecar-media-site",
+)
+BODY_PATH_PLACEHOLDER_CHARS = frozenset("*?<>[]{}$")
 REQUIRED_DOMAIN_MANIFESTS = {
     "ui-ux": "docs/manifests/ui-ux.md",
     "electron-wiring": "docs/manifests/electron-wiring.md",
@@ -240,6 +275,106 @@ def _extract_markdown_links(body: str) -> set[str]:
     return {_normalize_repo_path(match.group(1)) for match in LINK_PATTERN.finditer(body)}
 
 
+def _is_skipped_body_path(normalized: str) -> bool:
+    stripped = normalized.rstrip("/")
+    return any(
+        stripped == prefix or stripped.startswith(f"{prefix}/")
+        for prefix in BODY_PATH_SKIP_PREFIXES
+    )
+
+
+def _extract_body_path_candidate(raw_token: str) -> str | None:
+    token = raw_token.strip(".,;:()[]\"'")
+    if not token or "://" in token or "..." in token or "\u2026" in token:
+        return None
+    token = BODY_PATH_SUFFIX_PATTERN.sub("", token)
+    if not token or any(ch in BODY_PATH_PLACEHOLDER_CHARS for ch in token):
+        return None
+    token = token.replace("\\", "/")
+    while token.startswith("./"):
+        token = token[2:]
+    if "/" not in token:
+        return None
+    first = token.split("/", 1)[0]
+    if first not in BODY_PATH_ROOT_DIRS:
+        return None
+    return token
+
+
+def _validate_body_code_paths(
+    relative_path: str,
+    plain_body: str,
+    seen: set[str],
+    record_missing: Callable[[str], None],
+) -> list[str]:
+    violations: list[str] = []
+    for match in INLINE_CODE_PATTERN.finditer(plain_body):
+        for raw_token in re.split(r"[\s,]+", match.group(1).strip()):
+            candidate = _extract_body_path_candidate(raw_token)
+            if candidate is None or _is_skipped_body_path(candidate):
+                continue
+            check_key = candidate.rstrip("/") or candidate
+            if check_key in seen:
+                continue
+            seen.add(check_key)
+            if not _is_repo_relative_path(candidate):
+                violations.append(
+                    f"{relative_path} body must use repo-relative paths only: {candidate}"
+                )
+            elif not (ROOT / candidate).exists():
+                record_missing(f"{relative_path} references missing path in body: {candidate}")
+    return violations
+
+
+def _validate_body_link_paths(
+    relative_path: str,
+    plain_body: str,
+    seen: set[str],
+    record_missing: Callable[[str], None],
+) -> list[str]:
+    violations: list[str] = []
+    manifest_dir = (ROOT / relative_path).parent
+    resolved_root = ROOT.resolve()
+    for match in LINK_PATTERN.finditer(plain_body):
+        href = match.group(1).strip()
+        if not href or "://" in href or href.startswith(("#", "mailto:")):
+            continue
+        href = href.split("#", 1)[0].strip()
+        if not href or "..." in href or any(ch in BODY_PATH_PLACEHOLDER_CHARS for ch in href):
+            continue
+        try:
+            resolved = (manifest_dir / href).resolve()
+            repo_rel = resolved.relative_to(resolved_root).as_posix()
+        except ValueError:
+            violations.append(f"{relative_path} body link must stay inside repo: {href}")
+            continue
+        check_key = repo_rel.rstrip("/") or repo_rel
+        if _is_skipped_body_path(repo_rel) or check_key in seen:
+            continue
+        seen.add(check_key)
+        if not resolved.exists():
+            record_missing(f"{relative_path} references missing link target in body: {repo_rel}")
+    return violations
+
+
+def _validate_body_paths(
+    relative_path: str,
+    body: str,
+    *,
+    warn_missing: bool = False,
+) -> tuple[list[str], list[str]]:
+    violations: list[str] = []
+    warnings: list[str] = []
+    seen: set[str] = set()
+    normalized_body = body.replace("\r\n", "\n")
+    plain_body = FENCED_CODE_BLOCK_PATTERN.sub("", normalized_body)
+    record_missing = warnings.append if warn_missing else violations.append
+    violations.extend(_validate_body_code_paths(relative_path, plain_body, seen, record_missing))
+    link_body = INLINE_CODE_PATTERN.sub("", plain_body)
+    violations.extend(_validate_body_link_paths(relative_path, link_body, seen, record_missing))
+    return violations, warnings
+
+
 def _validate_root_manifest(root_doc: ManifestDocument) -> tuple[list[str], list[str]]:
     violations = _assert_allowed_fields(
         frontmatter=root_doc.frontmatter,
@@ -331,6 +466,12 @@ def _validate_domain_manifest(
     for heading in BODY_HEADINGS:
         if heading not in doc.body:
             violations.append(f"{doc.relative_path} is missing required body section: {heading}")
+
+    body_violations, body_warnings = _validate_body_paths(
+        doc.relative_path, doc.body, warn_missing=warn_missing
+    )
+    violations.extend(body_violations)
+    warnings.extend(body_warnings)
 
     if violations:
         return None, violations, warnings

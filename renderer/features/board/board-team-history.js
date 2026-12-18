@@ -3,7 +3,7 @@
  * Row 151 slice T9 (D31, D32). Loaded with board-team.js only while the `team` flag is on. Two views of what the host keeps:
  *  - History: a clock button in the conversation column's head opens a second aside in `ctx.chatHost` (the conversation's own stays mounted,
  *    hidden): the last 200 changes to the open board, newest first, a day heading each, one sentence a row. Every member can open it; only a
- *    project admin gets "Take back" on a row, with the inline confirm (`.team-set-confirm`) as the next row. A change is read again when History
+ *    project admin gets "Take back" on a row, confirmed in a shared danger modal (`renderer-team-modal.js`). A change is read again when History
  *    opens, when the board shown changes, after a take back, on Try again, and once 600 ms after the last change event of the board shown.
  *  - Deleted boards: for a project admin only, one quiet line under the boards list that opens what the host still keeps for 7 days, each with
  *    Restore. Read when an admin's team project is first shown, 300 ms after the last board list event, and after a Restore.
@@ -28,6 +28,7 @@
   const svg = (path) => `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`;
   const CLOCK = svg('<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/>');
   const CHEVRON = '<span class="inv-disclosure-chevron" aria-hidden="true"></span>';
+  const teamModal = () => globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('../../team/renderer-team-modal') : null);
 
   function createTeamHistory({ ctx, windowRef, jt, data }) {
     const doc = ctx.document;
@@ -59,7 +60,7 @@
     const who = (id) => (data.isSelf(id) ? data.nameOrFormer(id) : data.iso(data.nameOrFormer(id)));
     // Where the focus goes when what had it is gone: the New board button, or the project button.
     const rescue = () => {
-      const target = ctx.rootEl && (ctx.rootEl.querySelector('[data-board-action="new"]:not(:disabled)') || ctx.rootEl.querySelector('[data-board-action="project"]'));
+      const target = ctx.rootEl && (ctx.rootEl.querySelector('[data-board-action="new"]:not(:disabled), [data-wb-action="view:new-board"]:not(:disabled)') || ctx.rootEl.querySelector('[data-board-action="project"]'));
       if (target) target.focus({ preventScroll: true });
     };
     const teamOf = () => { const project = ctx.getProject(); return project && project.team ? ctx.getTeamSource() : null; };
@@ -100,6 +101,7 @@
     let token = 0;
     let readTimer = 0;
     let wantFocus = false;
+    const modal = teamModal()?.createModalHost({ id: 'board-team-history-take', doc, onAction: (id) => { if (id === 'confirm') void revert(); }, onClose: () => { confirmRev = null; draw(); }, canClose: () => !busy }) || null;
 
     const canHold = () => Boolean(shown && teamOf() && ctx.chat.isOpen() && ctx.chatHost);
 
@@ -125,24 +127,28 @@
       resetRead();
     }
 
-    function teardown() {
+    function stopRead() {
       windowRef.clearTimeout(readTimer);
       readTimer = 0;
       token += 1;
-      again = false;
-      if (aside) { aside.removeEventListener('click', onClick); aside.removeEventListener('keydown', onKeyDown); aside.remove(); }
-      aside = subEl = msgBox = msgEl = retryEl = listEl = source = null;
-      key = '';
-      boardId = '';
       changes = [];
       drawnSig = '';
       confirmRev = null;
-      busy = false;
+      modal?.close({ restore: false });
     }
 
-    // History is closed: for good, with the aside gone. A focus the aside held goes to a control that is left.
+    function teardown() {
+      stopRead();
+      again = false;
+      busy = false;
+      if (aside) { aside.removeEventListener('click', onClick); aside.removeEventListener('keydown', onKeyDown); aside.remove(); }
+      aside = subEl = msgBox = msgEl = retryEl = listEl = source = null;
+      key = boardId = '';
+    }
+
+    // History is closed: for good, with the aside gone. A focus the aside (or its modal) held goes to a control that is left.
     function leave(moveFocus = true) {
-      const held = Boolean(aside && aside.contains(doc.activeElement));
+      const held = Boolean((aside && aside.contains(doc.activeElement)) || (modal && modal.isOpen()));
       shown = false;
       teardown();
       if (held && moveFocus) rescue();
@@ -157,14 +163,9 @@
     }
 
     function resetRead() {
-      token += 1;
-      changes = [];
+      stopRead();
       status = 'reading';
       failMsg = '';
-      confirmRev = null;
-      drawnSig = '';
-      windowRef.clearTimeout(readTimer);
-      readTimer = 0;
     }
 
     function read() {
@@ -214,7 +215,7 @@
       return phrases ? jt('board.team.history.sentence', '{who} {phrases}', { who: name, phrases }) : jt('board.team.history.changedBoard', '{who} changed the board', { who: name });
     }
 
-    // The rows to draw, as plain data: day headings and changes (and the confirm after the row asked about). Equal data draws the same nodes.
+    // The rows to draw, as plain data: day headings and changes. Equal data draws the same nodes.
     function describe(admin) {
       const byRev = new Map(changes.map((change) => [change.rev, change]));
       const nowMs = windowRef.Date.now();
@@ -235,13 +236,8 @@
           out.push({ day: day === today ? jt('board.team.history.today', 'Today') : day === yesterday ? jt('board.team.history.yesterday', 'Yesterday') : date.format(new Date(ms)) });
         }
         const text = sentenceOf(change, byRev);
-        const offers = admin && change.takeable && !change.reverted && change.kind !== 'revert';
+        const offers = canTake(change, admin);
         out.push({ rev: change.rev, at: valid ? change.at : '', time: valid ? clock.format(new Date(ms)) : '', text, end: change.reverted ? 'taken' : offers ? 'take' : '', open: offers && confirmRev === change.rev });
-        if (offers && confirmRev === change.rev) {
-          out.push({ confirm: change.rev, text: data.isSelf(change.actor)
-            ? jt('board.team.history.confirmOwn', 'Take back your change? Its cards, connections and groups go back to how they were before it. Anything changed since then is left as it is.')
-            : jt('board.team.history.confirmOther', 'Take back {name}’s change? Its cards, connections and groups go back to how they were before it. Anything changed since then is left as it is.', { name: who(change.actor) }) });
-        }
       }
       return out;
     }
@@ -251,16 +247,6 @@
     function rowNode(item) {
       const li = doc.createElement('li');
       if (item.day !== undefined) { li.className = 'board-team-history__day'; li.textContent = item.day; return li; }
-      if (item.confirm !== undefined) {
-        li.className = 'board-team-history__confirm';
-        li.setAttribute('data-board-history-confirm', String(item.confirm));
-        li.insertAdjacentHTML('beforeend', '<div class="team-set-confirm" role="group"><p dir="auto"></p><div class="team-set-inline">'
-          + inv().actionButton({ variant: 'primary', size: 'sm', label: jt('board.team.history.take', 'Take back'), disabled: busy, dataset: { 'board-team-history': 'confirm' } })
-          + inv().actionButton({ size: 'sm', label: jt('board.team.history.cancel', 'Cancel'), disabled: busy, dataset: { 'board-team-history': 'cancel' } }) + '</div></div>');
-        li.querySelector('[role="group"]').setAttribute('aria-label', jt('board.team.history.take', 'Take back'));
-        li.querySelector('p').textContent = item.text;
-        return li;
-      }
       li.setAttribute('data-board-history-rev', String(item.rev));
       if (item.open) li.className = 'board-team-history__open';
       const time = doc.createElement('time');
@@ -287,12 +273,35 @@
       const el = doc.activeElement;
       if (!el || !listEl || !listEl.contains(el) || !el.closest) return null;
       const li = el.closest('li');
-      return { rev: li && (li.getAttribute('data-board-history-rev') || li.getAttribute('data-board-history-confirm')), what: el.getAttribute('data-board-team-history') };
+      return el.getAttribute('data-board-team-history') === 'take' ? li && li.getAttribute('data-board-history-rev') : null;
     }
-    function refocus(held) {
-      if (!held || !listEl) return;
-      const target = listEl.querySelector(held.what === 'take' ? `[data-board-history-rev="${held.rev}"] [data-board-team-history="take"]` : `[data-board-history-confirm="${held.rev}"] [data-board-team-history="${held.what}"]`);
+    function refocus(rev) {
+      if (!rev || !listEl) return;
+      const target = listEl.querySelector(`[data-board-history-rev="${rev}"] [data-board-team-history="take"]`);
       if (target) target.focus({ preventScroll: true });
+    }
+
+    const canTake = (change, admin = Boolean(source && source.whyNot('revert') === '')) => Boolean(change && admin && change.takeable && !change.reverted && change.kind !== 'revert');
+    const confirmText = (change) => (data.isSelf(change.actor)
+      ? jt('board.team.history.confirmOwn', 'Take back your change? Its cards, connections and groups go back to how they were before it. Anything changed since then is left as it is.')
+      : jt('board.team.history.confirmOther', 'Take back {name}’s change? Its cards, connections and groups go back to how they were before it. Anything changed since then is left as it is.', { name: who(change.actor) }));
+
+    function syncModal(admin) {
+      if (!modal) return;
+      const rev = confirmRev;
+      const asked = rev !== null && aside && listEl && !listEl.hidden ? changes.find((change) => change.rev === rev) : null;
+      if (!canTake(asked, admin)) { confirmRev = null; modal.sync(null); return; }
+      modal.sync({
+        key: 'take:' + rev, tone: 'danger', title: jt('board.team.history.take', 'Take back'), summary: confirmText(asked),
+        actions: [{ id: 'cancel', label: jt('board.team.history.cancel', 'Cancel'), disabled: busy }, { id: 'confirm', label: jt('board.team.history.take', 'Take back'), variant: 'primary', disabled: busy }],
+        restoreFocus: () => {
+          const scope = listEl && !listEl.hidden ? listEl : null;
+          const exact = scope && scope.querySelector(`[data-board-history-rev="${rev}"] [data-board-team-history="take"]`);
+          if (exact) return exact;
+          const takes = scope ? [...scope.querySelectorAll('[data-board-history-rev] [data-board-team-history="take"]')] : [];
+          return takes.find((b) => Number(b.closest('li').getAttribute('data-board-history-rev')) < rev) || takes[0] || (aside && aside.querySelector('[data-board-team-history="back"]')) || null;
+        },
+      });
     }
 
     function draw() {
@@ -312,62 +321,50 @@
       setText(msgEl, message);
       if (retry && !retryEl) { msgBox.insertAdjacentHTML('beforeend', inv().actionButton({ size: 'sm', label: jt('board.team.history.retry', 'Try again'), dataset: { 'board-team-history': 'retry' } })); retryEl = msgBox.lastElementChild; }
       if (!retry && retryEl) { retryEl.remove(); retryEl = null; }
-      if (!list) { confirmRev = null; if (drawnSig) { listEl.textContent = ''; drawnSig = ''; } return; }
-      const asked = changes.find((change) => change.rev === confirmRev);
-      if (confirmRev !== null && !(asked && admin && asked.takeable && !asked.reverted && asked.kind !== 'revert')) confirmRev = null;
+      if (!list) { confirmRev = null; if (drawnSig) { listEl.textContent = ''; drawnSig = ''; } syncModal(admin); return; }
+      if (confirmRev !== null && !canTake(changes.find((change) => change.rev === confirmRev), admin)) confirmRev = null;
       const items = describe(admin);
       const sig = JSON.stringify(items);
-      if (sig === drawnSig) return;
-      drawnSig = sig;
-      const held = focusOf();
-      const top = listEl.scrollTop;
-      const fragment = doc.createDocumentFragment();
-      items.forEach((item) => fragment.appendChild(rowNode(item)));
-      listEl.textContent = '';
-      listEl.appendChild(fragment);
-      listEl.scrollTop = top;
-      refocus(held);
+      if (sig !== drawnSig) {
+        drawnSig = sig;
+        const held = focusOf();
+        const top = listEl.scrollTop;
+        const fragment = doc.createDocumentFragment();
+        items.forEach((item) => fragment.appendChild(rowNode(item)));
+        listEl.textContent = '';
+        listEl.appendChild(fragment);
+        listEl.scrollTop = top;
+        refocus(held);
+      }
+      syncModal(admin);
     }
 
     /* ---------------------------------------------------------------- take back */
 
-    function openConfirm(rev) {
-      if (busy || confirmRev === rev) return;
-      confirmRev = rev;
-      draw();
-      const go = listEl.querySelector('[data-board-history-confirm] [data-board-team-history="confirm"]');
-      if (go) go.focus({ preventScroll: true });
-    }
-
-    function closeConfirm() {
-      if (busy || confirmRev === null) return;
-      const rev = confirmRev;
-      confirmRev = null;
-      draw();
-      const row = listEl.querySelector(`[data-board-history-rev="${rev}"] [data-board-team-history="take"]`);
-      if (row) row.focus({ preventScroll: true });
-    }
+    function openConfirm(rev) { if (!busy && confirmRev !== rev) { confirmRev = rev; draw(); } }
 
     async function revert() {
       if (busy || confirmRev === null || !source) return;
+      if (!canTake(changes.find((change) => change.rev === confirmRev))) { confirmRev = null; draw(); return; }
       const rev = confirmRev;
       const team = source;
       const id = boardId;
       const mine = token;
       busy = true;
-      listEl.querySelectorAll('[data-board-history-confirm] button').forEach((button) => { button.disabled = true; });
+      syncModal(true);
       let answer;
       try { answer = await team.revert({ boardId: id, rev }); } catch (_error) { answer = null; }
       busy = false;
       if (disposed) return;
       const here = Boolean(aside && source === team && boardId === id && mine === token);
+      const ok = Boolean(answer && answer.ok === true);
       if (here && confirmRev === rev) {
-        const held = aside.contains(doc.activeElement) && listEl.contains(doc.activeElement);
         confirmRev = null;
+        if (ok) modal?.close({ restore: false });
         draw();
-        if (held || doc.activeElement === doc.body) { const back = aside.querySelector('[data-board-team-history="back"]'); if (back) back.focus({ preventScroll: true }); }
+        if (ok) aside.querySelector('[data-board-team-history="back"]')?.focus({ preventScroll: true });
       }
-      if (!answer || answer.ok !== true) ctx.notify(answer && answer.message ? answer.message : jt('board.team.history.revertFailed', 'That change could not be taken back.'), { tone: 'warning' });
+      if (!ok) ctx.notify(answer && answer.message ? answer.message : jt('board.team.history.revertFailed', 'That change could not be taken back.'), { tone: 'warning' });
       else if (answer.reverted > 0 && answer.skipped > 0) ctx.notify(jt('board.team.history.revertPartial', 'Part of that change could not be taken back: the board has changed since.'));
       else if (!(answer.reverted > 0)) ctx.notify(jt('board.team.history.revertNothing', 'Nothing of that change was left to take back.'));
       if (here) read();
@@ -380,16 +377,14 @@
         case 'back': close({ focus: true }); break;
         case 'retry': status = 'reading'; draw(); read(); break;
         case 'take': openConfirm(Number(target.closest('li').getAttribute('data-board-history-rev'))); break;
-        case 'confirm': void revert(); break;
-        case 'cancel': closeConfirm(); break;
         default:
       }
     }
 
     function onKeyDown(event) {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || (modal && modal.isOpen())) return;
       event.preventDefault();
-      if (confirmRev !== null) closeConfirm(); else close({ focus: true });
+      close({ focus: true });
     }
 
     function syncHistory() {
@@ -453,6 +448,8 @@
     }
 
     function placeDeleted() {
+      const slot = ctx.listEl.querySelector('.board-list__deleted-slot');
+      if (slot) { if (block.parentNode !== slot) slot.appendChild(block); return; }
       const foot = ctx.listEl.querySelector('[data-board-team-foot]');
       if (foot ? block.nextElementSibling !== foot || block.parentNode !== ctx.listEl : ctx.listEl.lastElementChild !== block) ctx.listEl.insertBefore(block, foot || null);
     }
@@ -581,6 +578,7 @@
       dispose() {
         if (disposed) return;
         leave(false);
+        if (modal) modal.dispose();
         windowRef.clearTimeout(trashTimer);
         trashTimer = 0;
         delKey = '';

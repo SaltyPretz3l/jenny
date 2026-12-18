@@ -1,6 +1,7 @@
 const { HOST_ERROR_CODES, TOOL_ERROR_CODES } = require('./error-codes');
 const { SidecarClient } = require('./sidecar-client');
 const { REQUESTED_CHAT_WORKSPACE_CAPABILITIES } = require('./chat-workspace-capabilities');
+const { buildRequestedSubagentControlCapabilities } = require('./subagent-control-capabilities');
 const { liveTeamSelection } = require('./team-engine-models');
 const { isModelTransitionActive } = require('./managed-engine-load');
 const {
@@ -69,6 +70,7 @@ function disposeSidecarClient(service) {
   service._sidecarClientErrorListener = null;
   service._sidecarClientLateNotificationListener = null;
   service._sidecarClientMonitorNotificationListener = null;
+  try { service.subagentControl?.invalidateAll?.('sidecar_disposed'); } catch (_) { /* best effort */ }
   client.dispose();
 }
 
@@ -78,6 +80,7 @@ function createSidecarClient(service) {
     service._emitServiceLog('ERROR', 'sidecar.client_error', {
       message: String(error && error.message || error),
     });
+    try { service.subagentControl?.markAllUncertain?.('sidecar_error'); } catch (_) { /* best effort */ }
   };
   const lateNotificationListener = (message) => {
     if (typeof service._recordLateSidecarEvent === 'function') {
@@ -113,6 +116,7 @@ function ensureSidecarClientAttached(service) {
     || service.sidecarClient.connected !== true;
   if (needsAttach) {
     service.sidecarClient.attachProcess(service.sidecarManager.process);
+    try { service.subagentControl?.handleProcessChanged?.(service.sidecarManager.process); } catch (_) { /* best effort */ }
   }
 }
 
@@ -131,6 +135,9 @@ async function initializeManagedSidecar(
     secrets: buildManagedSidecarSecrets(service, { telemetrySettings }),
     clientVersion: service.appVersion,
     chatWorkspaceCapabilities: REQUESTED_CHAT_WORKSPACE_CAPABILITIES,
+    ...(service.hostMode === 'server'
+      ? {}
+      : { subagentControlCapabilities: buildRequestedSubagentControlCapabilities(service.featureFlags) }),
   }, {
     signal,
     timeoutMs,

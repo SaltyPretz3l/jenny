@@ -114,7 +114,9 @@
       var ninferRows = managedSection()?.dirtyRows() || [];
       var dirty = dirtyFields(host).filter(function (field) { return !ninferRows.includes(field); });
       var draft = readTuningDraft(host);
-      var tuningDirty = dirty.filter(function (field) { return !['engine', 'mtp', 'modelPath', 'runtimePath', 'extraArgs'].includes(field); });
+      var tuningDirty = dirty.filter(function (field) {
+        return !['engine', 'mtp', 'modelPath', 'runtimePath', 'extraArgs', 'slots', 'kvCacheType', 'skipFitCap'].includes(field);
+      });
       if (rows.contextValueInvalid(host, contextBounds())) return;
       var ratioRaw = String(host?.querySelector?.('#modelTuningRatio')?.value || '').trim();
       var patch = dirty.length === 1 && dirty[0] === 'ratio' ? {} : { generationProfile: collectProfile(host) }; // row 206 C26: the ratio alone is set live

@@ -123,6 +123,7 @@ async function deleteSessionWithQuiescence(service, sessionId, options = {}) {
       // Row 58 W4: the derived conversation index; not awaited, never fails the delete.
       void purgeConversationIndex(service, normalizedSessionId);
       void closeBrowserPage(service, normalizedSessionId);
+      service.subagentControl?.invalidateSession?.(normalizedSessionId, 'session_deleted');
     }
     return committed.result;
   } catch (error) {

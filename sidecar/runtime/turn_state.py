@@ -300,6 +300,8 @@ CANCELLED_TERMINAL_SUBCODES = frozenset(
         "sidecar_cancel",
         # Electron cancels an in-flight turn with this when Jenny closes (dogfood TR-012).
         "app_shutdown",
+        # Owner stopped a single subagent attempt without stopping the parent (row 257).
+        "owner_stopped",
     }
 )
 

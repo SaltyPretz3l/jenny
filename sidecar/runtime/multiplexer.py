@@ -17,6 +17,8 @@ from sidecar.protocol import (
     SESSION_JOB_SETTLED_METHOD,
     SESSION_MAIL_ARRIVED_METHOD,
     SESSION_RUN_MODE_UPDATED_METHOD,
+    SESSION_TOOL_CALL_CANCELLED_METHOD,
+    SUBAGENT_CONTROL_METHOD,
 )
 from sidecar.runtime import subagent_slots as _subagent_slots
 from sidecar.runtime.chat_models import TerminalChatStateError
@@ -41,6 +43,15 @@ from sidecar.runtime.turn_state import (
 )
 from sidecar.runtime.turn_steers import STEER_NOTIFICATION_HANDLERS, PendingSteerQueue
 
+
+def _make_tool_call_cancels() -> Any:
+    from sidecar.runtime.turn_tool_cancels import PendingToolCallCancelRegistry
+    return PendingToolCallCancelRegistry()
+
+def _admit_tool_call_cancelled(params: Any, session_turn: Any, logger: Any) -> Any:
+    from sidecar.runtime.turn_tool_cancels import admit_tool_call_cancelled
+    return admit_tool_call_cancelled(params, session_turn, logger)
+
 SubAgentSlotAllocator = _subagent_slots.SubAgentSlotAllocator
 SubAgentSlotLease = _subagent_slots.SubAgentSlotLease
 SubAgentSlotLimitExceededError = _subagent_slots.SubAgentSlotLimitExceededError
@@ -64,6 +75,7 @@ _SESSION_TURN_NOTIFICATIONS = {
     SESSION_RUN_MODE_UPDATED_METHOD: apply_run_mode_update,
     SESSION_MAIL_ARRIVED_METHOD: admit_mail_arrived,
     SESSION_JOB_SETTLED_METHOD: admit_job_settled,
+    SESSION_TOOL_CALL_CANCELLED_METHOD: _admit_tool_call_cancelled,
     **STEER_NOTIFICATION_HANDLERS,
 }
 
@@ -107,6 +119,8 @@ class TurnCancellationHandle:
     pending_mail: PendingMailQueue = field(default_factory=PendingMailQueue)
     pending_job_notices: PendingJobNoticeQueue = field(default_factory=PendingJobNoticeQueue)
     pending_steers: PendingSteerQueue = field(default_factory=PendingSteerQueue)
+    tool_call_cancels: Any = field(default_factory=_make_tool_call_cancels)
+    subagent_registry: Any = None
     reason: str = "chat_cancelled"
     cancel_reasons: frozenset[str] = CANCELLED_TERMINAL_SUBCODES
     _event: threading.Event = field(default_factory=threading.Event)
@@ -287,6 +301,7 @@ class PrioritizedMessageWriter:
         self._lane_buffered_bytes = {"control": 0, "data": 0, "terminal": 0}
         self._soft_warning_active = False
         self._buffer_lock = threading.Lock()
+        self._space_available = threading.Condition(self._buffer_lock)
         self._closed = False
         self._write_error: BaseException | None = None
         self._thread = threading.Thread(
@@ -373,25 +388,8 @@ class PrioritizedMessageWriter:
         encoded_size: int,
         next_size: int,
     ) -> None:
-        self._soft_warning_active = True
-        log_event(
-            self._logger,
-            logging.WARNING,
-            component="runtime.transport",
-            event="sidecar.runtime.transport_backpressure_soft_warning",
-            message="sidecar transport queue is nearing the high-water mark",
-            status="warn",
-            data={
-                "buffered_bytes": next_size,
-                "next_frame_bytes": encoded_size,
-                "soft_water_mark_bytes": self._soft_water_mark_bytes,
-                "high_water_mark_bytes": self._high_water_mark_bytes,
-            },
-            buffered_bytes=next_size,
-            next_frame_bytes=encoded_size,
-            soft_water_mark_bytes=self._soft_water_mark_bytes,
-            high_water_mark_bytes=self._high_water_mark_bytes,
-        )
+        from sidecar.runtime.multiplexer_terminal import emit_soft_backpressure_warning_locked
+        emit_soft_backpressure_warning_locked(self, encoded_size, next_size)
 
     def stats(self) -> dict[str, int]:
         """Snapshot queue/budget state for backpressure diagnostics."""
@@ -412,6 +410,7 @@ class PrioritizedMessageWriter:
     def close(self, join_timeout_seconds: float = 1.0) -> WriterDrainResult:
         with self._buffer_lock:
             self._closed = True
+            self._space_available.notify_all()
         if self._thread.is_alive():
             self._thread.join(timeout=max(0.0, join_timeout_seconds))
         with self._buffer_lock:
@@ -459,6 +458,7 @@ class PrioritizedMessageWriter:
                         self._write_error = error
                         self._closed = True
                         self._release_frames_locked(remaining_frames)
+                        self._space_available.notify_all()
                     abandoned_count, abandoned_bytes = self._drain_pending_items()
                     self._logger.warning(
                         "Abandoned buffered sidecar output after writer failure",
@@ -476,6 +476,7 @@ class PrioritizedMessageWriter:
                     self._release_frames_locked((frame,))
                     if self._lane_buffered_bytes["data"] <= self._soft_reset_mark_bytes:
                         self._soft_warning_active = False
+                    self._space_available.notify_all()
 
     def _release_frames_locked(self, frames: tuple[_OutboundFrame, ...]) -> None:
         released_bytes = sum(frame.encoded_size for frame in frames)
@@ -534,6 +535,7 @@ class StdioTransportMultiplexer:
         self._active_turns_by_session: dict[str, TurnCancellationHandle] = {}
         # chat.cancel targets that never count toward the turn cap or a busy session.
         self._auxiliary_handles: dict[str, TurnCancellationHandle] = {}
+        self.host_policy_enforced: bool = False
         self._cancel_tombstones: dict[str, tuple[float, str]] = {}
         self._lock = threading.Lock()
         self._cancel_tombstone_ttl_seconds = max(cancel_tombstone_ttl_seconds, 0.1)
@@ -627,6 +629,14 @@ class StdioTransportMultiplexer:
         if response is not None:
             bundle.append(response)
         self._writer.enqueue_batch(bundle, lane="terminal")
+
+    def send_terminal_error_fallback(
+        self, response: dict[str, Any], *, wait_seconds: float = 5.0,
+    ) -> None:
+        from sidecar.runtime.multiplexer_terminal import enqueue_terminal_error
+        enqueue_terminal_error(
+            self._writer, _OutboundFrame, _OutboundBatch, response, wait_seconds=wait_seconds,
+        )
 
     def has_active_session_turn(self, session_id: str | None) -> bool:
         """True when a live chat.send turn is registered for this session.
@@ -855,9 +865,7 @@ class StdioTransportMultiplexer:
         method = envelope.method or ""
         if method == CHAT_CANCEL_METHOD:
             version_error = validate_method_version(
-                method=method,
-                message_id=envelope.message_id,
-                params=envelope.params,
+                method=method, message_id=envelope.message_id, params=envelope.params,
                 invalid_params_code=_INVALID_PARAMS_CODE,
                 version_mismatch_code=CMP_PROTO_VERSION_MISMATCH,
             )
@@ -874,32 +882,29 @@ class StdioTransportMultiplexer:
                         self.send_control(version_error)
                     except TransportBackpressureError as backpressure_error:
                         self._log_control_frame_rejected(
-                            method=method,
-                            request_id=None,
-                            message_id=envelope.message_id,
-                            error=backpressure_error,
+                            method=method, request_id=None,
+                            message_id=envelope.message_id, error=backpressure_error,
                         )
-                return None
-            self._handle_cancel_request(message)
-            return None
-        if method == ENGINE_ACTIVITY_METHOD:
-            # Fire-and-forget liveness stamp from the shell's managed-engine
-            # stderr capture; never dispatched, never answered (throttled
-            # shell-side, so no per-message logging here either).
-            record_engine_activity()
-            return None
-        session_handler = _SESSION_TURN_NOTIFICATIONS.get(method)
-        if session_handler is not None:
+            else:
+                self._handle_cancel_request(message)
+        elif method == SUBAGENT_CONTROL_METHOD:
+            from sidecar.runtime.subagent_control_dispatch import route_multiplexer_control_message
+            route_multiplexer_control_message(self, envelope)
+        elif method == ENGINE_ACTIVITY_METHOD:
+            record_engine_activity()  # fire-and-forget liveness stamp; never answered.
+        elif (session_handler := _SESSION_TURN_NOTIFICATIONS.get(method)) is not None:
             session_handler(envelope.params, self._session_turn, self._logger)
-            return None
-        if envelope.kind == "response":
-            if self._route_approval_response(message):
-                return None
-        return message
+        elif envelope.kind != "response" or not self._route_approval_response(message):
+            return message
+        return None
 
     def _session_turn(self, session_id: str) -> TurnCancellationHandle | None:
         with self._lock:
             return self._active_turns_by_session.get(session_id)
+
+    def lookup_request_handle(self, request_id: str) -> TurnCancellationHandle | None:
+        with self._lock:
+            return self._active_turns.get(request_id) or self._auxiliary_handles.get(request_id)
 
     def _route_approval_response(self, message: dict[str, Any]) -> bool:
         raw_id = message.get("id")

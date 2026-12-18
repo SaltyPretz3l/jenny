@@ -98,10 +98,9 @@ test('flag on, no host: host handlers exist; member calls load no host module an
   assert.deepEqual(touched, []);
 });
 
-// Since slice 1g-1 the status opens the saved config (read only) to say whether this PC hosted a team
-// before; with none saved it writes nothing, makes no directory and never asks the key store. Since slice 5-6
-// the controller's start-up sweep first looks (lstat, read only) whether a team-host folder is there at all.
-test('flag on: hostStatus with no host answers stopped, deployed false, and only opens the config to read it', async (t) => {
+// Row 203 C2: hostStatus with no team-host folder answers stopped/deployed:false via the lightweight
+// authoritative absence check in team-data-probe without loading services/team/host/ or opening any config file.
+test('flag on: hostStatus with no host answers stopped, deployed false, and loads no host module', async (t) => {
   const dir = tempProfile(t, 'jenny-host-off-');
   clearModules();
   const touched = spyFs(t, path.join(dir, 'team-host'));
@@ -118,7 +117,8 @@ test('flag on: hostStatus with no host answers stopped, deployed false, and only
   assert.equal(answer.host.state, 'stopped');
   assert.equal(answer.host.deployed, false);
   assert.equal(answer.host.team_id, null);
-  assert.deepEqual(touched, [['lstatSync', path.join(dir, 'team-host')], ['openSync', path.join(dir, 'team-host', 'host-config.json')]]);
+  assert.deepEqual(loadedHostModules(), [], 'no host module loads when no host data exists');
+  assert.deepEqual(touched, [['lstatSync', path.join(dir, 'team-host')]]);
   assert.equal(fs.existsSync(path.join(dir, 'team-host')), false, 'nothing created');
   assert.equal(storeAsked, 0, 'the key store is never asked');
   await shutdown[0]();
@@ -148,6 +148,8 @@ test('the shutdown task waits for both stops even when one of them fails', async
 // loaded service to dial that one team now; any other state, a repeat, or a service not loaded yet asks nothing.
 test('the host going running asks the loaded team service to retry the host team once per transition', async (t) => {
   const dir = tempProfile(t, 'jenny-host-off-');
+  fs.mkdirSync(path.join(dir, 'team-host'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'team-host', 'host-config.json'), '{}');
   clearModules();
   const { registerTeam } = require('../services/main/team-registration');
   const ipcMain = fakeIpcMain();

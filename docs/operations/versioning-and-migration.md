@@ -1,6 +1,6 @@
 # Versioning and Migration Policy
 
-Last reviewed against source: 2026-10-03
+Last reviewed against source: 2026-12-16
 
 Single-page operator doc for the versioned surfaces and credential-storage
 posture between the Electron shell and the Python sidecar. The original THOTH Phase 5F and Round-2 K6/O4 evidence remains in
@@ -26,6 +26,9 @@ Live constants and schema registries below own the current values.
 - [Ollama catalog cache schema (JSON)](#ollama-catalog-cache-schema-json)
 - [Plugin platform schemas (retired)](#plugin-platform-schemas-retired)
 - [Standalone MCP configuration schema (JSON)](#standalone-mcp-configuration-schema-json)
+- [File access rules schema (JSON)](#file-access-rules-schema-json)
+- [Team schemas (JSON)](#team-schemas-json)
+- [Desktop Remote Control schemas](#desktop-remote-control-schemas)
 - [FileJsonStore corruption policy](#filejsonstore-corruption-policy)
 - [Cache boundary marker (accepted risk)](#cache-boundary-marker-accepted-risk)
 
@@ -125,8 +128,8 @@ of the retired sidecar method receive JSON-RPC `METHOD_NOT_FOUND`.
 **Release checklist.**
 
 1. Bump the constant in both files in the same commit:
-   - [sidecar/protocol.py:14](../../sidecar/protocol.py) — `API_VERSION`.
-   - [services/backend/sidecar-client.js:5](../../services/backend/sidecar-client.js) —
+   - [sidecar/protocol.py:13](../../sidecar/protocol.py) — `API_VERSION`.
+   - [services/backend/sidecar-client.js:34](../../services/backend/sidecar-client.js) —
      `const API_VERSION`.
 2. Verify there are only these two sites (grep protects the invariant):
    `rg -n "API_VERSION\s*=" sidecar/protocol.py services/backend/sidecar-client.js`.
@@ -151,11 +154,40 @@ Registry rows are display-safe metadata:
   "surface": "Electron session store",
   "owner": "electron",
   "kind": "json_schema",
-  "version": 23,
+  "version": 30,
   "forward_policy": "migrate_forward_block_future_write",
-  "source": "services/backend/session-store-migrations.js"
+  "source": "services/backend/electron-session-store.js"
 }
 ```
+
+### Current registered rows
+
+| Registry ID | Owner | Version | Forward policy | Source |
+|---|---|---|---|---|
+| `app.version` | `electron` | `1.13.0` | `lockstep_release` | `package.json` |
+| `protocol.api` | `electron-sidecar` | `"2026-10-15"` | `lockstep_api_version` | `services/backend/sidecar-client.js` |
+| `electron.session_store` | `electron` | `30` | `migrate_forward_block_future_write` | `services/backend/electron-session-store.js` |
+| `electron.session_turn_events` | `electron` | `4` | `migrate_forward_block_future_write` | `services/backend/electron-session-store.js` |
+| `electron.shell_config` | `electron` | `63` | `migrate_forward_block_future_write` | `services/shell-config-state.js` (`CONFIG_VERSION` in `services/shell-config-migrations.js`) |
+| `electron.session_export` | `electron` | `2` | `reject_future_format` | `services/backend/session-export-import.js` |
+| `electron.turn_event_journal` | `electron` | `2` | `migrate_forward_preserve_future_block_write` | `services/backend/turn-event-journal.js` |
+| `electron.terminal_repair_store` | `electron` | `1` | `preserve_future_block_write` | `services/backend/terminal-repair-store.js` |
+| `electron.scheduled_tasks` | `electron` | `4` | `preserve_future_block_write` | `services/scheduler-service.js` |
+| `electron.turn_diagnostics` | `electron` | `1` | `integer_schema_only` | `services/backend/turn-diagnostic-dump.js` |
+| `electron.usage_history` | `electron` | `3` | `preserve_future_block_write` | `services/usage-history-service.js` |
+| `electron.usage_rollup` | `electron` | `2` | `preserve_future_block_write` | `services/usage-rollup.js` |
+| `electron.jenny_status` | `electron` | `4` | `additive_only` | `services/backend/jenny-status-composer.js` |
+| `electron.mcp_servers` | `electron` | `2` | `migrate_legacy_preserve_future_block_write` | `services/mcp-config-store.js` |
+| `electron.project_boards` | `electron` | `1` | `preserve_future_block_write` | `services/boards/board-store.js` (`BOARD_SCHEMA_VERSION` in `services/boards/board-ids.js`) |
+| `sidecar.protocol_api` | `sidecar` | `"2026-10-15"` | `lockstep_api_version` | `sidecar/protocol.py` |
+| `sidecar.diagnostics_log` | `sidecar` | `1` | `integer_schema_only` | `sidecar/runtime/diagnostics.py` |
+| `sidecar.memory_store` | `sidecar` | `10` | `reject_future` | `sidecar/ai/memory/store_migrations.py` |
+| `sidecar.embedding_index` | `sidecar` | `3` | `rewrite_metadata_on_upgrade` | `sidecar/ai/memory/embedding.py` |
+| `sidecar.semantic_catalog` | `sidecar` | `4` | `reject_future_rebuild_corrupt_cache` | `sidecar/ai/semantic/store.py` |
+| `sidecar.conversation_index` | `sidecar` | `1` | `reject_future_rebuild_corrupt_cache` | `sidecar/ai/conversations/store.py` |
+| `sidecar.runtime_gap` | `sidecar` | `1` | `additive_notification_schema` | `sidecar/runtime/runtime_gap.py` |
+| `sidecar.ollama_template_registry` | `sidecar` | `1` | `additive_registry_schema` | `sidecar/ai/engines/ollama_templates.py` |
+| `sidecar.ollama_model_catalog_cache` | `sidecar` | `1` | `preserve_future_cache_schema` | `sidecar/ai/engines/ollama_catalog_cache.py` |
 
 The sidecar publishes its rows as additive `schema_versions` on `initialize`
 and `harness.inspect`. Electron normalizes those rows and exposes the combined
@@ -349,7 +381,7 @@ stage tests. Every schema bump must add the immediate predecessor fixture
 
 ## Electron session store schema (JSON)
 
-**Source of truth:** `STORE_SCHEMA_VERSION = 25` in
+**Source of truth:** `STORE_SCHEMA_VERSION = 30` in
 [services/backend/session-store-migrations.js](../../services/backend/session-store-migrations.js).
 
 The informal combined shape below describes normalized in-memory session data,
@@ -365,7 +397,7 @@ still accepted by the migration path. Migrations run on every load via
 
 ```jsonc
 {
-  "schema_version": 25,           // integer; always equals STORE_SCHEMA_VERSION on write
+  "schema_version": 30,           // integer; always equals STORE_SCHEMA_VERSION on write
   "sessions": {
     "<session_id>": {
       "id": "<session_id>",
@@ -427,7 +459,7 @@ Top-level store fields (`schema_version`, `sessions`) follow the same rule:
 `normalizeStorePayload` only re-serializes known fields. Unknown top-level
 fields are dropped on the next write.
 
-### Migration chain (v1 -> v25)
+### Migration chain (v1 -> v30)
 
 | From | To | Repair function | What changed |
 |---|---|---|---|
@@ -454,6 +486,11 @@ fields are dropped on the next write.
 | 22 | 23 | identity | Chat files move to a base plus append-only journal; record unchanged. |
 | 23 | 24 | `repairSessionForV24` | Add the bounded per-chat `suggested_changes` record (Propose mode, row 35); older chats get an empty record. |
 | 24 | 25 | `repairSessionForV25` | Add the six chat-workspace coordination fields with inert defaults (`spawned_from` null, `coordination_revision` 0, `coordination_receipts` empty, `chat_proposals`, `session_mail`, `workspace_view`); every existing field is preserved. |
+| 25 | 26 | `repairSessionForV26` | Add `session_role` (`'primary'` on the profile's single Jenny chat, else `null`); prevents older builds from dropping the field and demoting the chat. |
+| 26 | 27 | `repairSessionForV27` ([message-author.js](../../services/backend/message-author.js)) | Add the team user-message `author` field. |
+| 27 | 28 | `repairSessionForV28` ([session-allowed-nodes.js](../../services/backend/session-allowed-nodes.js)) | Add the team `allowed_nodes` list. |
+| 28 | 29 | `repairSessionForV29` ([board-turn-stamp.js](../../services/boards/board-turn-stamp.js)) | Add the user-message `board_id` (the board a turn was sent from). |
+| 29 | 30 | `repairSessionForV30` ([team-message-fields.js](../../services/backend/team-message-fields.js)) | Add the `team_message` row kind and the session's `team_status` / `team_pinned` fields (row 223). |
 
 Each upgrade is idempotent and runs on every load. The matching one-line
 comments beside each `repairSessionForV*` helper in
@@ -470,9 +507,9 @@ record format in [session-journal.js](../../services/backend/session-journal.js)
 
 | File | Content |
 |---|---|
-| `<session_id>.json` | Base: `{"journal_epoch": N, "schema_version": 25, "session": {...}}` |
+| `<session_id>.json` | Base: `{"journal_epoch": N, "schema_version": 30, "session": {...}}` |
 | `<session_id>.<N>.journal` | Delta records appended since base epoch N was written. |
-| `_index.json` | Base: `{"journal_epoch": N, "schema_version": 25, "sessions": {...}}` |
+| `_index.json` | Base: `{"journal_epoch": N, "schema_version": 30, "sessions": {...}}` |
 | `_index.<N>.journal` | Delta records for the index (a changed summary is a `set`, a deleted chat an `unset`). |
 
 - `journal_epoch` is the first key of a base. `0` or absent means the file was
@@ -539,13 +576,13 @@ migrations and compatibility"). `ElectronSessionStore` stays the only owner.
 
 ### Template for the next migration
 
-For the next incompatible session shape, bump `STORE_SCHEMA_VERSION` to 26,
-add/export a pure idempotent `repairSessionForV26(session)` helper, and append
-`[26, repairSessionForV26]` to `SESSION_MIGRATION_STEPS` in
+For the next incompatible session shape, bump `STORE_SCHEMA_VERSION` to 31,
+add/export a pure idempotent `repairSessionForV31(session)` helper, and append
+`[31, repairSessionForV31]` to `SESSION_MIGRATION_STEPS` in
 `services/backend/session-store-migrations.js`. The ordered `< threshold` loop
 applies each relevant repair and re-normalizes linked-session IDs.
 
-Cover v25 → v26, repeated normalization and forward-version write refusal with
+Cover v30 → v31, repeated normalization and forward-version write refusal with
 focused migration/session-store tests. Update the schema registry (which imports
 the live constant), this table and immutable release-compat fixtures together.
 Do not rewrite existing historical fixtures or reset the schema to an older value.
@@ -628,15 +665,20 @@ defaults false and does not require another schema bump. The additive
 key reads `copy` for a profile that already had the sandbox on and `synced`
 otherwise. V54 introduces runtime defaults, v55 the automatic-approval streak cap, v56
 workspace split-pane state, v57 the default-zoom migration, v58 retires hidden
-token-budget/compaction tuning overrides, and v59 drops retired Home weather
-coordinates. Older schema notes below explain earlier transitions rather than
+token-budget/compaction tuning overrides, v59 drops retired Home weather
+coordinates, v60 seeds sparse `workspace.tabPanes` for two-pane workspaces
+(row 190 Wave 3), v62 (subsuming v61) clears pre-Nov-11 and Nov-11 work-budget
+raises while keeping intentional lowerings, and v63 introduces the
+`commandSandbox` intro migration distinguishing brand-new profiles from existing
+ones (row 214 Q3). Older schema notes below explain earlier transitions rather than
 the complete current shape.
 Hosted configuration and command-worker journals are separate contracts; see
 [hosting operations](HOSTED_JENNY.md) and
 [desktop sandbox operations](DESKTOP_COMMAND_SANDBOX.md).
 
-**Source of truth:** `CONFIG_VERSION = 59` in
-[services/shell-config-state.js](../../services/shell-config-state.js), consumed
+**Source of truth:** `CONFIG_VERSION = 63` in
+[services/shell-config-migrations.js](../../services/shell-config-migrations.js)
+(re-exported by [services/shell-config-state.js](../../services/shell-config-state.js)), consumed
 by [services/shell-config-service.js](../../services/shell-config-service.js).
 
 The persisted file is `{userData}/shell-config.json`. It owns display-safe shell
@@ -728,22 +770,21 @@ them at 0 and is rewritten at v2.
 
 ## Personality workspace schema (JSON)
 
-**Source of truth:** `PERSONALITY_WORKSPACE_SCHEMA_VERSION = 2` in
-`services/personality-workspace-service.js`, persisted as
+**Source of truth:** `PERSONALITY_WORKSPACE_SCHEMA_VERSION = 3` in
+[services/personality-workspace-service.js](../../services/personality-workspace-service.js), persisted as
 `personality/default-workspace/.personality-state.json` under Electron's
 `userData` directory.
 
-The v1-to-v2 migration is exact-content and transactional. It replaces only
-IDENTITY, SOUL, USER, and MEMORY files whose SHA-256 matches a frozen app-owned
-v1 stock template. Every non-matching file is left byte-identical. Legacy
-`BOOTSTRAP.md` is removed only on its exact app-owned hash, and
-`.bootstrap-state.json` only when it parses as the bounded v1 app state shape.
-The state file is written last; any earlier failure restores every managed file
-snapshot and leaves the schema unadvanced.
-
-Missing or malformed state is treated as v1 and safely upgraded. Version 2 is
-idempotent and seeds only missing non-injecting placeholders. Versions greater
-than 2 reject reads and writes without modifying workspace files. Chat treats
+The v2-to-v3 migration ([services/personality-workspace-migration.js](../../services/personality-workspace-migration.js))
+collapses the five-file personality workspace into three user-owned files
+(`PERSONALITY.md`, `USER.md`, `MEMORY.md`) and archives retired inputs
+(`IDENTITY.md`, `SOUL.md`, `memory/**`) byte-identical under `legacy/` without
+rewriting user bytes in place. It is journalled and transactional (rolling back
+on failure), idempotent, and self-healing (missing or malformed state reads as
+v1 while never overwriting an existing non-placeholder `PERSONALITY.md`). The
+earlier v1-to-v2 step replaced only stock templates matching frozen SHA-256
+hashes and retired `BOOTSTRAP.md`/`.bootstrap-state.json`. Versions greater
+than 3 reject reads and writes without modifying workspace files. Chat treats
 the advanced block as optional, emits a bounded
 `chat.personality_compile_failed` warning, and continues with the canonical
 runtime profile.
@@ -754,7 +795,7 @@ runtime profile.
 [services/tools/tool-manifest.json](../../services/tools/tool-manifest.json).
 Electron derives the schema through
 [services/tool-config-schema.js](../../services/tool-config-schema.js) with
-`TOOL_CONFIG_SCHEMA_VERSION = 1`; the Python sidecar validates and exposes the
+`TOOL_CONFIG_SCHEMA_VERSION = 2`; the Python sidecar validates and exposes the
 same manifest metadata through `ConfigField` in
 [sidecar/ai/tools/config_utils.py](../../sidecar/ai/tools/config_utils.py) and
 the descriptor catalog in
@@ -1018,6 +1059,44 @@ notification, turn-event kind, or durable sidecar state. Configuration edits or
 `CMP-MCP-0009` tool-surface drift invalidate approval and return the row to
 disabled/pending review. See
 [MCP servers](../TOOLS.md#mcp-servers) for the trust model.
+
+## File access rules schema (JSON)
+
+**Source of truth:** `FILE_ACCESS_SCHEMA_VERSION = 1` in
+[services/tools/file-access-rules.js](../../services/tools/file-access-rules.js) (row 252).
+
+Persisted in its own JSON file under Electron's `userData` (separate from
+`tool-permissions.json` so older builds keep reading permission documents and
+permission exports never carry external file grants). The closed document keys
+are `revision`, `rules` (at most `MAX_FILE_ACCESS_RULES = 200`), and
+`schema_version`; each rule holds `created_at`, `id` (`far_<32 hex>`), `kind`
+(`file` or `folder`), `path`, `project_id`, and `root_id`. Rules are read-only,
+desktop-Settings-only, and re-validated on every read against the physical target
+and project folder identity. Future schemas stay read-only and block writes.
+
+## Team schemas (JSON)
+
+Team data spans the member client record under `<userData>/team/<team_id>/` and
+the team host stores under the host profile:
+
+- **Member client record:** [services/team/client-file.js](../../services/team/client-file.js) — `CLIENT_SCHEMA_VERSION = 2` (adds local drafts and unsent outbox; migrates v1 forward) and `INTERNET_SCHEMA_VERSION = 3` (written only when `host_name` or `relay_url` is set so LAN records stay v2-compatible). Unknown or newer versions are refused without rewriting.
+- **Team chat & channel stores:** [services/host/team-chat-schema.js](../../services/host/team-chat-schema.js) — message/index/segment `SCHEMA_VERSION = 1`, channel document `CHANNEL_SCHEMA_VERSION = 5` (v2 `participants`, v3 profile/archive, v4 `project_id` for `project_sub`, v5 channel `jenny` settings and `jenny_log`), and read state `READ_SCHEMA_VERSION = 2` (per-thread `read_seq`).
+- **Team membership, audit & project rules:** [server/team/member-schema.js](../../server/team/member-schema.js) (`SCHEMA_VERSION = 4`), [server/team/audit-log.js](../../server/team/audit-log.js) (`AUDIT_SCHEMA_VERSION = 8`), [server/team/project-audit.js](../../server/team/project-audit.js) (`PROJECT_AUDIT_SCHEMA_VERSION = 5`), [server/team/project-rules-store.js](../../server/team/project-rules-store.js) (`PROJECT_RULES_SCHEMA_VERSION = 2`), and [server/team/usage-log.js](../../server/team/usage-log.js) (`USAGE_LOG_SCHEMA_VERSION = 1`).
+- **Team collaboration & execution stores:** [server/team/collab-contract.js](../../server/team/collab-contract.js) (`SCHEMA_VERSIONS`: `session_store: 30`, `channel: 5`, `conv_threads: 1`, `project_brain: 1`, `project_policy: 2`, `project_snapshots: 1`, `project_runner: 1`, `parked_approvals: 1`, `channel_briefs: 1`), plus [server/team/execution/execution-store.js](../../server/team/execution/execution-store.js) (`SCHEMA_VERSION = 1`) and [server/team/execution/dep-prepare.js](../../server/team/execution/dep-prepare.js) (`SCHEMA_VERSION = 1`).
+- **Project boards (desktop & team host):** [services/boards/board-ids.js](../../services/boards/board-ids.js) (`BOARD_SCHEMA_VERSION = 1`, registered as `electron.project_boards`), plus host board index/journal/proposals v1 under `server/team/boards/`.
+
+## Desktop Remote Control schemas
+
+**Source of truth:** [services/remote/remote-contracts.js](../../services/remote/remote-contracts.js)
+(`REMOTE_PROTOCOL_VERSION = 1`) and [services/remote/remote-device-store.js](../../services/remote/remote-device-store.js)
+(`RECORD_SCHEMA = 1`).
+
+Paired-device records live exclusively in Electron `safeStorage` under
+`remote_control:v2:record` (with push/webhook secrets under
+`remote_control:v2:vapid` and `remote_control:v2:webhook_token` in
+[services/remote/remote-push.js](../../services/remote/remote-push.js)). The
+retired v1 key `remote_control:record` is purged at startup and never read or
+written. All `/api/remote/v1` wire operations use closed Ajv schemas (`additionalProperties: false`).
 
 ## FileJsonStore corruption policy
 

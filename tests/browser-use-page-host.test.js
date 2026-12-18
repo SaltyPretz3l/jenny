@@ -486,3 +486,55 @@ test('a page is heard only while it is on screen', () => {
   host.offscreen({ width: 10, height: 10 });
   assert.equal(wc.audioMuted, true);
 });
+
+test('fullscreen permission is allowed only while the page is on screen', () => {
+  const { host, session } = setup();
+  const ask = () => {
+    let answer;
+    session.permissionRequestHandler({}, 'fullscreen', (value) => { answer = value; });
+    return answer;
+  };
+  assert.equal(ask(), false, 'parked page cannot enter fullscreen');
+  host.place({ x: 10, y: 20, width: 640, height: 480 });
+  assert.equal(ask(), true, 'visible page can enter fullscreen');
+  host.offscreen({ width: 640, height: 480 });
+  assert.equal(ask(), false, 'parked again: refused');
+});
+
+test('HTML fullscreen expands the view to the window, ignores panel resizes, and restores on leave', () => {
+  const { host, view, wc, electron } = setup();
+  host.place({ x: 900, y: 50, width: 640, height: 800 });
+  wc.emit('enter-html-full-screen');
+  assert.deepEqual(view.bounds, { x: 0, y: 0, width: 1600, height: 900 });
+
+  electron.window.contentBounds = { x: 0, y: 0, width: 1920, height: 1080 };
+  electron.window.emit('resize');
+  assert.deepEqual(view.bounds, { x: 0, y: 0, width: 1920, height: 1080 });
+
+  // Renderer placement resize while fullscreen updates homeRect without snapping the view back.
+  host.place({ x: 1100, y: 50, width: 780, height: 980 });
+  assert.deepEqual(view.bounds, { x: 0, y: 0, width: 1920, height: 1080 });
+
+  wc.emit('leave-html-full-screen');
+  assert.deepEqual(view.bounds, { x: 1100, y: 50, width: 780, height: 980 });
+  assert.equal(electron.window.listenerCount('resize'), 0);
+  assert.equal(electron.window.listenerCount('enter-full-screen'), 0);
+});
+
+test('parking or disposing while fullscreen exits window fullscreen and detaches window listeners', async () => {
+  const { host, wc, electron } = setup();
+  host.place({ x: 10, y: 20, width: 640, height: 480 });
+  electron.window.fullScreen = true;
+  wc.emit('enter-html-full-screen');
+  host.offscreen({ width: 640, height: 480 });
+  assert.equal(electron.window.fullScreen, false);
+  assert.equal(electron.window.listenerCount('resize'), 0);
+
+  host.place({ x: 10, y: 20, width: 640, height: 480 });
+  electron.window.fullScreen = true;
+  wc.emit('enter-html-full-screen');
+  await host.dispose();
+  assert.equal(electron.window.fullScreen, false);
+  assert.equal(electron.window.listenerCount('resize'), 0);
+  assert.equal(electron.window.listenerCount('enter-full-screen'), 0);
+});

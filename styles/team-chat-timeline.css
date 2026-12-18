@@ -4,7 +4,8 @@
   background: var(--bg-base);
 }
 
-.team-timeline {
+.team-timeline,
+.team-thread__log {
   position: relative;
   display: flex;
   flex: 1;
@@ -26,9 +27,10 @@
 }
 
 /* Audit S1: the message log's scrollbar is the personal chat's: the shared slim scrollbar (row 255,
- * .inv-scroll-slim in renderer/inventory/inventory.css) in a stable gutter. Keyboard scrolling is unchanged. */
+ * .inv-scroll-slim in renderer/inventory/inventory.css) in a stable gutter on both edges so centered
+ * rows stay aligned with the composer. Keyboard scrolling is unchanged. */
 .team-scroll {
-  scrollbar-gutter: stable;
+  scrollbar-gutter: stable both-edges;
 }
 
 .team-jump {
@@ -107,11 +109,12 @@
   display: grid;
   grid-template-columns: 30px minmax(0, 1fr);
   column-gap: 12px;
-  padding: 2px 18px;
+  padding: 4px 18px;
+  border-radius: var(--radius-md);
 }
 
 .team-msg[data-first="true"] {
-  margin-top: 9px;
+  margin-top: 7px;
 }
 
 .team-msg:hover,
@@ -273,6 +276,48 @@
   margin-inline-start: 6px;
 }
 
+/* Unified inline Markdown (edited) history disclosure (row 259, D3 B) */
+.team-inline-hist {
+  margin-block: 6px 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-surface) 72%, transparent);
+}
+
+.team-inline-hist__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 6px 8px 4px 12px;
+  border-block-end: 1px solid var(--line);
+}
+
+.team-inline-hist__title {
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.team-inline-hist__note {
+  margin: 0;
+  padding: 6px 12px;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+.team-inline-hist__note[data-tone="danger"] {
+  color: var(--text-danger-soft);
+}
+
+.team-inline-hist__note--end {
+  border-block-start: 1px solid var(--line);
+}
+
+.team-inline-hist .team-ver {
+  padding: 8px 12px;
+}
+
 .team-msg__deleted {
   font-size: var(--font-size-footnote);
   font-style: italic;
@@ -392,7 +437,7 @@
   }
 }
 
-/* the two text areas size to their text (no script measures them); edit in place and the delete confirm sit in the row */
+/* the two text areas size to their text (no script measures them); edit in place sits in the row */
 .team-edit__input,
 .team-composer__input {
   display: block;
@@ -437,13 +482,8 @@
   color: var(--text-muted);
 }
 
-.team-confirm {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--font-size-footnote);
-  color: var(--text-primary);
+.team-modal .team-approval-ask {
+  margin-block-start: 0;
 }
 
 /* the composer: the typing line keeps its height, so nothing above it shifts */

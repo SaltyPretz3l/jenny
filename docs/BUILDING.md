@@ -103,8 +103,8 @@ majors are intentionally rejected before dependency installation.
   - `npm run sbom:sidecar`
 - The runtime updater uses `electron-updater` and `latest.yml` SHA512 metadata.
   The release body also carries a SHA256 audit manifest generated with the
-  maintainer tooling in the private source repository (`scripts/release/`,
-  not part of this tree):
+  maintainer tooling in `scripts/release/` (present in the private source
+  repository and excluded from the public export stage):
   - `python scripts/release/append_sha_manifest.py dist\*.exe dist\*.yml`
 - Release versions are cut with the same maintainer tooling:
   - `python scripts/release/cut_release.py <version>`
@@ -183,7 +183,12 @@ writes the `.<ext>` default value, which can make Jenny the default app.
   `npm run pack:dir`, then `dist\win-unpacked\resources\bin\jenny.cmd -V` and
   `... doctor --json`.
 - No fuse may disable `RunAsNode` (`ELECTRON_RUN_AS_NODE`): every installed CLI
-  depends on it.
+  depends on it (accepted trade-off until a standalone launcher or Rust CLI replaces
+  the `ELECTRON_RUN_AS_NODE=1` shim; tracked in `docs/plans/field-notes/debt-register.md`).
+  Packaged builds disable Node options and inspector arguments, require the application
+  ASAR and request embedded integrity verification (checked on Windows by
+  `scripts/packaging/verify-windows-package.js`). The macOS app and helpers retain JIT
+  support without DYLD injection or a library-validation exemption.
 
 See [Jenny CLI](operations/JENNY_CLI.md) for the installed paths and limits.
 
@@ -661,7 +666,16 @@ automatically (no workflow edit needed):
   `WIN_CSC_KEY_PASSWORD`. Ignored when Azure signing is configured.
 - **Apple Developer ID** ($99/yr): `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`,
   `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`. Then add `notarize: true` to
-  the `mac` block in `electron-builder.yml`.
+  the `mac` block in `electron-builder.yml`. **Signed macOS sidecar gate (JB-069):**
+  `build/entitlements.mac.plist` intentionally omits `disable-library-validation`;
+  because the macOS PyInstaller sidecar currently builds `--onefile` without a
+  codesign identity (and loads native wheels from `sidecar-media-site`), before
+  shipping a signed/notarized Mac build either move the macOS sidecar to signed
+  `onedir` (signing every `.dylib`/`.so` in `sidecar-runtime` and `sidecar-media-site`
+  and refreshing `manifest.json` in `afterSign`) or sign only
+  `Contents/Resources/sidecar/sidecar` with a sidecar-only library-validation
+  entitlement while keeping `Jenny.app` strict, and verify with
+  `scripts/packaging/verify_macos_release.py` on the signed bundle.
 
 #### Auto-update notes
 

@@ -286,60 +286,6 @@
   flex-wrap: wrap;
 }
 
-.approval-batch-action {
-  appearance: none;
-  font-family: inherit;
-  font-size: var(--tl-font-meta);
-  font-weight: var(--tl-weight-label);
-  letter-spacing: 0;
-  text-transform: none;
-  padding: var(--space-2) var(--space-4);
-  border-radius: var(--tl-radius-chip);
-  border: 1px solid color-mix(in srgb, var(--border-default) 76%, transparent);
-  background: color-mix(in srgb, var(--surface-input-background) 88%, transparent);
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition:
-    background-color var(--motion-duration-fast) var(--motion-ease-standard),
-    border-color var(--motion-duration-fast) var(--motion-ease-standard),
-    color var(--motion-duration-fast) var(--motion-ease-standard);
-}
-
-.approval-batch-action:hover {
-  border-color: color-mix(in srgb, var(--tl-status-warn) 56%, var(--border-default));
-  color: var(--tl-status-warn);
-}
-
-.approval-batch-action:focus-visible {
-  outline: 2px solid var(--focus-outline);
-  outline-offset: 2px;
-}
-
-/* "Allow all once" is the ordinary answer and carries the success tone. The
-   bar offers no standing permission (row 192 C7): "Always allow" lives on each
-   card only. */
-.approval-batch-action--allow-once {
-  border-color: color-mix(in srgb, var(--widget-tool-success-color) 50%, var(--border-default));
-  color: var(--widget-tool-success-color);
-}
-
-.approval-batch-action--allow-once:hover {
-  background: color-mix(in srgb, var(--widget-tool-success-color) 12%, transparent);
-  border-color: var(--widget-tool-success-color);
-  color: var(--widget-tool-success-color);
-}
-
-.approval-batch-action--deny {
-  border-color: color-mix(in srgb, var(--text-danger-emphasis) 44%, var(--border-default));
-  color: var(--text-danger-emphasis);
-}
-
-.approval-batch-action--deny:hover {
-  background: color-mix(in srgb, var(--text-danger-emphasis) 12%, transparent);
-  border-color: var(--text-danger-emphasis);
-  color: var(--text-danger-emphasis);
-}
-
 .resume-turn-affordance {
   display: flex;
   align-items: center;

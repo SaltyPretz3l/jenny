@@ -90,7 +90,7 @@
   // `prefix`: the conversation's own (renderer-team-project-conversation.js): two conversations in one document never share an id.
   function composerFieldHtml(title = '', prefix = '') {
     const label = placeholderOf(title);
-    return '<textarea class="team-composer__input" id="' + escapeHtml(prefix + BOX_ID) + '" dir="auto" rows="1" spellcheck="true" maxlength="' + PROMPT_MAX + '" aria-label="' + escapeHtml(label)
+    return '<textarea class="team-composer__input" id="' + escapeHtml(prefix + BOX_ID) + '" dir="auto" rows="1" spellcheck="true" data-composer-image-paste="true" maxlength="' + PROMPT_MAX + '" aria-label="' + escapeHtml(label)
       + '" placeholder="' + escapeHtml(label) + '" aria-describedby="' + escapeHtml(prefix + HINT_ID + ' ' + prefix + KEYS_ID) + '" data-project-input="prompt" data-dictation-target="team-box"></textarea>';
   }
   // X3: what the field's second description says (a visually hidden element of the shell, `keysHtml`), never the visible rule.
@@ -238,7 +238,7 @@
         const more = jt('team.conv.moreWays', 'More ways to allow');
         const split = doc.createElement('span');
         split.className = 'tool-approve-split';
-        const caret = inv().actionButton({ plain: true, id: 'more', className: 'tool-approve-btn tool-approve-caret', ariaLabel: more, title: more, ariaHaspopup: 'menu', ariaExpanded: false,
+        const caret = inv().actionButton({ variant: 'primary', size: 'sm', id: 'more', className: 'tool-approve-btn tool-approve-caret', ariaLabel: more, title: more, ariaHaspopup: 'menu', ariaExpanded: false,
           disabled: Boolean(s.busy), trustedHtml: column.CHEVRON, dataset: { 'approval-id': once.getAttribute('data-approval-id') || '', 'team-more': admin ? 'rule' : 'ask',
             'team-more-label': admin ? jt('team.conv.alwaysMenu', 'Always allow edits in this project') : jt('team.conv.askMenu', 'Allow once and ask an admin for always'),
             'team-more-note': admin ? jt('team.conv.alwaysNote', 'Always allow saves a rule for {tool} in this project, for everyone’s turns. You can change it under Always allowed on the project’s page.', params)

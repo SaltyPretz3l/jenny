@@ -8,6 +8,7 @@ a stubbed worker would prove neither.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -17,8 +18,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
-pytest.importorskip("duckdb")
 
 from sidecar.ai.error_codes import (
     CMP_TOOL_COMMAND_ABORTED,
@@ -33,6 +32,22 @@ from sidecar.ai.tools.builtins.dataset import tool as tool_module
 from sidecar.ai.tools.builtins.dataset import worker as worker_module
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.workspace import WorkspaceGuard
+
+
+def _resolve_duckdb_python() -> Path | None:
+    configured = os.environ.get("JENNY_TEST_DATASET_PYTHON", "").strip()
+    if configured and Path(configured).is_file():
+        return Path(configured)
+    if importlib.util.find_spec("duckdb") is not None:
+        return Path(sys.executable)
+    return None
+
+
+_DUCKDB_PYTHON = _resolve_duckdb_python()
+if _DUCKDB_PYTHON is None:
+    pytest.skip(
+        "duckdb not installed and JENNY_TEST_DATASET_PYTHON not set", allow_module_level=True
+    )
 
 pytestmark = pytest.mark.skipif(
     sys.platform not in ("win32", "linux"), reason="the managed runtime is Windows and Linux only"
@@ -53,9 +68,9 @@ def work_dirs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[Path]:
         return path
 
     monkeypatch.setattr(launch_module.tempfile, "mkdtemp", recording_mkdtemp)
-    monkeypatch.setattr(
-        launch_module, "ensure_runtime_venv", lambda *_a, **_k: Path(sys.executable)
-    )
+    assert _DUCKDB_PYTHON is not None
+    worker_py = _DUCKDB_PYTHON
+    monkeypatch.setattr(launch_module, "ensure_runtime_venv", lambda *_a, **_k: worker_py)
     monkeypatch.setattr(launch_module, "_DATASET_CONFIG", {})
     return created
 

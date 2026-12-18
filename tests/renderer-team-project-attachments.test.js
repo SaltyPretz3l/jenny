@@ -302,22 +302,45 @@ test('a late answer after dispose is ignored; dispose drops the cache and the li
 
 // ------------------------------------------------------------ the viewer
 
-test('a picture is a button that opens the image viewer when it is there, with no save or copy; a plain picture otherwise', async (t) => {
-  const opened = [];
+test('a picture opens the image viewer with Save as and non-GIF Copy actions (C4)', async (t) => {
+  const opened = [], saved = [], clip = [];
   globalThis.rendererImageViewerController = { open: (arg) => { opened.push(arg); return Promise.resolve(true); } };
   t.after(() => { delete globalThis.rendererImageViewerController; });
   const m = mount();
-  const root = m.put({ a: [rec('p1'), rec('p2')] });
+  m.win.jennyShell = { dialog: { saveFile: async (p) => { saved.push(p); return { canceled: false, path: 'C:/out.png' }; } } };
+  m.win.ClipboardItem = function ClipboardItem(map) { this.map = map; };
+  Object.defineProperty(m.win.navigator, 'clipboard', { configurable: true, value: { write: async (items) => { clip.push(items); } } });
+  const root = m.put({ a: [rec('p1'), rec('p2', { mime_type: 'image/gif', display_name: 'p2.gif' })] });
   m.files.hydrate(root);
   await flush();
   const buttons = [...root.querySelectorAll('button[data-att-act="open"]')];
   assert.equal(buttons.length, 2);
-  assert.ok(buttons[1].title && buttons[1].getAttribute('aria-label'));
-  buttons[1].click();
-  assert.equal(opened.length, 1);
-  assert.equal(opened[0].index, 1);
-  assert.deepEqual(opened[0].items.map((i) => [i.kind, i.src, i.actions]), [['source', PNG, {}], ['source', PNG, {}]]);
-  assert.equal(opened[0].contextNode, buttons[1]);
+  buttons[0].click();
+  assert.deepEqual([opened.length, opened[0].index, typeof opened[0].items[0].actions['save-as'], typeof opened[0].items[0].actions.copy, opened[0].items[1].actions.copy], [1, 0, 'function', 'function', undefined]);
+  assert.deepEqual([(await opened[0].items[0].actions['save-as']()).ok, saved[0].encoding, (await opened[0].items[0].actions.copy()).ok, clip.length], [true, 'base64', true, 1]);
+});
+
+test('C4: text attachment preview, Copy, Download, and right-click context menu on images and text', async (t) => {
+  const shownMenus = [], saved = [], copied = [];
+  globalThis.inventoryContextMenu = { show: (opts) => shownMenus.push(opts), hide: () => {} };
+  t.after(() => { delete globalThis.inventoryContextMenu; });
+  const m = mount();
+  m.win.jennyShell = { clipboard: { writeText: async (v) => { copied.push(v); } }, dialog: { saveFile: async (p) => { saved.push(p); return { canceled: false, path: 'C:/t1.txt' }; } } };
+  m.net.answers.set('t1', () => ({ ok: true, lines: ['one', 'two'], text: 'full <b>body</b>\nline 2', truncated: true, total_bytes: 500 }));
+  const root = m.put({ a: [rec('p1'), textRec('t1')] });
+  m.files.hydrate(root);
+  await flush();
+  root.querySelector('.team-file__open').click();
+  await flush();
+  const full = root.querySelector('[data-att-full="t1"]');
+  assert.deepEqual([full.hidden, full.querySelector('pre').textContent, full.querySelector('b')], [false, 'full <b>body</b>\nline 2', null]);
+  root.querySelector('[data-att-act="copy-text"]').click();
+  root.querySelector('[data-att-act="download-text"]').click();
+  await flush();
+  assert.deepEqual([copied, saved[0].content], [['full <b>body</b>\nline 2'], 'full <b>body</b>\nline 2']);
+  root.querySelector('.team-file[data-att-file="t1"]').dispatchEvent(new m.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  frame(root, 'p1').dispatchEvent(new m.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  assert.deepEqual(shownMenus.map((o) => o.items.map((i) => i.value)), [['preview', 'copy', 'download'], ['view', 'copy', 'download']]);
 });
 
 // ------------------------------------------------------------ the rows

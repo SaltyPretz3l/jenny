@@ -604,7 +604,6 @@ test('tool shell fallback logs throttled warn diagnostics on renderer exception'
   const renderer = toolShellUtils.createToolShellRenderer({
     escapeHtml: null,
     toolCallUtils: {},
-    renderDiffHunks: null,
     sanitizeHtmlFragment: null,
   });
   assert.ok(renderer && typeof renderer.renderToolShell === 'function');

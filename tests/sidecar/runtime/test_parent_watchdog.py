@@ -181,3 +181,34 @@ def test_start_watchdog_self_exits_process_when_parent_dies() -> None:
             if proc.poll() is None:
                 proc.kill()
                 proc.wait(timeout=5)
+
+
+def test_jb084_windows_access_denied_treats_parent_as_alive(monkeypatch: pytest.MonkeyPatch) -> None:
+    import ctypes
+    from types import SimpleNamespace
+
+    from sidecar.runtime import parent_watchdog
+
+    last_error = [0]
+
+    class _FakeOpenProcess:
+        restype = None
+        argtypes = None
+
+        def __call__(self, _access: int, _inherit: int, _pid: int) -> int:
+            return 0
+
+    fake_kernel = SimpleNamespace(
+        OpenProcess=_FakeOpenProcess(),
+        WaitForSingleObject=SimpleNamespace(restype=None, argtypes=None),
+        CloseHandle=SimpleNamespace(argtypes=None),
+    )
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *_a, **_kw: fake_kernel, raising=False)
+    monkeypatch.setattr(ctypes, "set_last_error", lambda _code: None, raising=False)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: last_error[0], raising=False)
+
+    last_error[0] = 5  # ERROR_ACCESS_DENIED
+    assert parent_watchdog._windows_process_is_alive(4242) is True
+
+    last_error[0] = 87  # ERROR_INVALID_PARAMETER
+    assert parent_watchdog._windows_process_is_alive(4242) is False

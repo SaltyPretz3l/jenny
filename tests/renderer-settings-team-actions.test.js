@@ -185,13 +185,14 @@ test('rename, invite create then reveal, a second invite drops the first code, a
   await flush();
   assert.deepEqual(h.sent('inviteCreate')[0].payload, { team_id: TEAM, role: 'read_only', ttl_ms: 604800000 });
   assert.deepEqual(h.sent('inviteReveal')[0].payload, { team_id: TEAM, invite_id: 'invite_n1' });
-  assert.equal(h.q('.team-set-code code').textContent, `${CODE}invite_n1`);
-  assert.match(h.text(), /Shown once/);
+  assert.equal(h.q('.team-set-code'), null, 'invite code opens in modal, not inline');
+  assert.equal(h.modal('.team-set-code code').textContent, `${CODE}invite_n1`);
+  assert.match(h.modal().textContent, /Shown once/);
   h.click('[data-team-action="invite-create"]');
   await flush();
-  assert.equal(h.container.innerHTML.includes(`${CODE}invite_n1`), false, 'the first code is gone from the page');
+  assert.equal(h.window.document.body.innerHTML.includes(`${CODE}invite_n1`), false, 'the first code is gone from the page');
   assert.equal(JSON.stringify(h.section._live).includes(`${CODE}invite_n1`), false, 'and from memory');
-  assert.equal(h.q('.team-set-code code').textContent, `${CODE}invite_n2`);
+  assert.equal(h.modal('.team-set-code code').textContent, `${CODE}invite_n2`);
 
   h.click('[data-team-action="invite-revoke"][data-invite-id="invite_one"]');
   await flush();
@@ -206,9 +207,11 @@ test('leaving the section drops the shown code from the page and from memory', a
   await flush();
   h.click('[data-team-action="invite-create"]');
   await flush();
-  assert.ok(h.container.innerHTML.includes(CODE));
-  h.section.leaveTeamSection();
   assert.equal(h.container.innerHTML.includes(CODE), false);
+  assert.ok(h.modal().textContent.includes(CODE));
+  h.section.leaveTeamSection();
+  assert.equal(h.modal(), null);
+  assert.equal(h.window.document.body.innerHTML.includes(CODE), false);
   assert.equal(JSON.stringify(h.section._live).includes(CODE), false);
 });
 
@@ -226,14 +229,15 @@ test('admit and decline, once for a double click; a role change sends the role',
   h.click(`[data-team-action="decline"][data-member-id="${MAYA}"]`);
   await flush();
   assert.equal(h.sent('memberRevoke').length, 0, 'Decline asks first');
-  assert.match(h.q('[data-team-people] .team-set-confirm').textContent, /Decline Maya Okafor\? Their invite is used up; invite them again to let them in\./);
-  h.click('[data-team-people] [data-team-action="confirm-cancel"]');
+  assert.equal(h.q('.team-set-confirm'), null);
+  assert.match(h.modal('[role="dialog"]').textContent, /Decline Maya Okafor\? Their invite is used up; invite them again to let them in\./);
+  h.modal('[data-step-modal-action="cancel"]').click();
   await flush();
-  assert.equal(h.q('[data-team-people] .team-set-confirm'), null);
+  assert.equal(h.modal(), null);
   assert.equal(h.sent('memberRevoke').length, 0, 'Cancel sends nothing');
   h.click(`[data-team-action="decline"][data-member-id="${MAYA}"]`);
   await flush();
-  h.click(`[data-team-action="confirm-decline"][data-member-id="${MAYA}"]`);
+  h.modal('[data-step-modal-action="confirm-decline"]').click();
   await flush();
   assert.deepEqual(h.sent('memberRevoke').map((c) => c.payload), [{ team_id: TEAM, member_id: MAYA }]);
   h.choose(`select[data-member-id="${DOT}"]`, 'read_only');
@@ -248,32 +252,35 @@ function openMenuItem(h, memberId, label) {
   item.click();
 }
 
-test('Remove waits for the inline confirm and sends once for a double click', async (t) => {
+test('Remove waits for the modal confirm and sends once for a double click', async (t) => {
   let release;
   const h = harness({ teams: ownerTeams, answers: { memberRevoke: () => new Promise((resolve) => { release = resolve; }) } });
   t.after(h.restore);
   await flush();
   openMenuItem(h, DOT, 'Remove from team…');
   assert.equal(h.sent('memberRevoke').length, 0, 'the menu only asks');
-  assert.match(h.text(), /Remove Dot from the team\? Their devices are disconnected at once and they lose the team’s channels and shared projects\. They can only come back with a new invite\./);
-  assert.equal(h.window.document.querySelector('[role="dialog"]'), null, 'inline, never a dialog');
-  h.click('[data-team-action="confirm-remove"]');
-  h.click('[data-team-action="confirm-remove"]');
+  assert.equal(h.q('.team-set-confirm'), null);
+  const dialog = h.modal('[role="dialog"][aria-modal="true"]');
+  assert.ok(dialog && dialog.classList.contains('inv-step-modal--danger'));
+  assert.match(dialog.textContent, /Remove Dot from the team\? Their devices are disconnected at once and they lose the team’s channels and shared projects\. They can only come back with a new invite\./);
+  h.modal('[data-step-modal-action="confirm-remove"]').click();
+  h.modal('[data-step-modal-action="confirm-remove"]').click();
   await flush();
   assert.deepEqual(h.sent('memberRevoke').map((c) => c.payload), [{ team_id: TEAM, member_id: DOT }]);
   release({ ok: true });
 });
 
-test('Make owner waits for the inline confirm, then sends ownerTransfer; Cancel sends nothing', async (t) => {
+test('Make owner waits for the modal confirm, then sends ownerTransfer; Cancel sends nothing', async (t) => {
   const h = harness({ teams: ownerTeams });
   t.after(h.restore);
   await flush();
   openMenuItem(h, DOT, 'Make Dot the owner…');
-  assert.match(h.text(), /Make Dot the owner\? You become a member\. Only the owner can invite, admit, remove people and change roles, and only Dot can hand ownership back\. The server keeps running on this PC\./);
-  h.click('[data-team-action="confirm-cancel"]');
+  assert.equal(h.q('.team-set-confirm'), null);
+  assert.match(h.modal('[role="dialog"]').textContent, /Make Dot the owner\? You become a member\. Only the owner can invite, admit, remove people and change roles, and only Dot can hand ownership back\. The server keeps running on this PC\./);
+  h.modal('[data-step-modal-action="cancel"]').click();
   assert.equal(h.sent('ownerTransfer').length, 0);
   openMenuItem(h, DOT, 'Make Dot the owner…');
-  h.click('[data-team-action="confirm-owner"]');
+  h.modal('[data-step-modal-action="confirm-owner"]').click();
   await flush();
   assert.deepEqual(h.sent('ownerTransfer').map((c) => c.payload), [{ team_id: TEAM, member_id: DOT }]);
 });
@@ -286,30 +293,34 @@ test('Add another device shows the code once; removing any device asks first, wi
   h.click('[data-team-action="device-invite"]');
   await flush();
   assert.deepEqual(h.sent('deviceInvite').map((c) => c.payload), [{ team_id: TEAM }]);
-  assert.equal(h.q('.team-set-code code').textContent, DEVICE_CODE);
-  assert.match(h.text(), /Paste it into Jenny on your other PC within 15 minutes\. It adds a device to you, not a new person\./);
+  assert.equal(h.q('.team-set-code'), null);
+  assert.ok(h.q('[data-team-action="device-invite"]'), 'Add another device stays mounted');
+  assert.equal(h.modal('.team-set-code code').textContent, DEVICE_CODE);
+  assert.match(h.modal().textContent, /Paste it into Jenny on your other PC within 15 minutes\. It adds a device to you, not a new person\./);
+  h.modal('[data-step-modal-action="close"]').click();
   const removeLaptop = () => h.q(`[data-team-action="device-revoke"][data-device-id="${LAPTOP}"]`);
   removeLaptop().focus();
   removeLaptop().click();
   assert.equal(h.sent('deviceRevoke').length, 0, 'a removal cannot be restored, so it asks first');
-  assert.match(h.text(), /This device leaves the team at once\. To use the team on it again, add it from one of your other devices\./);
-  h.q('.team-set-confirm [data-team-action="confirm-cancel"]').dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  assert.equal(h.q('.team-set-confirm'), null, 'Escape closes the strip');
+  assert.ok(removeLaptop(), 'Remove stays mounted while confirming');
+  assert.match(h.modal('[role="dialog"]').textContent, /This device leaves the team at once\. To use the team on it again, add it from one of your other devices\./);
+  h.modal('[data-step-modal-action="cancel"]').dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(h.modal(), null, 'Escape closes the modal');
   assert.equal(h.window.document.activeElement, removeLaptop(), 'focus returns to the Remove that opened it');
   removeLaptop().click();
-  h.click('[data-team-action="confirm-cancel"]');
+  h.modal('[data-step-modal-action="cancel"]').click();
   assert.equal(h.window.document.activeElement, removeLaptop(), 'Cancel returns focus too');
   assert.equal(h.sent('deviceRevoke').length, 0);
   removeLaptop().click();
-  h.click('[data-team-action="confirm-device"]');
+  h.modal('[data-step-modal-action="confirm-device"]').click();
   await flush();
   assert.deepEqual(h.sent('deviceRevoke').map((c) => c.payload), [{ team_id: TEAM, device_id: LAPTOP }]);
   devices = [device(DESK, 'Desk')];
   await pushed(() => h.listeners.state({ teams: ownerTeams }));
   h.click(`[data-team-action="device-revoke"][data-device-id="${DESK}"]`);
   assert.equal(h.sent('deviceRevoke').length, 1, 'the last device asks first, in its own words');
-  assert.match(h.text(), /This is your only device in this team\. You can get back in from this PC with Get back in as the owner\./);
-  h.click('[data-team-action="confirm-device"]');
+  assert.match(h.modal('[role="dialog"]').textContent, /This is your only device in this team\. You can get back in from this PC with Get back in as the owner\./);
+  h.modal('[data-step-modal-action="confirm-device"]').click();
   await flush();
   assert.deepEqual(h.sent('deviceRevoke')[1].payload, { team_id: TEAM, device_id: DESK });
   assert.equal(h.logged.some((line) => line.includes(DEVICE_CODE)), false);
@@ -325,8 +336,9 @@ test('leave (after its confirm), cancel request and remove team send the team id
   await flush();
   h.click('[data-team-action="leave"][data-team-id="team_L1"]');
   assert.equal(h.sent('leave').length, 0);
-  assert.match(h.text(), /Leave Lab\?/);
-  h.click('[data-team-action="confirm-leave"]');
+  assert.equal(h.q('.team-set-confirm'), null);
+  assert.match(h.modal('[role="dialog"]').textContent, /Leave Lab\?/);
+  h.modal('[data-step-modal-action="confirm-leave"]').click();
   await flush();
   h.click('[data-team-action="cancel-request"][data-team-id="team_P1"]');
   await flush();
@@ -344,8 +356,9 @@ test('Reclaim ownership waits for its confirm, then sends the names; a local sav
   h.type('#teamYourName', 'Olive'); h.type('#teamPcName', 'Desk');
   h.click('[data-team-action="recover"]');
   assert.equal(h.sent('hostRecover').length, 0);
-  assert.match(h.text(), /Signs this Jenny in as the owner again and disconnects the owner’s other devices\. It is written to the team’s activity log\. It works only here, on the PC that runs the server\./);
-  h.click('[data-team-action="confirm-recover"]');
+  assert.equal(h.q('.team-set-confirm'), null);
+  assert.match(h.modal('[role="dialog"]').textContent, /Signs this Jenny in as the owner again and disconnects the owner’s other devices\. It is written to the team’s activity log\. It works only here, on the PC that runs the server\./);
+  h.modal('[data-step-modal-action="confirm-recover"]').click();
   await flush();
   assert.deepEqual(h.sent('hostRecover').map((c) => c.payload), [{ display_name: 'Olive', label: 'Desk' }]);
   assert.match(h.text(), /Run Reclaim ownership again/);
@@ -493,16 +506,17 @@ test('A5: removing this PC asks first even with another device; Stop asks while 
   await flush();
   h.click(`[data-team-action="device-revoke"][data-device-id="${DESK}"]`);
   assert.equal(h.sent('deviceRevoke').length, 0);
-  assert.match(h.text(), /This is the PC you are using now\./);
-  h.click('[data-team-action="confirm-cancel"]');
+  assert.match(h.modal('[role="dialog"]').textContent, /This is the PC you are using now\./);
+  h.modal('[data-step-modal-action="cancel"]').click();
   for (const where of ['[data-team-group="ownership"]', '.team-set-status']) {
     h.q(`${where} [data-team-action="stop"]`).click();
     assert.equal(h.sent('hostStop').length, 0, `${where} asks first`);
-    assert.match(h.text(), /Everyone else in the team is disconnected now\. Nothing is deleted/);
-    h.click('[data-team-action="confirm-cancel"]');
+    assert.equal(h.q('.team-set-confirm'), null, 'no inline confirm inside section');
+    assert.match(h.modal('[role="dialog"]').textContent, /Everyone else in the team is disconnected now\. Nothing is deleted/);
+    h.modal('[data-step-modal-action="cancel"]').click();
   }
   h.click('[data-team-group="ownership"] [data-team-action="stop"]');
-  h.click('[data-team-action="confirm-stop"]');
+  h.modal('[data-step-modal-action="confirm-stop"]').click();
   await flush();
   assert.equal(h.sent('hostStop').length, 1);
 });
@@ -524,7 +538,7 @@ test('A6: a code request refused as already running keeps the visible code', asy
   h.click(`[data-team-action="device-invite"][data-team-id="${TEAM}"]`);
   h.click('[data-team-action="invite-create"]');
   await flush();
-  assert.equal(h.q('.team-set-code code').textContent, CODE);
+  assert.equal(h.modal('.team-set-code code').textContent, CODE);
   const stale = h.q(`[data-team-action="device-invite"][data-team-id="${TEAM}"]`);
   stale.disabled = false;
   stale.click();
@@ -539,9 +553,9 @@ test('A6: a confirm button is busy under the key its call runs under', async (t)
   t.after(h.restore);
   await flush();
   h.click('[data-team-action="leave"]');
-  h.click('[data-team-action="confirm-leave"]');
+  h.modal('[data-step-modal-action="confirm-leave"]').click();
   await flush();
-  assert.equal(h.q('[data-team-action="confirm-leave"]').disabled, true, 'busy while Leave runs');
+  assert.equal(h.modal('[data-step-modal-action="confirm-leave"]').disabled, true, 'busy while Leave runs');
   leave.release({ ok: true });
   await flush();
 });
@@ -567,9 +581,10 @@ test('B: Copy writes the code and says Copied on the same button', async (t) => 
   await flush();
   h.click('[data-team-action="invite-create"]');
   await flush();
-  h.click('[data-team-action="copy-code"]');
+  assert.equal(h.window.document.activeElement, h.modal('[data-team-action="copy-code"]'), 'Copy gets initial focus');
+  h.modal('[data-team-action="copy-code"]').click();
   await flush();
   assert.deepEqual(h.copied, [CODE]);
-  assert.equal(h.q('[data-team-action="copy-code"]').textContent.trim(), 'Copied');
+  assert.equal(h.modal('[data-team-action="copy-code"]').textContent.trim(), 'Copied');
   assert.equal(h.logged.some((line) => line.includes(CODE)), false);
 });

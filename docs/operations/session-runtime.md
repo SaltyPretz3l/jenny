@@ -105,7 +105,7 @@ controller polls every 2 s for both Runs and Runtime limits, only while the
 window is visible and one of them is on screen, patches rows in place by
 work_id and skips the render when nothing changed.
 
-Settings › Limits & budgets includes the Runtime limits form: a plain label, a number field
+Settings › Limits includes the Runtime limits form: a plain label, a number field
 and "default {n}" (or "capped at {n} by this machine" when the effective ceiling
 is lower) per configured limit, with Reset to defaults and Save.
 
@@ -288,7 +288,7 @@ durable Send path; an edit, a retry or a legacy stream has no running work, so
 Pause stays hidden). It reads one session-scoped snapshot, takes the running
 work, re-reads that work's revision and calls `pause`; with no running work it
 refuses with `runtime_no_running_reply` rather than pausing a queued message,
-which is withdrawn from the strip or from Settings › Runs. A running
+which is withdrawn from the strip or from Diagnostics › Runs. A running
 reply returns `status: requested`: the control reads "Pause requested…" and
 disables, and the composer says the pause lands at her next approval and that a
 reply needing no approval simply finishes. That request settles only when the

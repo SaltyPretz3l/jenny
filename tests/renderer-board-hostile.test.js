@@ -163,8 +163,8 @@ test('the boards list and the Ctrl+K palette show every board name a fixture can
     assert.equal(row.querySelector('.session-row__title-text').textContent, entry.name);
     assert.equal(row.querySelector('[data-board-action="open"]').getAttribute('title'), entry.name);
     assert.equal(row.querySelector('[data-board-action="open"]').getAttribute('aria-label'), `Open ${entry.name}`);
-    assert.equal(row.querySelector('[data-board-action="rename"]').getAttribute('aria-label'), `Rename ${entry.name}`);
-    assert.equal(row.querySelector('[data-board-action="delete"]').getAttribute('title'), `Delete ${entry.name}`);
+    assert.equal(row.querySelector('[data-board-action="menu"]').getAttribute('aria-label'), `More actions for ${entry.name}`);
+    assert.equal(row.querySelector('[data-board-action="menu"]').getAttribute('title'), 'More actions');
   });
   audit(h, 'boards list');
   // The palette: rows built by the real palette renderer, with and without a query that highlights part of the name.

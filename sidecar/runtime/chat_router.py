@@ -47,7 +47,10 @@ def _build_router_response(
 
     request_id = request_context.request_id
     stack = brain_container.stack
-    payload_externalizer = IpcPayloadExternalizer.from_config(stack.config)
+    scoped_root = getattr(getattr(request_context, "execution_context", None), "root_path", None)
+    payload_externalizer = IpcPayloadExternalizer.from_config(
+        stack.config, workspace_root=scoped_root
+    )
     # One request-owned counter (W2-30-F07): shared with the dispatcher's
     # approval emissions and the resume runtime so seq never restarts at zero.
     seq_state = canonical_seq_state if canonical_seq_state is not None else {"seq": 0}

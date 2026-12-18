@@ -38,6 +38,7 @@
           firstDeltaAtMs: null,
           lastDeltaAtMs: null,
           firstPaintAtMs: null,
+          startedInBackground: false,
           streamRevealPatchesApplied: 0,
           fullRenders: 0,
           noopRenders: 0,
@@ -92,7 +93,7 @@
       return entry;
     }
 
-    function noteDelta(streamId, sessionId) {
+    function noteDelta(streamId, sessionId, options) {
       const normalizedStreamId = normalizeId(streamId);
       if (!normalizedStreamId) {
         return;
@@ -103,6 +104,9 @@
       entry.lastDeltaAtMs = now();
       if (entry.firstDeltaAtMs == null) {
         entry.firstDeltaAtMs = entry.lastDeltaAtMs;
+        if (options && options.isBackground === true) {
+          entry.startedInBackground = true;
+        }
       }
     }
 
@@ -266,7 +270,11 @@
       if (streamIdBySessionId.get(entry.sessionId) === normalizedStreamId) {
         streamIdBySessionId.delete(entry.sessionId);
       }
-      const firstDeltaToFirstPaintMs = entry.firstDeltaAtMs != null && entry.firstPaintAtMs != null
+      // Background-tab streams don't paint until the user switches to that tab,
+      // so (firstPaint - firstDelta) measures user navigation delay, not paint lag.
+      const firstDeltaToFirstPaintMs = !entry.startedInBackground
+        && entry.firstDeltaAtMs != null
+        && entry.firstPaintAtMs != null
         ? Math.max(entry.firstPaintAtMs - entry.firstDeltaAtMs, 0)
         : null;
       // take() runs at stream terminal, so now() here is the terminal time.

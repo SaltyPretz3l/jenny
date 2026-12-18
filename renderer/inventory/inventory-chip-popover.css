@@ -80,7 +80,7 @@
   min-width: 220px;
   max-width: 320px;
   padding: var(--space-4);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
   background: var(--surface-popover-background);
   box-shadow: var(--shadow-elevation-2);

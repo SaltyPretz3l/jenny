@@ -29,12 +29,11 @@ function requestedReadPath(params) {
   return value && path.isAbsolute(value) ? value : null;
 }
 
-// `deps`: { rules, captureProject(projectId), sessionAuthority() -> the request's current authority, log }.
-function attachExternalRead(result, params, deps) {
+function resolveExternalReadContext(result, params, deps) {
   const requested = requestedReadPath(params);
   const kinds = EXTERNAL_READ_TOOLS.get(params?.tool_name);
   // Most reads name no saved rule's path: no authority capture and no disk probe for them.
-  if (!requested || result?.status !== 'granted' || !deps?.rules?.mayCover?.(requested, { kinds })) return result;
+  if (!requested || result?.status !== 'granted' || !deps?.rules?.mayCover?.(requested, { kinds })) return null;
   const log = (outcome, details = {}) => {
     try { deps.log?.('INFO', 'tools.external_read', { outcome, ...details }); } catch (_error) { /* never alters the answer */ }
   };
@@ -42,15 +41,16 @@ function attachExternalRead(result, params, deps) {
   let projectAuthority;
   try {
     sessionAuthority = deps.sessionAuthority();
-    if (!sessionAuthority?.project_id || !sessionAuthority.root_path) return result;
+    if (!sessionAuthority?.project_id || !sessionAuthority.root_path) return null;
     projectAuthority = deps.captureProject(sessionAuthority.project_id);
   } catch (_error) {
     log('authority_unavailable');
-    return result;
+    return null;
   }
-  const covering = deps.rules.findCovering({
-    projectAuthority, requestedPath: requested, rootPaths: [sessionAuthority.root_path], kinds,
-  });
+  return { requested, kinds, sessionAuthority, projectAuthority, log };
+}
+
+function applyCoveringResult(result, covering, log) {
   // Inside the chat's own folder is the ordinary read: nothing to add.
   if (covering.reason === 'inside_project') return result;
   if (!covering.rule) {
@@ -61,12 +61,65 @@ function attachExternalRead(result, params, deps) {
   return { ...result, [EXTERNAL_READ_KEY]: { version: EXTERNAL_READ_VERSION, kind: covering.kind, path: covering.path } };
 }
 
+// `deps`: { rules, captureProject(projectId), sessionAuthority() -> the request's current authority, log }.
+function attachExternalRead(result, params, deps) {
+  const ctx = resolveExternalReadContext(result, params, deps);
+  if (!ctx) return result;
+  const covering = deps.rules.findCovering({
+    projectAuthority: ctx.projectAuthority, requestedPath: ctx.requested,
+    rootPaths: [ctx.sessionAuthority.root_path], kinds: ctx.kinds,
+  });
+  return applyCoveringResult(result, covering, ctx.log);
+}
+
+// JB-090: async twin so covered external reads inspect disk without blocking the main process.
+async function attachExternalReadAsync(result, params, deps) {
+  const ctx = resolveExternalReadContext(result, params, deps);
+  if (!ctx) return result;
+  const query = {
+    projectAuthority: ctx.projectAuthority, requestedPath: ctx.requested,
+    rootPaths: [ctx.sessionAuthority.root_path], kinds: ctx.kinds,
+  };
+  const covering = typeof deps.rules.findCoveringAsync === 'function'
+    ? await deps.rules.findCoveringAsync(query)
+    : deps.rules.findCovering(query);
+  if (covering.rule) {
+    // Re-verify session and project authority after the async disk probe so a concurrent
+    // cancellation or project root rebind never attaches a stale grant.
+    try {
+      const currentSession = deps.sessionAuthority();
+      const currentProject = currentSession?.project_id ? deps.captureProject(currentSession.project_id) : null;
+      if (!currentSession?.root_path
+        || currentSession.project_id !== ctx.sessionAuthority.project_id
+        || currentSession.root_path !== ctx.sessionAuthority.root_path
+        || !currentProject
+        || currentProject.project_id !== ctx.projectAuthority.project_id
+        || currentProject.root_id !== ctx.projectAuthority.root_id
+        || currentProject.root_revision !== ctx.projectAuthority.root_revision) {
+        ctx.log('authority_unavailable');
+        return result;
+      }
+    } catch (_error) {
+      ctx.log('authority_unavailable');
+      return result;
+    }
+  }
+  return applyCoveringResult(result, covering, ctx.log);
+}
+
 // Wrap a runtime.operation handler: the answer may be a promise (the gateway path).
 function withExternalReadGrant(handler, depsFactory) {
   return (params) => {
     const answer = handler(params);
-    if (!requestedReadPath(params)) return answer;
-    const apply = (result) => attachExternalRead(result, params, depsFactory());
+    const requested = requestedReadPath(params);
+    if (!requested) return answer;
+    const kinds = EXTERNAL_READ_TOOLS.get(params?.tool_name);
+    const apply = (result) => {
+      if (result?.status !== 'granted') return result;
+      const deps = depsFactory();
+      if (!deps?.rules?.mayCover?.(requested, { kinds })) return result;
+      return attachExternalReadAsync(result, params, deps);
+    };
     return answer && typeof answer.then === 'function' ? answer.then(apply) : apply(answer);
   };
 }
@@ -75,5 +128,6 @@ module.exports = {
   EXTERNAL_READ_KEY,
   EXTERNAL_READ_VERSION,
   attachExternalRead,
+  attachExternalReadAsync,
   withExternalReadGrant,
 };

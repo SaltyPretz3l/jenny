@@ -24,6 +24,7 @@ function owner(t, host, answers = {}) {
   return h;
 }
 const group = (h) => h.q('[data-team-group="network"]');
+const mtype = (h, s, v) => { const el = h.modal(s); el.value = v; el.dispatchEvent(new h.window.Event('input', { bubbles: true })); };
 const stops = (h) => [...group(h).querySelectorAll('.team-net-stop')].map((s) => [s.dataset.s, text(s.querySelector('b')), text(s.querySelector('span:last-child'))]);
 // Fields outside the fold.
 const openFields = (h) => [...group(h).querySelectorAll('input')].filter((el) => !el.closest('details') && el.id !== 'teamNet').map((el) => el.id);
@@ -48,33 +49,36 @@ test('the switch asks first: nothing is sent until Turn on or Turn off; Cancel l
   h.click('#teamNet');
   await flush();
   assert.equal(h.sent('hostInternet').length, 0);
-  const ask = text(h.q('[data-team-group="network"] .team-set-confirm'));
+  assert.equal(h.q('.team-set-confirm'), null);
+  assert.equal(h.q('#teamNet').getAttribute('aria-checked'), 'false', 'switch stays at saved off state while asking');
+  const ask = text(h.modal('[role="dialog"]'));
   assert.match(ask, /^Let people join Studio over the internet\?/);
   assert.match(ask, /Jenny asks your router to open one port for this team, and the server restarts now\.Only people you invited get in\. They, and anyone holding an invite, learn this network’s public address\.What this changes/);
-  assert.equal(h.q('[data-team-group="network"] .team-set-confirm li'), null, 'no bullet until What this changes is pressed');
-  h.click('[data-team-group="network"] .team-set-confirm summary');
+  assert.equal(h.modal('li'), null, 'no bullet until What this changes is pressed');
+  h.modal('summary').click();
   await flush();
-  const facts = text(h.q('[data-team-group="network"] .team-set-confirm ul'));
-  assert.equal(h.q('[data-team-group="network"] .team-set-confirm').querySelectorAll('li').length, 6);
+  const facts = text(h.modal('ul'));
+  assert.equal(h.modal().querySelectorAll('li').length, 6);
   assert.match(facts, /Jenny asks your router to open one port \(UDP 51820\) for this team, and closes it when you turn this off\./);
   assert.match(facts, /The server restarts now\. It disconnects Dot for a moment; they reconnect by themselves\./);
   assert.match(facts, /Members need this version of Jenny or later to join over the internet\./);
-  h.click('[data-team-group="network"] [data-team-action="confirm-cancel"]');
+  h.modal('[data-step-modal-action="cancel"]').click();
   await flush();
-  assert.equal(h.q('[data-team-group="network"] .team-set-confirm'), null);
+  assert.equal(h.modal(), null);
   assert.equal(h.q('#teamNet').getAttribute('aria-checked'), 'false', 'still off');
   h.click('#teamNet');
   await flush();
-  assert.equal(h.q('[data-team-group="network"] .team-set-confirm summary').getAttribute('aria-expanded'), 'false', 'the disclosure closes with the confirm');
-  h.click('[data-team-action="net-on"]');
+  assert.equal(h.modal('summary').getAttribute('aria-expanded'), 'false', 'the disclosure closes with the confirm');
+  h.modal('[data-step-modal-action="net-on"]').click();
   await flush();
   assert.deepEqual(h.sent('hostInternet').map((c) => c.payload), [{ enabled: true }]);
   await pushHost(h, on('mapped'));
   h.click('#teamNet');
   await flush();
-  assert.match(text(h.q('[data-team-group="network"] .team-set-confirm')), /^Turn off internet joining\? Members outside this network are cut off/);
+  assert.equal(h.q('#teamNet').getAttribute('aria-checked'), 'true', 'switch stays at saved on state while asking');
+  assert.match(text(h.modal('.inv-step-modal-summary')), /^Turn off internet joining\? Members outside this network are cut off/);
   assert.equal(h.sent('hostInternet').length, 1);
-  h.click('[data-team-action="net-off"]');
+  h.modal('[data-step-modal-action="net-off"]').click();
   await flush();
   assert.deepEqual(h.sent('hostInternet').map((c) => c.payload), [{ enabled: true }, { enabled: false }]);
 });
@@ -187,9 +191,11 @@ test('the Reconnect code is shown with Copy; the line under Invite someone follo
   assert.match(text(h.q('[data-settings-field="teamElsewhereRow"] .settings-field-help')), /New invites work from other networks too\./);
   h.click('[data-team-action="net-code"]');
   await flush();
-  assert.equal(text(group(h).querySelector('.team-set-code code')), CODE);
-  assert.match(text(group(h).querySelector('.team-set-code__note')), /^Send it to a member whose Jenny cannot find this PC\./);
-  h.click('[data-team-action="net-code-copy"]');
+  assert.equal(group(h).querySelector('.team-set-code'), null);
+  assert.ok(h.q('[data-team-action="net-code"]'), 'Show code stays mounted');
+  assert.equal(text(h.modal('.team-set-code code')), CODE);
+  assert.match(text(h.modal('.team-set-code__note')), /^Send it to a member whose Jenny cannot find this PC\./);
+  h.modal('[data-team-action="net-code-copy"]').click();
   await flush();
   assert.deepEqual(h.copied, [CODE]);
   await pushHost(h, on('mapping_unavailable'));
@@ -243,13 +249,14 @@ test('Enter reconnect code: a code for another team is refused with its sentence
   await flush();
   h.click('[data-team-action="enter-code"]');
   await flush();
-  assert.match(text(h.q('[data-team-joined] .team-set-confirm')), /Paste the reconnect code the owner sent you\./);
-  h.type('#teamReconnectInput', CODE);
-  h.click('[data-team-action="reconnect"]');
+  assert.equal(h.q('.team-set-confirm'), null);
+  assert.match(text(h.modal('[role="dialog"]')), /Paste the reconnect code the owner sent you\./);
+  mtype(h, '#teamReconnectInput', CODE);
+  h.modal('[data-step-modal-action="reconnect"]').click();
   await flush();
   assert.deepEqual(h.sent('teamReconnectCode').map((c) => c.payload), [{ team_id: OTHER, code: CODE }]);
-  assert.match(text(h.q('[data-team-joined]')), /That code is for a different team\. Ask the owner of Dot lab for theirs\./);
-  assert.equal(h.q('#teamReconnectInput').value, CODE, 'still in its field to correct');
+  assert.match(text(h.modal('[role="dialog"]')), /That code is for a different team\. Ask the owner of Dot lab for theirs\./);
+  assert.equal(h.modal('#teamReconnectInput').value, CODE, 'still in its field to correct');
   assert.equal(JSON.stringify([h.section._live, h.store.snapshot(), h.logged]).includes(CODE), false);
   assert.equal(h.sent('status').length >= 1, true);
   assert.equal(h.store.snapshot().teams[0].team_id, OTHER, 'the team is unchanged');
@@ -263,8 +270,8 @@ test('Enter reconnect code: an answer that lands after the page was left and ope
   await flush();
   h.click('[data-team-action="enter-code"]');
   await flush();
-  h.type('#teamReconnectInput', CODE);
-  h.click('[data-team-action="reconnect"]');
+  mtype(h, '#teamReconnectInput', CODE);
+  h.modal('[data-step-modal-action="reconnect"]').click();
   await flush();
   h.section.leaveTeamSection();
   h.section.showTeamSection({ container: h.container });
@@ -274,8 +281,8 @@ test('Enter reconnect code: an answer that lands after the page was left and ope
   assert.equal(gate.calls.length, 1);
   h.click('[data-team-action="enter-code"]');
   await flush();
-  assert.match(text(h.q('[data-team-joined] .team-set-confirm')), /Paste the reconnect code the owner sent you\./, 'the reopened page\'s own question');
-  assert.doesNotMatch(text(h.q('[data-team-joined]')), /That code is for a different team/);
+  assert.match(text(h.modal('[role="dialog"]')), /Paste the reconnect code the owner sent you\./, 'the reopened page\'s own question');
+  assert.doesNotMatch(text(h.modal('[role="dialog"]')), /That code is for a different team/);
 });
 
 // ------------------------------------------------------------------ review of 5-6 (fix list items 7, 22, 24)
@@ -304,7 +311,7 @@ test('a restored team comes back with joining off; once the owner turns it on, t
   await flush();
   h.click('#teamNet');
   await flush();
-  h.click('[data-team-action="net-on"]');
+  h.modal('[data-step-modal-action="net-on"]').click();
   await flush();
   assert.deepEqual(h.sent('hostInternet').map((c) => c.payload), [{ enabled: true }], 'the confirmation turns it on with nothing else');
   await pushHost(h, on('mapped', { internet_draft: draft }));
@@ -481,17 +488,17 @@ test('C5: the Reconnect code is cleared after an internet save and when the host
   await flush();
   h.click('[data-team-action="net-code"]');
   await flush();
-  assert.equal(text(group(h).querySelector('.team-set-code code')), CODE);
+  assert.equal(text(h.modal('.team-set-code code')), CODE);
   await pushHost(h, on('direct_seen', { internet: saved }));
-  assert.equal(text(group(h).querySelector('.team-set-code code')), CODE, 'a push with the same addresses keeps it');
+  assert.equal(text(h.modal('.team-set-code code')), CODE, 'a push with the same addresses keeps it');
   await pushHost(h, on('mapped', { internet: { ...saved, public_address: 'else.example.net' } }));
-  assert.equal(group(h).querySelector('.team-set-code'), null, 'a changed address clears it');
+  assert.equal(h.modal(), null, 'a changed address clears it');
   await pushHost(h, on('mapped', { internet: saved }));
   h.click('[data-team-action="net-code"]');
   await flush();
-  assert.equal(text(group(h).querySelector('.team-set-code code')), CODE);
+  assert.equal(text(h.modal('.team-set-code code')), CODE);
   await pushHost(h, off());
-  assert.equal(group(h).querySelector('.team-set-code'), null, 'turning joining off clears it');
+  assert.equal(h.modal(), null, 'turning joining off clears it');
   await pushHost(h, on('mapped', { internet: saved }));
   h.click('[data-team-action="net-code"]');
   await flush();
@@ -499,7 +506,7 @@ test('C5: the Reconnect code is cleared after an internet save and when the host
   await flush();
   h.click('[data-team-action="net-save"]');
   await flush();
-  assert.equal(group(h).querySelector('.team-set-code'), null, 'an internet save clears it');
+  assert.equal(h.modal(), null, 'an internet save clears it');
 });
 
 // ------------------------------------------- Team layout D3 and D6
@@ -509,19 +516,21 @@ test('D6: the confirm reads two sentences; What this changes is closed, toggles 
   await flush();
   h.click('#teamNet');
   await flush();
-  const confirm = () => h.q('[data-team-group="network"] .team-set-confirm');
+  const confirm = () => h.modal('[role="dialog"]');
   const summary = () => confirm().querySelector('summary');
   assert.equal(text(summary()), 'What this changes');
   assert.equal(summary().getAttribute('aria-expanded'), 'false');
   assert.equal(confirm().querySelectorAll('li').length, 0);
-  assert.deepEqual([...confirm().querySelectorAll('button')].map(text), ['Turn on', 'Cancel']);
+  assert.deepEqual([...confirm().querySelectorAll('button')].map(text), ['Cancel', 'Turn on']);
   summary().click();
   await flush();
   assert.equal(summary().getAttribute('aria-expanded'), 'true');
+  assert.equal(confirm().querySelector('details').open, true);
   assert.equal(confirm().querySelectorAll('li').length, 6);
   assert.equal(h.sent('hostInternet').length, 0, 'opening the facts sends nothing');
   summary().click();
   await flush();
+  assert.equal(confirm().querySelector('details').open, false);
   assert.equal(confirm().querySelectorAll('li').length, 0, 'pressed again, it closes');
 });
 

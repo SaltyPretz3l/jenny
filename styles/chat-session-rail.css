@@ -432,7 +432,7 @@ button.session-rail-fact:hover {
   padding-block: 0;
   padding-inline: var(--space-4);
   min-block-size: 24px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-base);
   font-size: var(--font-size-caption);
   white-space: nowrap;
 }
@@ -469,7 +469,7 @@ button.session-rail-fact:hover {
 .session-hub-pill {
   padding-block: 2px;
   padding-inline: var(--space-4);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-xs);
   background: var(--rail-hover-bg);
   color: var(--accent-amber);
   font-size: var(--font-size-caption);
@@ -495,7 +495,7 @@ button.session-rail-fact:hover {
 
 /* Context's head: the percent and a small bar, amber from 75% and red from 95% of the window (the ring's tokens). */
 .session-context-pct { font-variant-numeric: tabular-nums; }
-.session-context-mini { flex: none; inline-size: 28px; block-size: 3px; overflow: hidden; border-radius: var(--radius-pill); background: var(--border-subtle); }
+.session-context-mini { flex: none; inline-size: 28px; block-size: 3px; overflow: hidden; border-radius: var(--radius-xs); background: var(--border-subtle); }
 .session-context-mini > span { display: block; block-size: 100%; background: var(--text-muted); }
 .session-context-pct[data-tone="warn"] { color: var(--widget-context-ring-warning); }
 .session-context-pct[data-tone="danger"] { color: var(--widget-context-ring-danger); }

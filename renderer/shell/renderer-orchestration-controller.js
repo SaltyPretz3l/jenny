@@ -275,15 +275,30 @@
       if (checked.ok) delete model.limitErrors[key]; else if (entry) model.limitErrors[key] = checked.error;
       return { entry, ...checked };
     }
+    function notifyLimitsChanged(logged) {
+      if (logged.length) {
+        try {
+          const logApi = windowRef?.jennyShell?.settingsChangeLog;
+          if (logApi && typeof logApi.record === 'function') Promise.resolve(logApi.record(logged)).catch(() => {});
+        } catch (_error) { /* logging never blocks a limit save */ }
+      }
+      try {
+        const EventCtor = doc?.defaultView?.CustomEvent || windowRef?.CustomEvent || globalThis.CustomEvent;
+        if (doc && typeof doc.dispatchEvent === 'function' && typeof EventCtor === 'function') {
+          doc.dispatchEvent(new EventCtor('jenny:settings-limits-changed'));
+        }
+      } catch (_error) { /* notification is best-effort */ }
+    }
     // One write per committed change (Revert writes one default, Reset every
     // differing key). Writes queue, so each is built after the previous one
     // settles; an acknowledged write moves the other pending expectations
     // forward, and a refused one is shown on its fields, never retried.
-    function writeLimits(expectKey, changes, refocus = '') {
+    function writeLimits(expectKey, changes, refocus = '', who = 'you') {
       limitExpect[expectKey] ||= configured();
       for (const { entry } of changes) { model.limitWrites[entry.draftKey] = true; delete model.limitErrors[entry.draftKey]; }
       render();
       const step = async () => {
+        const beforeSnapshot = configured();
         const patch = {};
         for (const { entry, value } of changes) (patch[entry.group] ||= {})[entry.key] = value;
         limitsEpoch += 1;
@@ -296,9 +311,18 @@
         delete limitExpect[expectKey];
         if (fence.isDisposed()) return;
         if (ok && model.snapshot) {
+          const logged = [];
+          for (const { entry } of changes) {
+            const before = beforeSnapshot?.[entry.group]?.[entry.key];
+            const after = saved?.[entry.group]?.[entry.key];
+            if (Number.isInteger(before) && Number.isInteger(after) && before !== after) {
+              logged.push({ settingId: `runtime_${entry.draftKey}`, before, after, who });
+            }
+          }
           for (const target of [shownLimits(), ...Object.values(limitExpect)]) {
             for (const [group, values] of Object.entries(saved)) Object.assign(target[group], values);
           }
+          notifyLimitsChanged(logged);
         }
         for (const { entry } of changes) {
           delete model.limitWrites[entry.draftKey];
@@ -340,7 +364,7 @@
     function revertLimit(target) {
       const entry = limitsView.fields().find(item => `runtime_${item.draftKey}` === target.dataset.settingRevert);
       const value = entry && limitsView.defaultValue(model.snapshot, entry);
-      if (Number.isInteger(value)) writeLimits(entry.draftKey, [{ entry, value }]);
+      if (Number.isInteger(value)) writeLimits(entry.draftKey, [{ entry, value }], '', 'reset');
     }
     function disarmReset() {
       if (resetTimer !== null) windowRef.clearTimeout(resetTimer);
@@ -365,7 +389,7 @@
         .map(entry => ({ entry, value: limitsView.defaultValue(model.snapshot, entry) }));
       if (!changes.length) { render(); return Promise.resolve(true); }
       if (model.snapshot.read_only || model.snapshot.closing || model.busy) return Promise.resolve(false);
-      writeLimits('reset', changes);
+      writeLimits('reset', changes, '', 'reset');
       return limitsChain.then(() => !changes.some(({ entry }) => model.limitErrors[entry.draftKey]));
     }
     function onClick(event) {

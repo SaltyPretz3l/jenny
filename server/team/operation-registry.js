@@ -188,7 +188,7 @@ const DEFINITIONS = [
   // A project conversation as a multiplayer room: human messages, the shared queue, typing, side-threads, a recap,
   // and its status and pin. Author-only and admin-only refinements are the handler's, on top of these rows.
   ['conversation.message', 'OM', 'session', 'writer', ['team.project.message.post', 'team.project.message.edit',
-    'team.project.message.delete', 'team.project.message.react'], []],
+    'team.project.message.delete', 'team.project.message.react', 'team.project.message.ask_jenny'], []],
   ['conversation.queue', 'OM', 'session', 'writer', ['team.project.queue.edit', 'team.project.queue.remove',
     'team.project.queue.reorder'], []],
   ['conversation.typing', 'OM', 'session', 'writer', ['team.project.typing'], []],
@@ -201,7 +201,7 @@ const DEFINITIONS = [
   // a member who may post there (chat.jenny), and in a project channel also by a writer of that project
   // (chat.jenny.project, asked by the coordinator on the channel's project, never in a direct conversation).
   ['chat.psub.create', 'OM', 'project', 'writer', ['team.chat.psub_create'], []],
-  ['chat.jenny', 'OM', 'channel', 'none', ['team.chat.catch_up', 'team.chat.catch_up_cancel'], []],
+  ['chat.jenny', 'OM', 'channel', 'none', ['team.chat.catch_up', 'team.chat.catch_up_cancel', 'team.chat.ask_jenny'], []],
   ['chat.jenny.project', 'OM', 'project', 'writer', [], []],
   // Row 226: a channel's own Jenny settings, by whoever may ask Jenny there (the handler also asks chat.jenny.project on
   // a project channel's project, through the coordinator's mayAsk); never in a direct conversation.

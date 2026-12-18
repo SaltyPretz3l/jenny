@@ -33,6 +33,8 @@ _ALWAYS_NEUTRAL_CONFIG = (
     ("log.showSignature", "false"),
     # Non-ASCII paths print literally instead of as octal escapes.
     ("core.quotePath", "false"),
+    # Always emit repo-root-relative paths so sensitive-path redaction matches repo_root.
+    ("diff.relative", "false"),
 )
 _EXECUTABLE_CONFIG_KEY = re.compile(
     r"^(?:"

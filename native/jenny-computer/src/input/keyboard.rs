@@ -29,6 +29,8 @@ const KEY_GAP: Duration = Duration::from_millis(40);
 /// What a typed character may take, its check included, and 60 ms more for Enter or Tab: the host waits
 /// that long (`helperTimeoutMs` in services/computer-use/parse-input.js), so typing stops before the host
 /// gives up rather than going on unseen.
+// Leave two seconds of the host's 10 s allowance for the final UIA probe and reply.
+const STARTUP_MS: u64 = 8_000;
 const CHAR_BUDGET_MS: u64 = 80;
 const BREAK_BUDGET_MS: u64 = 60;
 
@@ -66,19 +68,36 @@ pub fn type_text(req: &Request) -> Result<Value, ProtoError> {
     let screen = WinScreen;
     let breaks = text.chars().filter(|c| matches!(c, '\n' | '\t')).count() as u64;
     let deadline = Instant::now()
-        + Duration::from_millis(CHAR_BUDGET_MS * typed as u64 + BREAK_BUDGET_MS * breaks);
+        + Duration::from_millis(
+            STARTUP_MS + CHAR_BUDGET_MS * typed as u64 + BREAK_BUDGET_MS * breaks,
+        );
+    let mut sent = 0;
     for batch in text_batches(text) {
         let events = text_events(batch, enter, tab);
         // Each pair is one key's down and up (a character outside the basic plane is two pairs).
         for pair in events.chunks(2) {
-            if Instant::now() > deadline {
-                return Err(ProtoError::refused(
+            let progress = |mut err: ProtoError| {
+                err.typed = Some(sent);
+                err
+            };
+            check_keyboard(gate(), &screen, &expect).map_err(progress)?;
+            if Instant::now() >= deadline {
+                return Err(progress(ProtoError::refused(
                     "focus_unknown",
                     "Windows took too long to say whether the focused field is a password field",
-                ));
+                )));
             }
-            check_keyboard(gate(), &screen, &expect)?;
-            send(pair)?;
+            send(pair).map_err(progress)?;
+            // Count a supplementary character only once its low surrogate has gone.
+            if !matches!(
+                pair.first(),
+                Some(Ev::Unicode {
+                    unit: 0xD800..=0xDBFF,
+                    ..
+                })
+            ) {
+                sent += 1;
+            }
             let key = matches!(pair.first(), Some(Ev::Key { .. }));
             std::thread::sleep(if key { KEY_GAP } else { CHAR_GAP });
         }

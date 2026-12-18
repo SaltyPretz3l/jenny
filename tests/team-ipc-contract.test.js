@@ -40,7 +40,7 @@ const INVOKE_METHODS = ['join', 'status', 'leave', 'removeTeam', 'members', 'inv
   // Reactions, pins, edit history and pinned messages.
   'chatReact', 'chatPin', 'chatEdits', 'chatPins',
   // Slice 2d: open a direct conversation; slice 2c renderer: chat attachments.
-  'chatDmOpen', 'chatChannelCreate', 'chatChannelUpdate', 'chatChannelArchive', 'chatChannelDelete', 'chatPsubCreate', 'chatPromote', 'chatCatchUp', 'chatCatchUpCancel', 'chatJennyPrefs', 'chatBriefGet', 'chatBriefSet', 'chatBriefRun', 'chatUpload', 'chatUploadCancel', 'chatAttachPick', 'chatAttachmentImage', 'chatAttachmentText', 'chatAttachmentCopy', 'chatAttachmentSave', 'chatAttachmentReveal',
+  'chatDmOpen', 'chatChannelCreate', 'chatChannelUpdate', 'chatChannelArchive', 'chatChannelDelete', 'chatPsubCreate', 'chatPromote', 'chatCatchUp', 'chatCatchUpCancel', 'chatAskJenny', 'chatJennyPrefs', 'chatBriefGet', 'chatBriefSet', 'chatBriefRun', 'chatUpload', 'chatUploadCancel', 'chatAttachPick', 'chatAttachmentImage', 'chatAttachmentText', 'chatAttachmentCopy', 'chatAttachmentSave', 'chatAttachmentReveal',
   // Slice 5-3: the reconnect code.
   'teamReconnectCode', 'hostReconnectCode',
   // Slice 5-5b: the host's internet joining setting; slice 6-7: the host's model relay setting.
@@ -331,7 +331,7 @@ test('every chat method refuses extra fields, wrong types and over-long values w
     ['chatDelete', { team_id: teamId, channel_id: CHANNEL }],
     ['chatDelete', { team_id: teamId, channel_id: CHANNEL, message_id: 'msg_short' }],
     ['chatDelete', { team_id: teamId, channel_id: CHANNEL, message_id: 7 }],
-    ['chatDelete', { team_id: teamId, channel_id: CHANNEL, message_id: `${MESSAGE}x` }],
+    ['chatDelete', { team_id: teamId, channel_id: CHANNEL, message_id: `${MESSAGE}x` }], ['chatAskJenny', { team_id: teamId, channel_id: CHANNEL }], ['chatAskJenny', { team_id: teamId, channel_id: CHANNEL, message_id: 'msg_short' }],
     ['chatMarkRead', { team_id: teamId, channel_id: CHANNEL, seq: -1 }],
     ['chatMarkRead', { team_id: teamId, channel_id: CHANNEL, seq: 1, unread: 'yes' }],
     ['chatMarkRead', { team_id: teamId, channel_id: CHANNEL, seq: 1, thread_root_id: 'msg_short' }],

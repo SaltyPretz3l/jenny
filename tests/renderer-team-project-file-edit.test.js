@@ -64,6 +64,8 @@ function mount(t, { answers = {}, writes = { mayWrite: () => true, online: () =>
     q: (s) => el.querySelector(s),
     qa: (s) => [...el.querySelectorAll(s)],
     act: (name) => el.querySelector(`[data-team-files-action="${name}"]`),
+    modal: (s) => { const m = dom.window.document.querySelector('[data-step-modal]'); return s ? (m ? m.querySelector(s) : null) : m; },
+    mAct: (id) => dom.window.document.querySelector(`[data-step-modal] [data-step-modal-action="${id}"]`),
     row: (path) => [...el.querySelectorAll('.team-ftree__row')].find((r) => r.dataset.ftreePath === path),
     toast: () => (el.querySelector('.team-copied') || { textContent: '' }).textContent,
     field: () => el.querySelector('[data-team-files-editor="text"]'),
@@ -335,24 +337,26 @@ test('New text file: the tray opens at the folder of the picked row; a bad path 
   assert.equal(h.act('new-file').getAttribute('title'), 'New text file…');
   assert.ok(h.act('new-file').querySelector('svg path'));
   h.act('new-file').click();
-  const tray = h.q('.team-change-confirm');
-  const input = tray.querySelector('input');
-  assert.equal(tray.querySelector('.inv-text-field-label').textContent, 'New file');
-  assert.equal(input.value, 'notes/');
-  assert.equal(h.active(), input);
-  const hint = () => h.el.querySelector('#' + input.getAttribute('aria-describedby')).textContent;
+  const dialog = () => h.modal('[role="dialog"][aria-modal="true"]');
+  const input = () => h.modal('input');
+  assert.ok(dialog() && h.q('.team-change-confirm') === null, 'opens in a centered modal, not inline');
+  assert.equal(dialog().querySelector('.inv-text-field-label').textContent, 'New file');
+  assert.deepEqual([input().value, input().selectionStart], ['notes/', 6]);
+  assert.equal(h.active(), input());
+  const hint = () => h.modal('#' + input().getAttribute('aria-describedby')).textContent;
   assert.equal(hint(), 'A path in this project, such as notes/meeting.md or JENNY.md.');
-  assert.deepEqual([...tray.querySelectorAll('.team-page__acts button')].map((b) => b.textContent.trim()), ['Create', 'Cancel']);
-  h.type(input, '../etc/x');
-  h.act('new-create').click();
+  assert.deepEqual([...dialog().querySelectorAll('.inv-step-modal-actions button')].map((b) => b.textContent.trim()), ['Cancel', 'Create']);
+  h.type(input(), '../etc/x');
+  h.mAct('create').click();
   assert.equal(hint(), 'Use a path inside this project, with no .. and no leading slash.');
-  h.type(input, 'NOTES/TODO.TXT');
-  h.act('new-create').click();
+  assert.equal(input().getAttribute('aria-invalid'), 'true');
+  h.type(input(), 'NOTES/TODO.TXT');
+  h.mAct('create').click();
   assert.equal(hint(), 'NOTES/TODO.TXT is already in the project. Open it and press Edit to change it.');
   assert.equal(h.sent('projectFileWrite').length, 0);
-  assert.ok(h.q('.team-change-confirm'), 'the tray stays open');
-  h.act('tray-cancel').click();
-  assert.equal(h.q('.team-change-confirm'), null);
+  assert.ok(h.modal(), 'the modal stays open');
+  h.mAct('cancel').click();
+  assert.equal(h.modal(), null);
   assert.equal(h.active(), h.act('new-file'), 'the focus returns to the button');
 });
 
@@ -361,12 +365,12 @@ test('a valid new name opens the empty editor; Save writes with expected_sha256 
   const h = mount(t, { answers: { projectFileWrite: () => answer } });
   await flush();
   h.act('new-file').click();
-  h.type(h.q('.team-change-confirm input'), 'docs/plan.md');
-  h.act('new-create').click();
+  h.type(h.modal('input'), 'docs/plan.md');
+  h.mAct('create').click();
   await flush();
   assert.equal(h.q('.team-preview__name').textContent, 'plan.md');
   assert.equal(h.field().value, '');
-  assert.equal(h.q('.team-change-confirm'), null, 'the tray closes');
+  assert.equal(h.modal(), null, 'the modal closes');
   assert.equal(h.sent('projectFileRead').length, 0, 'a file that does not exist yet is not read');
   h.type(h.field(), '# Plan\n');
   answer = refused('team_change_conflict');
@@ -386,8 +390,8 @@ test('cancelling a new file goes back to the list; Esc on its untouched editor d
   const h = mount(t);
   await flush();
   h.act('new-file').click();
-  h.type(h.q('.team-change-confirm input'), 'a.md');
-  h.key(h.q('.team-change-confirm input'), 'Enter');
+  h.type(h.modal('input'), 'a.md');
+  h.key(h.modal('input'), 'Enter');
   await flush();
   assert.ok(h.field());
   h.key(h.field(), 'Escape');
@@ -426,6 +430,7 @@ test('while a file uploads the tray says so, the button is off and a second drop
   h.drag('drop', h.row('README.md'), { files: [fileOf('a.txt', Buffer.from('a'))] });
   await flush();
   assert.equal(h.q('.team-change-confirm [role="status"]').textContent, 'Uploading a.txt…');
+  assert.equal(h.modal(), null, 'upload status stays inline');
   assert.equal(h.act('upload-file').disabled, true);
   h.drag('drop', h.row('README.md'), { files: [fileOf('b.txt', Buffer.from('b'))] });
   await flush();
@@ -443,30 +448,31 @@ test('an existing name asks first; Replace sends replace true, and a change mean
   await flush();
   h.drag('drop', h.row('README.md'), { files: [fileOf('readme.md', Buffer.from('new'))] });
   await flush();
-  const ask = h.q('.team-change-confirm[role="group"]');
-  assert.ok(ask, 'the tray asks');
-  assert.equal(ask.querySelector('p').textContent, 'readme.md is already in jenny-site. Replace it? If the current file is 32 MB or less, a copy is kept in Changes so you can put it back.');
-  assert.deepEqual([...ask.querySelectorAll('button')].map((b) => b.textContent.trim()), ['Replace', 'Cancel']);
-  assert.ok(ask.querySelector('button').className.includes('btn--danger'));
+  const ask = h.modal('[role="dialog"][aria-modal="true"]');
+  assert.ok(ask && h.q('.team-change-confirm') === null, 'the modal asks, not inline');
+  assert.equal(ask.querySelector('.inv-step-modal-summary').textContent, 'readme.md is already in jenny-site. Replace it? If the current file is 32 MB or less, a copy is kept in Changes so you can put it back.');
+  assert.deepEqual([...ask.querySelectorAll('.inv-step-modal-actions button')].map((b) => b.textContent.trim()), ['Cancel', 'Replace']);
+  assert.ok(h.mAct('replace').className.includes('btn--danger'));
+  assert.equal(h.active(), h.mAct('cancel'), 'danger modal focuses Cancel');
   assert.equal(h.sent('projectFileUpload').length, 0, 'nothing sent before the answer');
   answer = refused('team_change_conflict');
-  h.act('replace-go').click();
+  h.mAct('replace').click();
   await flush();
   assert.deepEqual(h.sent('projectFileUpload').map((p) => [p.path, p.replace]), [['readme.md', true]]);
   assert.equal(h.toast(), 'readme.md changed while you were uploading. Nothing was replaced.');
-  assert.equal(h.q('.team-change-confirm'), null);
+  assert.equal(h.modal(), null);
   // Cancel drops the held file.
   h.drag('drop', h.row('README.md'), { files: [fileOf('README.md', Buffer.from('new'))] });
   await flush();
-  h.act('tray-cancel').click();
-  assert.equal(h.q('.team-change-confirm'), null);
+  h.mAct('cancel').click();
+  assert.equal(h.modal(), null);
   assert.equal(h.sent('projectFileUpload').length, 1);
-  // A refusal on replace says the reason, and a stale list (the host says it exists) opens the tray.
+  // A refusal on replace says the reason, and a stale list (the host says it exists) opens the modal.
   answer = (payload) => (payload.replace ? WRITE_OK : refused('team_change_conflict'));
   h.drag('drop', h.row('zeta.bin'), { files: [fileOf('fresh.txt', Buffer.from('n'))] });
   await flush();
-  assert.ok(h.q('.team-change-confirm[role="group"]'), 'the host refused a new name: the tray asks');
-  h.act('replace-go').click();
+  assert.ok(h.modal('[role="dialog"]'), 'the host refused a new name: the modal asks');
+  h.mAct('replace').click();
   await flush();
   assert.equal(h.toast(), 'Replaced fresh.txt. The old version is in Changes.');
 });
@@ -574,8 +580,8 @@ test('leaving the file while editing asks first, and Discard drops the edit; the
   h.row('src').click();
   h.row('src/app.js').click();
   await flush();
-  assert.ok(h.q('.team-change-confirm') && h.field(), 'another file: the edit asks first and stays until answered');
-  h.act('leave-go').click();
+  assert.ok(h.modal('[role="dialog"]') && h.q('.team-change-confirm') === null && h.field(), 'another file: the edit asks first in a modal and stays until answered');
+  h.mAct('discard').click();
   await flush();
   assert.equal(h.field(), null, 'Discard: the edit is dropped');
   assert.equal(h.sent('projectFileWrite').length, 0);

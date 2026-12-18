@@ -315,6 +315,85 @@
       // (isStreaming and activeTurnId both drop there); shared with the prediction.
       const liveTurnId = String(projectionContext?.liveTurnId || '').trim();
       const turnLive = liveTurnId !== '' && liveTurnId === String(turn?.turn_id || '').trim();
+      const selectionStateProjected = resolveSelectionState(articleMessageId);
+      const hasUnresolvedApprovalGap = sourceRows.some(function hasApprovalGapRow(row) {
+        return String(row?.kind || '').trim() === 'approval_gap' && row?.payload?.state !== 'resolved';
+      });
+      // Row 203 C2: build older settled cold-reopen articles directly as
+      // virtualized shells without rendering markdown or row HTML, falling back
+      // to full markup + shellFor() for any interactive, media, or attachment turn.
+      const canDirectShell = Boolean(
+        renderOptions.tailFirstShell
+        && typeof renderOptions.tailFirstShell.buildPlaceholder === 'function'
+        && !isStreaming
+        && !turnLive
+        && !hasUnresolvedApprovalGap
+        && !selectionStateProjected.selectionMode
+        && !turnMessages.some((m) => Array.isArray(m?.attachments) && m.attachments.length > 0)
+        && sourceRows.every((row) => {
+          const kind = String(row?.kind || '').trim();
+          if (kind !== 'assistant_text' && kind !== 'reasoning' && kind !== 'tool_step'
+            && kind !== 'tool_call' && kind !== 'tool_result' && kind !== 'system_notice' && kind !== 'agent_progress') {
+            return false;
+          }
+          const rowState = String(row?.row_state || row?.payload?.state || '').trim().toLowerCase();
+          if (rowState === 'streaming' || rowState === 'running' || rowState === 'waiting_approval'
+            || rowState === 'awaiting_input' || rowState === 'paused' || rowState === 'pending') {
+            return false;
+          }
+          const payload = row?.payload && typeof row.payload === 'object' ? row.payload : null;
+          if (!payload) return true;
+          const toolName = String(payload.tool_name || payload.toolName || payload.name || '').trim().toLowerCase();
+          if (toolName === 'ask_user' || toolName === 'exit_plan_mode' || toolName === 'present_plan' || toolName === 'propose_plan') {
+            return false;
+          }
+          if (payload.approval_id || payload.approval || payload.plan_proposal || payload.questions || payload.interactive
+            || payload.audio || payload.video || payload.media
+            || (Array.isArray(payload.trusted_attachment_refs) && payload.trusted_attachment_refs.length > 0)) {
+            return false;
+          }
+          return true;
+        })
+      );
+      if (canDirectShell) {
+        const rawParts = [];
+        let rawLen = 0;
+        for (let i = 0; i < turnMessages.length; i += 1) {
+          const m = turnMessages[i];
+          if (!m || m.kind === 'tool_use' || m.kind === 'tool_result' || typeof m.content !== 'string') continue;
+          const text = m.content.trim();
+          if (!text) continue;
+          rawLen += text.length;
+          if (rawParts.length < 4) rawParts.push(text.slice(0, 520));
+        }
+        const rowIds = [];
+        const toolCallIds = [];
+        const buildRowId = typeof callbacks.buildTurnRowId === 'function' ? callbacks.buildTurnRowId : null;
+        for (let i = 0; i < sourceRows.length; i += 1) {
+          const row = sourceRows[i];
+          const rid = String((buildRowId && buildRowId(row)) || row.row_id || row.id || '').trim();
+          if (rid && rowIds.indexOf(rid) < 0) rowIds.push(rid);
+          const cid = String(row.payload?.call_id || row.payload?.tool_call_id || row.call_id || row.tool_call_id || '').trim();
+          if (cid && toolCallIds.indexOf(cid) < 0) toolCallIds.push(cid);
+        }
+        const statusStr = String(primaryMessage?.status || 'complete');
+        const placeholder = renderOptions.tailFirstShell.buildPlaceholder('assistant', statusStr, rawParts.join(' '));
+        const predictedHeight = Math.max(96, Math.min(2400, 72 + sourceRows.length * 44 + Math.ceil(rawLen / 90) * 22));
+        renderOptions.tailFirstShell.shell = { rowIds, toolCallIds, semanticPreview: placeholder.semanticPreview };
+        return buildMessageShellArticle({
+          className: 'assistant',
+          messageId: articleMessageId,
+          messageRole: 'assistant',
+          messageStatus: statusStr,
+          finalizedAt: String(actionTargetMessage?.finalizedAt || primaryMessage?.finalizedAt || '').trim(),
+          predictedHeight,
+          extraAttributes: `data-turn-id="${escapeHtml(String(turn?.turn_id || ''))}" data-virtualized="true"`,
+          selectionMode: false,
+          selected: false,
+          cvExempt: false,
+          innerHtml: placeholder.innerHtml,
+        });
+      }
       const renderSteerHoverRow = (steerMessage) => renderMessageHoverRow(steerMessage, actionOptions, '', ''); // Copy-only
       const rowListHtml = buildTurnRowListMarkup(sourceRows, messages, {
         ...renderOptions, renderSteerHoverRow, transcriptView,
@@ -372,13 +451,6 @@
       if (streamingMessageId) {
         extraAttributes.push(`data-streaming-message-id="${escapeHtml(streamingMessageId)}"`);
       }
-      // F4/F5/F6: surface selection state on the article (data-selected + handle).
-      const selectionStateProjected = resolveSelectionState(articleMessageId);
-      // Ht-D: the active turn and any turn with an unresolved approval gate (an approval_gap row that is not a
-      // `resolved` receipt, renderer-turn-reducer-approval-gap.js) are exempt from content-visibility paint-skip.
-      const hasUnresolvedApprovalGap = sourceRows.some(function hasApprovalGapRow(row) {
-        return String(row?.kind || '').trim() === 'approval_gap' && row?.payload?.state !== 'resolved';
-      });
       return buildMessageShellArticle({
         className: `assistant${isStreaming ? ' pending' : ''}`,
         messageId: articleMessageId,
@@ -468,6 +540,7 @@
         if (canRenderTurnArticle) {
           const turnArticleOptions = () => ({
             projectionContext, skipHeightPrediction, rowListSegmentSink, renderMessageId: messageId,
+            tailFirstShell: renderOptions?.tailFirstShell || null,
             latestReplyAssistantMessageId, resumeTailMessageId, followUpDisabledReason, regenerateRequest,
             streamingRowId: isActiveTurn ? resolveProjectionStreamingRowId(projectionContext) : '',
             isStreaming: isActiveTurn,
@@ -505,7 +578,7 @@
         }
       }
       return buildMessageArticleMarkupLegacy(message, messages, latestAssistantMessageId, latestReplyAssistantMessageId,
-        followUpDisabledReason, regenerateRequest, projectionContext);
+        followUpDisabledReason, regenerateRequest, projectionContext, renderOptions);
     }
 
     return {

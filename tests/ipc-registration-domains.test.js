@@ -104,7 +104,7 @@ const CASES = [
   [homeCompanionIpc.registerProactiveIpcHandlers, 'ipcAuthorization', {},
     'proactive.chooseWorkspaceRoot proactive.clearWorkspaceRoot proactive.upsertReminder proactive.deleteReminder'],
   [appShellIpc.registerUiSettingsIpcHandlers, 'ipcAuthorization', {},
-    'chatUi.getState chatUi.updateSettings windowUi.getState windowUi.updateSettings'],
+    'chatUi.getState chatUi.updateSettings windowUi.getState windowUi.updateSettings settingsChangeLog.list settingsChangeLog.record settingsChangeLog.clear'],
   [appShellIpc.registerWindowIpcHandlers, 'ipcAuthorization', {},
     'clipboard.writeText window.getState appearance.respondRelay window.respondExitPreflight windowControl'],
   [tuningIpc.registerTuningIpcHandlers, 'ipcAuthorization', {},

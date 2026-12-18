@@ -455,6 +455,8 @@
     function onPaste(event) {
       const pasted = event.clipboardData && event.clipboardData.files ? Array.from(event.clipboardData.files) : [];
       if (!pasted.length) return false; // pasted text stays text
+      const text = typeof event.clipboardData.getData === 'function' ? event.clipboardData.getData('text/plain') : '';
+      if (text && text.trim()) return false; // text with a picture of it (cells from a spreadsheet, a page): the text is what was meant
       event.preventDefault();
       if (!ctx().online) return 'offline'; // the composer says so in its hint
       addFiles(pasted);

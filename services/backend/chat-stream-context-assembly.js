@@ -35,8 +35,7 @@ const { buildSessionEvidenceSummary } = require('./session-evidence-summary');
 function isInsightInvocation(skillInvocation) {
   return String(skillInvocation?.command || '').trim().toLowerCase() === 'insight';
 }
-const { isSensitiveFilePath } = require('../tools/sensitive-paths');
-const { sensitiveGuardEnabled } = require('../tools/sensitive-write-input');
+const { isSensitiveProjectPath, sensitiveGuardEnabled } = require('../tools/sensitive-write-input');
 
 const SENSITIVE_MENTION_NOTE = 'Not attached: this is a credentials or key file, and Jenny keeps those out of the conversation.';
 
@@ -53,17 +52,18 @@ function scopeAutomaticFileContext(activeFileContext, mentionContents, authority
   const rootId = String(authority?.root_id || '');
   if (!rootId || !authority?.root_path) return { activeFileContext: null, mentionContents: [] };
   const guard = sensitiveGuardEnabled(env);
+  const rootPath = authority.root_path;
   const active = activeFileContext && typeof activeFileContext === 'object'
     && activeFileContext.workspace_id === rootId
     && isAuthorizedRelativePath(activeFileContext.path)
-    && !(guard && isSensitiveFilePath(activeFileContext.path))
+    && !(guard && isSensitiveProjectPath(activeFileContext.path, rootPath, env))
     ? activeFileContext
     : null;
   // A credential file the owner @-mentioned stays listed so the model can say why it is missing.
   const mentions = Array.isArray(mentionContents)
     ? mentionContents.filter((entry) => entry && typeof entry === 'object'
       && entry.workspace_id === rootId && isAuthorizedRelativePath(entry.path))
-      .map((entry) => (guard && isSensitiveFilePath(entry.path)
+      .map((entry) => (guard && isSensitiveProjectPath(entry.path, rootPath, env)
         ? { path: entry.path, workspace_id: entry.workspace_id, content: SENSITIVE_MENTION_NOTE }
         : entry))
     : [];
@@ -118,6 +118,7 @@ async function assembleContextForChat(service, options) {
     boardId = null,
     sessionMessages = null,
     skillInvocation = null,
+    remoteControl = false,
     env = process.env,
   } = options;
   const trustedExecution = getTrustedExecutionBinding(executionAuthority);
@@ -425,6 +426,7 @@ async function assembleContextForChat(service, options) {
   // never reappear between turns as a fresh `## Turn Context` row (sess_1797024830763_010d1a2300ab).
   const toolOffNotes = chatToolOffNotes(service, resolvedSessionId, {
     planMode: sessionSummary?.plan_mode === true,
+    remoteControl: remoteControl === true,
   });
   if (toolOffNotes) {
     appendContextBlock('chat_tool_notes', toolOffNotes);

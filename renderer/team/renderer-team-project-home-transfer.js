@@ -2,8 +2,9 @@
  * the import preview, the line for the folder the project is linked to, the update preview and the transfer's progress and
  * outcome line. Markup only; every click is Home's (`data-project-action`). Host text is untrusted: every name is escaped.
  *
- * `createTransferMarkup({ projectId, live, ctx, state, project, writes, filesWhy, downloadWhy, note, number })` -> { leftAlone(u), planHtml(), linkHtml(),
- * updateHtml(), transferLine(transfer) }. It is built inside `createHome` and reads that home's `live` state at draw time:
+ * `createTransferMarkup({ projectId, live, ctx, state, project, writes, filesWhy, downloadWhy, note, number })` -> { leftAlone(u), planSpec(), linkHtml(),
+ * updateSpec(), previewSpec(), transferLine(transfer) }. `createPreviewModal` mounts the active import/update spec in the
+ * shared wide `inv-step-modal` host (`renderer-team-modal.js`). It is built inside `createHome` and reads that home's `live` state at draw time:
  * `live.link` (this PC's record of the folder), `live.status` (the last quick check of folder against team) and `live.statusReading`. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -22,6 +23,8 @@
   // A transfer in one of these states is still moving (the project home reads the same set).
   const ACTIVE = new Set(['checking', 'running', 'waiting', 'committing']);
   const LEAVE_ID = 'teamImportLeaveOut'; // row 225: the import preview's switch
+  const PREVIEW_MODAL_ID = 'team-home-transfer-preview';
+  const DOTS = '<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>';
   // What the last import of a project left out because .gitignore names it: the preview's count, kept for the done line (the transfer's own record has none).
   const ignoredBy = new Map();
   function rememberIgnored(projectId, count) {
@@ -31,6 +34,7 @@
   }
 
   function inv() { return globalThis.inventory || {}; }
+  const teamModal = () => globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('./renderer-team-modal') : null);
   const mb = (bytes) => (Number(bytes || 0) / (1024 * 1024)).toLocaleString(globalThis.jennyI18n?.tag?.() || undefined, { maximumFractionDigits: 0 });
 
   function createTransferMarkup({ projectId, live, ctx, state, project, writes, filesWhy, downloadWhy, note, number }) {
@@ -44,10 +48,10 @@
       return names ? jt('team.projects.leftOut', 'Left out: {names}. These are never copied to a team.', { names }) : '';
     }
 
-    // Row 225: the import preview, in the page's confirm block: the choice, the counts for it, and why it cannot go.
-    function planHtml() {
+    // Row 225 / C3: the import preview as a wide modal spec: the choice, the counts for it, and why it cannot go.
+    function planSpec() {
       const plan = live.plan;
-      if (!plan) return '';
+      if (!plan) return null;
       const folder = column.clean(plan.folder || '');
       const choice = plan.leaveOut ? plan.on : plan.off;
       const names = (Array.isArray(plan.left_out) ? plan.left_out : []).slice(0, 8).map((n) => column.clean(n)).filter(Boolean);
@@ -67,12 +71,19 @@
         description: jt('team.import.leaveOutHelp', '.git, .github, .vscode, .env and .jenny are always left out.') })
         .replace('data-inv-toggle="' + LEAVE_ID + '"', 'data-inv-toggle="' + LEAVE_ID + '" data-project-action="import-leave"');
       const counts = '<dl class="team-import__counts">' + rows.map(([n, text]) => '<dt>' + escapeHtml(n) + '</dt><dd>' + escapeHtml(text) + '</dd>').join('') + '</dl>';
-      const label = jt('team.import.heading', 'Import a folder');
-      return '<div class="team-set-confirm team-import" role="group" aria-label="' + escapeHtml(label) + '"><p dir="auto">'
-        + escapeHtml(jt('team.import.lede', 'Import {folder} into {project} as a new folder. Your own folder is only read.', { folder, project: project() })) + '</p>'
-        + toggle + counts + note(why) + '<div class="team-set-inline">'
-        + column.button('import-start', jt('team.import.start', 'Import'), { variant: 'primary', disabled: !choice.ok || live.busy.has('upload'), title: choice.ok ? jt('team.import.startTitle', 'Send {folder} to {project}', { folder, project: project() }) : why })
-        + column.button('import-cancel', jt('team.projects.cancel', 'Cancel'), { title: jt('team.import.cancelTitle', 'Close this preview. Nothing is sent.') }) + '</div></div>';
+      const busy = live.busy.has('upload');
+      return {
+        key: 'import:' + plan.token,
+        wide: true,
+        title: jt('team.import.heading', 'Import a folder'),
+        summary: jt('team.import.lede', 'Import {folder} into {project} as a new folder. Your own folder is only read.', { folder, project: project() }),
+        bodyHtml: '<div class="team-import">' + toggle + counts + note(why) + '</div>',
+        actions: [
+          { id: 'cancel', label: jt('team.projects.cancel', 'Cancel'), disabled: busy },
+          { id: 'import-start', label: jt('team.import.start', 'Import'), variant: 'primary', disabled: !choice.ok || busy },
+        ],
+        trigger: 'upload-menu',
+      };
     }
 
     // Row 256: the linked folder reads as one recessed card of two lines: the folder with its actions, then where things stand.
@@ -126,11 +137,11 @@
       }
       return parts.join(' · ');
     }
-    // Line 2: a dot and one sentence, and one action after it when both sides changed. Plain text, not a live region.
+    // Line 2 status chip: a dot and one sentence, and one action after it when both sides changed. Plain text, not a live region.
     function statusLine(folder, moving) {
       if (moving) return '';
       const st = live.status;
-      const line = (tone, words, action = '') => '<p class="team-link-line__state"><span class="status-dot status-dot--' + tone + '" aria-hidden="true"></span><span>' + escapeHtml(words) + '</span>' + action + '</p>';
+      const line = (tone, words, action = '') => '<span class="team-link-line__status"><span class="status-dot status-dot--' + tone + '" aria-hidden="true"></span><span>' + escapeHtml(words) + '</span>' + action + '</span>';
       if (!st) return live.statusReading ? line('active', jt('team.link.comparing', 'Comparing {folder} with the team…', { folder })) : '';
       if (st.missing === true) return line('error', ctx().errorText({ reason: 'team_link_folder_missing' }));
       if (!count(st.here) && !count(st.team) && !count(st.both) && st.team_known === true) return line('ok', jt('team.link.matches', 'Matches the team'));
@@ -153,12 +164,15 @@
       const tip = lastTip(link);
       const folder = column.clean(link.folder || '');
       const shown = column.plain(link.path, 1024);
-      return '<div class="team-link-line inv-recessed-card"><p class="team-link-line__head"><span>' + escapeHtml(jt('team.link.linkedTo', 'Linked to')) + '</span><span class="team-link-line__path" dir="auto" title="' + escapeHtml(shown) + '">' + escapeHtml(folder || shown) + '</span>'
-        + '<span class="team-link-line__when"' + (tip ? ' title="' + escapeHtml(tip) + '"' : '') + '>' + escapeHtml(when) + '</span>'
+      const status = statusLine(folder || shown, moving);
+      const whenSpan = '<span class="team-link-line__when"' + (tip ? ' title="' + escapeHtml(tip) + '"' : '') + '>' + escapeHtml(when) + '</span>';
+      return '<div class="team-link-line inv-recessed-card"><p class="team-link-line__head"><span class="team-link-line__info"><span>'
+        + escapeHtml(jt('team.link.linkedTo', 'Linked to')) + '</span><span class="team-link-line__path" dir="auto" title="' + escapeHtml(shown) + '">' + escapeHtml(folder || shown) + '</span></span>'
         + '<span class="team-link-line__actions">'
         + column.button('link-update', jt('team.link.update', 'Update from my folder'), { disabled: Boolean(why), ariaDescription: why, title: why || jt('team.link.updateTitle', 'Send what changed in that folder to {project}. A preview comes first.', { project: project() }) })
-        + column.button('link-unlink', jt('team.link.unlink', 'Unlink'), { variant: 'ghost', disabled: live.busy.has('link'), title: jt('team.link.unlinkTitle', 'Forget this folder on this PC. No file is changed anywhere.') }) + '</span></p>'
-        + statusLine(folder || shown, moving) + '</div>';
+        + column.button('link-unlink', jt('team.link.unlink', 'Unlink'), { variant: 'ghost', disabled: live.busy.has('link'), title: jt('team.link.unlinkTitle', 'Forget this folder on this PC. No file is changed anywhere.') })
+        + inv().actionButton({ variant: 'ghost', size: 'sm', className: 'btn--icon', ariaHaspopup: 'menu', ariaLabel: jt('team.link.more', 'More folder actions'), title: jt('team.link.more', 'More folder actions'), dataset: { 'project-action': 'link-menu' }, trustedHtml: DOTS }) + '</span></p>'
+        + '<p class="team-link-line__state">' + status + whenSpan + '</p></div>';
     }
     // What an update leaves alone, as a sentence (owner pick P4: both-sides changes are left and counted).
     function leftAlone(u) {
@@ -179,9 +193,9 @@
         + (rest > 0 ? '<li>' + escapeHtml(jt('team.update.more', 'and {n} more', { n: number(rest) })) + '</li>' : '');
       return first + '<dd><details class="team-import__files inv-disclosure"><summary>' + escapeHtml(label) + '</summary><ul>' + items + '</ul></details></dd>';
     }
-    function updateHtml() {
+    function updateSpec() {
       const u = live.update;
-      if (!u) return '';
+      if (!u) return null;
       const counts = '<dl class="team-import__counts">'
         + updateRow(u.add, u.add_paths, jt('team.update.rowAdd', 'new on this PC: added'))
         + updateRow(u.replace, u.replace_paths, jt('team.update.rowReplace', 'changed on this PC: replaced (the old version is kept in Changes)'))
@@ -199,13 +213,23 @@
       const both = u.conflict > 0 ? '<p class="team-set-note" role="status">' + escapeHtml(jtn('team.update.bothLeft', u.conflict, { n: number(u.conflict) },
         '{n} file changed on both sides is left alone.', '{n} files changed on both sides are left alone.')) + ' ' + downloadButton() + '</p>' : '';
       const sends = u.add + u.replace;
-      const label = jt('team.link.update', 'Update from my folder');
-      return '<div class="team-set-confirm team-import" role="group" aria-label="' + escapeHtml(label) + '"><p dir="auto" title="' + escapeHtml(column.plain(u.path, 1024)) + '">'
-        + escapeHtml(jt('team.update.ledeFolder', 'Update {project} from {folder}. Nothing on this PC is changed, and nothing on the team is deleted.', { project: project(), folder: column.clean(u.folder || '') || column.plain(u.path, 1024) })) + '</p>'
-        + counts + room + guarded + later + both + '<div class="team-set-inline">'
-        + column.button('update-start', jtn('team.update.start', sends, { n: number(sends) }, 'Update {n} file', 'Update {n} files'), { variant: 'primary', disabled: live.busy.has('upload') })
-        + column.button('update-cancel', jt('team.projects.cancel', 'Cancel'), { title: jt('team.import.cancelTitle', 'Close this preview. Nothing is sent.') }) + '</div></div>';
+      const fullPath = column.plain(u.path, 1024);
+      const busy = live.busy.has('upload');
+      return {
+        key: 'update:' + u.token,
+        wide: true,
+        title: jt('team.link.update', 'Update from my folder'),
+        summary: jt('team.update.ledeFolder', 'Update {project} from {folder}. Nothing on this PC is changed, and nothing on the team is deleted.', { project: project(), folder: column.clean(u.folder || '') || fullPath }),
+        summaryTitle: fullPath,
+        bodyHtml: '<div class="team-import">' + counts + room + guarded + later + both + '</div>',
+        actions: [
+          { id: 'cancel', label: jt('team.projects.cancel', 'Cancel'), disabled: busy },
+          { id: 'update-start', label: jtn('team.update.start', sends, { n: number(sends) }, 'Update {n} file', 'Update {n} files'), variant: 'primary', disabled: busy },
+        ],
+        trigger: 'link-update',
+      };
     }
+    const previewSpec = () => (live.plan ? planSpec() : live.update ? updateSpec() : null);
 
     function transferLine(transfer) {
       if (!transfer || transfer.project_id !== projectId) return '';
@@ -257,8 +281,50 @@
       return '';
     }
 
-    return { leftAlone, planHtml, linkHtml, updateHtml, transferLine };
+    return { leftAlone, planSpec, linkHtml, updateSpec, previewSpec, transferLine };
   }
 
-  return { ACTIVE, createTransferMarkup, rememberIgnored };
+  function focusTrigger(doc, action) {
+    const scope = doc && doc.querySelector ? doc.querySelector('[data-team-project-section="home-actions"]') : null;
+    if (!scope) return null;
+    for (const sel of ['[data-project-action="' + action + '"]', '[data-project-action="upload-menu"]', 'button:not([disabled])']) {
+      const el = scope.querySelector(sel);
+      if (el && !el.disabled) return el;
+    }
+    return null;
+  }
+
+  function createPreviewModal({ docOf, live, onAction, onClose, onClick }) {
+    const api = teamModal();
+    const host = api ? api.createModalHost({
+      id: PREVIEW_MODAL_ID,
+      doc: docOf,
+      canClose: () => !live.busy.has('upload'),
+      onAction,
+      onClose,
+      onClick(event, mountRoot) {
+        const target = event.target && event.target.closest ? event.target.closest('[data-project-action]') : null;
+        if (target && !target.disabled && mountRoot.contains(target)) onClick(target, event);
+      },
+    }) : null;
+    return {
+      sync(spec) {
+        if (!host) return false;
+        const next = spec ? { ...spec, restoreFocus: () => focusTrigger(docOf(), spec.trigger) } : null;
+        const ok = host.sync(next);
+        if (next) {
+          const summary = host.mount()?.querySelector('.inv-step-modal-summary');
+          if (summary) {
+            summary.dir = 'auto';
+            if (next.summaryTitle) summary.title = next.summaryTitle;
+          }
+        }
+        return ok;
+      },
+      isOpen: () => Boolean(host && host.isOpen()),
+      dispose() { if (host) host.dispose(); },
+    };
+  }
+
+  return { ACTIVE, createTransferMarkup, createPreviewModal, rememberIgnored };
 });

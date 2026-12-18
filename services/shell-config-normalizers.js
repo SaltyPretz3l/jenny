@@ -69,6 +69,13 @@ const UNATTENDED_GUARD_MINUTES_MAX = 120;
 // guard, kept on purpose.
 const AUTO_APPROVE_STREAK_CAP_DEFAULT = 250;
 const AUTO_APPROVE_STREAK_CAP_MAX = 500;
+// Row 258: optional desktop Computer Use step limit per turn. Missing or null means off
+// (unlimited by default); valid edits are whole numbers 1..1000; corrupt persisted values
+// repair safely to 60 rather than treating 0, negatives, fractions or garbage as unlimited.
+const COMPUTER_USE_MAX_STEPS_DEFAULT = null;
+const COMPUTER_USE_MAX_STEPS_MIN = 1;
+const COMPUTER_USE_MAX_STEPS_MAX = 1000;
+const COMPUTER_USE_MAX_STEPS_REPAIR_DEFAULT = 60;
 
 function normalizeUiLanguage(value) {
   if (typeof value !== 'string') return 'en';
@@ -98,6 +105,31 @@ function normalizeAutoApproveStreakCap(value) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return AUTO_APPROVE_STREAK_CAP_DEFAULT;
   return Math.min(AUTO_APPROVE_STREAK_CAP_MAX, Math.max(0, Math.trunc(parsed)));
+}
+
+function parseComputerUseMaxStepsPerTurn(value) {
+  if (value === undefined || value === null) return { value: COMPUTER_USE_MAX_STEPS_DEFAULT, repaired: false };
+  if (typeof value === 'number' && Number.isInteger(value)
+    && value >= COMPUTER_USE_MAX_STEPS_MIN && value <= COMPUTER_USE_MAX_STEPS_MAX) {
+    return { value, repaired: false };
+  }
+  return { value: COMPUTER_USE_MAX_STEPS_REPAIR_DEFAULT, repaired: true };
+}
+
+function normalizeComputerUseMaxStepsPerTurn(value) {
+  return parseComputerUseMaxStepsPerTurn(value).value;
+}
+
+function validateComputerUseMaxStepsPerTurnPatch(value) {
+  if (value === null) return null;
+  if (typeof value === 'number' && Number.isInteger(value)
+    && value >= COMPUTER_USE_MAX_STEPS_MIN && value <= COMPUTER_USE_MAX_STEPS_MAX) {
+    return value;
+  }
+  throw Object.assign(
+    new Error('Computer step limit must be off or a whole number from 1 to 1000.'),
+    { code: CONFIG_ERROR_CODES.INVALID, reason: 'computer_use_max_steps_invalid' }
+  );
 }
 
 function normalizeCompanion(value = {}) {
@@ -461,6 +493,10 @@ function workspaceStateView(workspace = {}) {
 module.exports = {
   AUTO_APPROVE_STREAK_CAP_DEFAULT,
   AUTO_APPROVE_STREAK_CAP_MAX,
+  COMPUTER_USE_MAX_STEPS_DEFAULT,
+  COMPUTER_USE_MAX_STEPS_MAX,
+  COMPUTER_USE_MAX_STEPS_MIN,
+  COMPUTER_USE_MAX_STEPS_REPAIR_DEFAULT,
   DEFAULT_COMPANION,
   DEFAULT_FEATURE_OVERRIDES,
   DEFAULT_MEMORY,
@@ -479,6 +515,9 @@ module.exports = {
   isToolsWorktreeEnabled,
   mergeWorkspacePatch,
   normalizeAutoApproveStreakCap,
+  normalizeComputerUseMaxStepsPerTurn,
+  parseComputerUseMaxStepsPerTurn,
+  validateComputerUseMaxStepsPerTurnPatch,
   normalizeCompanion,
   normalizeMaxBudgetUsd,
   applyMemorySettingsPatch,

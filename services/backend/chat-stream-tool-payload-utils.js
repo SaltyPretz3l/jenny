@@ -355,6 +355,7 @@ function buildToolCallPayload({
   approvalState,
   streamId,
   externalPayloads = {},
+  sensitiveWrite = null,
 }) {
   // Reuse a snapshot the caller already computed: sanitizing the
   // input (recursive redaction + JSON.stringify) is otherwise run twice per tool
@@ -398,6 +399,7 @@ function buildToolCallPayload({
     duration_ms: 0,
     parent_stream_id: String(streamId || '').trim(),
     ...(Object.keys(externalPayloads).length ? { external_payloads: externalPayloads } : {}),
+    ...(sensitiveWrite && typeof sensitiveWrite === 'object' ? { sensitive_write: sensitiveWrite } : {}),
   };
 }
 
@@ -420,6 +422,7 @@ function carriedApprovalFields(messages, messageId) {
       policyScope: String(call.policy_scope || ''),
       policyConsequence: String(call.policy_consequence || ''),
       oneOffOnly: call.one_off_only === true,
+      ...(call.sensitive_write && typeof call.sensitive_write === 'object' ? { sensitiveWrite: call.sensitive_write } : {}),
     };
   }
   return {};

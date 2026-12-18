@@ -381,7 +381,10 @@ def _chat_response_from_decision(
     canonical_seq_state: dict[str, int] | None = None,
 ) -> ChatResponse:
     stack = brain_container.stack
-    payload_externalizer = IpcPayloadExternalizer.from_config(stack.config)
+    scoped_root = getattr(getattr(request_context, "execution_context", None), "root_path", None)
+    payload_externalizer = IpcPayloadExternalizer.from_config(
+        stack.config, workspace_root=scoped_root
+    )
     turn_diagnostics = getattr(stack, "turn_diagnostics", None)
     _record_request_metrics(
         request_context=request_context,

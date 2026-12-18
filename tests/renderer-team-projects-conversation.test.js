@@ -57,7 +57,7 @@ test('a streamed turn: one paint per frame, the tool on the live line (no line i
   const liveBefore = m.renders.live;
   m.frame();
   assert.equal(m.renders.live, liveBefore + 1, 'painted once');
-  assert.match(liveRow().querySelector('.team-msg__text').textContent, /Hello there/);
+  assert.match(liveRow().querySelector('.team-msg__lead-in--before').textContent, /Hello there/);
   assert.equal(chip(), 'edit_file');
   assert.doesNotMatch(m.text('[data-conv-region="log"]'), /edit_file/, 'a tool draws no line in the log');
   m.advance(200);
@@ -96,11 +96,11 @@ test('the live reply: parsed again at most every 100 ms, at most 256 KB drawn; k
   const parsed = m.renders.live;
   m.event('chat_stream', { stream_id: 's', event: { type: 'delta', content: 'b' } });
   m.frame();
-  assert.equal(m.renders.live, parsed, 'not again inside 100 ms');
-  assert.equal(m.timers.size, 2, 'the live line\'s next second and one timer that paints what came after');
+  assert.equal(m.renders.live, parsed, 'fast-lane pure text delta does not rebuild regions.live');
+  assert.equal(m.timers.size, 2, 'the live line\'s next second and the 32 ms fast-lane timer');
   m.advance(100);
   m.frame();
-  assert.equal(m.renders.live, parsed + 1);
+  assert.equal(m.renders.live, parsed, 'fast-lane patches .team-msg__text in place without incrementing renders.live');
   const words = () => m.q('[data-conv-region="live"] .team-msg__text').textContent;
   assert.match(words(), /ab/);
   assert.equal(scroller.scrollTop, height, 'pinned to the bottom');
@@ -499,16 +499,35 @@ test('host shapes: { id, label } options answer by the picked option\'s id, repe
   assert.deepEqual(m.sent('conversationAnswer').map((p) => p.answers), [[{ question_id: 'pick', answer: 'b' }]]);
 });
 
-test('the pen is greyed with its reason for a reader; every writer may rename, whoever held the old seat (row 223 C11)', async (t) => {
+test('the pen is greyed with its reason for a reader; a writer opens the rename modal, keeps header intact, ignores focusout, and disposes on close', async (t) => {
   const r = mount(t, { role: 'reader' });
   await flush();
   const pen = (m) => m.q('[data-project-action="rename"]');
   assert.deepEqual([pen(r).disabled, pen(r).getAttribute('title')], [true, 'Only writers and admins can rename']);
-  const m = mount(t, { open: { ok: true, snapshot: snapshot({ control: { member_id: MAYA, expires_at: 2_000_000 } }) } });
+  let answer = { ok: false, error: { reason: 'revision_conflict' } };
+  const m = mount(t, { answers: { conversationRename: () => answer }, open: { ok: true, snapshot: snapshot({ control: { member_id: MAYA, expires_at: 2_000_000 } }) } });
   await flush();
-  assert.deepEqual([pen(m).disabled, pen(m).getAttribute('title')], [false, 'Rename this conversation']);
+  const doc = m.window.document;
+  const input = () => doc.querySelector('[data-step-modal] [id$="teamConversationTitle"]');
+  const sendKey = (el, k) => el.dispatchEvent(new m.window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+  const submit = async () => { sendKey(input(), 'Enter'); await flush(); };
   pen(m).click();
-  assert.ok(m.q('[id$="teamConversationTitle"]'), 'the title field opens');
+  assert.deepEqual([m.q('[id$="teamConversationTitle"]'), m.q('.team-head__name').textContent, doc.activeElement === input(), input().selectionStart, input().selectionEnd], [null, 'Palette loader cleanup', true, 0, 22]);
+  sendKey(doc, 'Escape');
+  assert.deepEqual([input(), doc.activeElement === pen(m)], [null, true]);
+  pen(m).click();
+  Object.assign(input(), { value: '  Loader, read once  ' }).dispatchEvent(new m.window.Event('input', { bubbles: true }));
+  input().dispatchEvent(new m.window.FocusEvent('focusout', { bubbles: true }));
+  m.advance(0);
+  assert.deepEqual(m.sent('conversationRename'), [], 'focusout does not auto-save');
+  await submit();
+  assert.ok(doc.querySelector('[data-step-modal] [role="status"]'), 'refusal renders inside modal');
+  answer = { ok: true };
+  await submit();
+  assert.deepEqual([input(), m.q('.team-head__name').textContent, doc.activeElement === pen(m)], [null, 'Loader, read once', true]);
+  pen(m).click();
+  m.conv.dispose();
+  assert.equal(doc.querySelector('[data-step-modal]'), null);
 });
 
 // Owner report: a member could not message Jenny. With nobody sharing a GPU a turn cannot be placed, and the box said nothing.

@@ -8,7 +8,7 @@
   gap: var(--space-5);
   max-width: min(100%, 720px);
   padding: var(--space-6) var(--space-7);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   border: 1px solid var(--widget-ask-card-border);
   background: var(--widget-ask-card-bg);
 }
@@ -134,7 +134,7 @@
 .interactive-option-button {
   min-height: 34px;
   padding: var(--space-3) var(--space-6);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-base);
   border-color: var(--widget-interactive-option-border);
 }
 

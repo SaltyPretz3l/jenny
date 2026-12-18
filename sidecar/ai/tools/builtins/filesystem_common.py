@@ -32,10 +32,10 @@ def syntax_check_note(*args: Any, **kwargs: Any) -> Any:
     return note(*args, **kwargs)
 
 
-def is_sensitive_file_parts(parts: Any) -> bool:
+def is_sensitive_file_parts(parts: Any, *, external: bool = False) -> bool:
     from sidecar.ai.tools.sensitive_paths import is_sensitive_file_parts as is_sensitive
 
-    return is_sensitive(parts)
+    return is_sensitive(parts, external=external)
 
 
 SEARCH_IGNORE_DIRS = frozenset(
@@ -162,17 +162,53 @@ def _requested_parts(requested: str, root: Path | None) -> tuple[str, ...]:
     return tuple(re.split(r"[\\/]+", requested))
 
 
-def is_sensitive_read(resolved: Path, root: Path | None, requested: str = "") -> bool:
+_JENNY_PROFILE_MARKERS = ("profile-owner.json", "host-profile.json")
+
+
+def _dir_has_jenny_profile_marker(folder: Path) -> bool:
+    for marker in _JENNY_PROFILE_MARKERS:
+        try:
+            if (folder / marker).is_file():
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _in_jenny_profile(resolved: Path, root: Path | None) -> bool:
+    """True when ``resolved`` sits inside a directory carrying a Jenny profile marker (JB-102)."""
+    cursor = resolved if resolved.is_dir() else resolved.parent
+    stop = root.resolve() if root is not None else None
+    for _ in range(64):
+        if _dir_has_jenny_profile_marker(cursor):
+            return True
+        if stop is not None and cursor == stop:
+            break
+        parent = cursor.parent
+        if parent == cursor:
+            break
+        cursor = parent
+    return False
+
+
+def is_sensitive_read(
+    resolved: Path, root: Path | None, requested: str = "", *, external: bool = False
+) -> bool:
     """Whether reading ``resolved`` (the real path) or ``requested`` (as spelled) is refused."""
-    if not guard_enabled():
+    if not external and not guard_enabled():
         return False
-    return is_sensitive_file_parts(_parts_under(resolved, root)) or (
-        bool(requested) and is_sensitive_file_parts(_requested_parts(requested, root))
-    )
+    if is_sensitive_file_parts(_parts_under(resolved, root), external=external) or (
+        bool(requested)
+        and is_sensitive_file_parts(_requested_parts(requested, root), external=external)
+    ):
+        return True
+    return external and _in_jenny_profile(resolved, root)
 
 
-def refuse_sensitive_read(resolved: Path, root: Path | None, requested: str = "") -> None:
-    if not is_sensitive_read(resolved, root, requested):
+def refuse_sensitive_read(
+    resolved: Path, root: Path | None, requested: str = "", *, external: bool = False
+) -> None:
+    if not is_sensitive_read(resolved, root, requested, external=external):
         return
     shown = (
         requested.replace("\\", "/")
@@ -192,16 +228,19 @@ def refuse_sensitive_read(resolved: Path, root: Path | None, requested: str = ""
 class SensitiveWalkFilter:
     """Drops sensitive files from a walk and counts them. Built once per search."""
 
-    def __init__(self, root: Path | None) -> None:
+    def __init__(self, root: Path | None, *, external: bool = False) -> None:
         self._root = root
-        self._enabled = guard_enabled()
+        self._external = external
+        self._enabled = external or guard_enabled()
         self._folders: dict[Path, bool] = {}
         self.omitted = 0
 
     def allows(self, candidate: Path) -> bool:
         if not self._enabled:
             return True
-        if is_sensitive_file_parts([candidate.name]) or self._in_sensitive_folder(candidate.parent):
+        if is_sensitive_file_parts(
+            [candidate.name], external=self._external
+        ) or self._in_sensitive_folder(candidate.parent):
             self.omitted += 1
             return False
         return True
@@ -216,10 +255,21 @@ class SensitiveWalkFilter:
             return result
         return replace(result, output=f"{result.output}\n{sensitive_files_note(self.omitted)}")
 
+    def allows_dir(self, folder: Path) -> bool:
+        """Whether ``folder`` may be listed/traversed under this filter (JB-102)."""
+        return not self._enabled or not self._in_sensitive_folder(folder)
+
     def _in_sensitive_folder(self, folder: Path) -> bool:
         known = self._folders.get(folder)
         if known is None:
-            known = is_sensitive_file_parts([*_parts_under(folder, self._root), _FOLDER_PROBE])
+            known = is_sensitive_file_parts(
+                [*_parts_under(folder, self._root), _FOLDER_PROBE], external=self._external
+            )
+            if not known and self._external:
+                if _dir_has_jenny_profile_marker(folder):
+                    known = True
+                elif self._root is not None and folder not in {self._root, folder.parent}:
+                    known = self._in_sensitive_folder(folder.parent)
             self._folders[folder] = known
         return known
 

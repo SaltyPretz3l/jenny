@@ -23,9 +23,10 @@ from sidecar.ai.tools.workspace import WorkspaceGuard
 # interpreter does not carry. This stand-in keeps the real child process,
 # argv shape and result file while running the script directly.
 _STUB_RUNNER = """
-import json, runpy, sys
-runpy.run_path(sys.argv[2], run_name="__main__")
-with open(sys.argv[3], "w", encoding="utf-8") as handle:
+import json, pathlib, runpy, sys
+pathlib.Path(sys.argv[2]).unlink(missing_ok=True)
+runpy.run_path(sys.argv[3], run_name="__main__")
+with open(sys.argv[4], "w", encoding="utf-8") as handle:
     json.dump({"schema_version": 1, "stdout": "", "stderr": "", "images": [],
                "tables": [], "error": None, "last_expr_repr": None}, handle)
 """

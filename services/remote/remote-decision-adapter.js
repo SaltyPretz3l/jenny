@@ -119,6 +119,7 @@ function exactFacts(toolName, exact) {
       if (cut.length !== text.length) complete = false;
       return { name: cutChars(String(field?.name || ''), 64), text: cut };
     });
+  if (!fields.length) complete = false;
   return { fields, complete, ...(sensitive ? { sensitive: true, hidden: hiddenCounts(exact.hidden) } : {}) };
 }
 

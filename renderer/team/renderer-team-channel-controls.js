@@ -159,6 +159,7 @@
       mayAsk, whyNot, readFiles,
       click: (event) => controlsOf().click(event),
       key: (event) => (ctl ? ctl.key(event) : false),
+      writeSlot: (el, html) => controlsOf().writeSlot(el, html),
       dispose() { disposed = true; if (ctl) ctl.dispose(); ctl = null; },
     };
   }

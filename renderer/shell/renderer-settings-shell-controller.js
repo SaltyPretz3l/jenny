@@ -96,6 +96,9 @@
           fieldSelector: '[data-web-search-key-field], [data-web-search-field]',
           signature: (s) => settingsSnapshotPoll.buildSignature([
             'tools', s.features?.tools, s.features?.availability?.tools,
+            s.features?.availability?.runtime?.windowsOnly,
+            s.features?.computerUseMaxStepsPerTurn,
+            s.features?.computerUseMaxStepsRepaired,
             s.features?.webSearch, s.webSearchSecrets,
           ]),
           fields: {
@@ -278,6 +281,8 @@
       tools: () => { settingsEventBindings?.sectionShown?.('tools'); syncDynamicSections?.(); },
       runtimeLimits: () => { settingsEventBindings?.sectionShown?.('runtimeLimits'); },
       advanced: () => { settingsEventBindings?.sectionShown?.('advanced'); },
+      // Row 203 C2: Data & privacy loads its full overview on demand when opened.
+      account: () => Promise.resolve(globalWindow?.rendererDataLifecycle?.refreshOverview?.()),
       // Row 202: Changed settings checks the Limits page again each time it is shown.
       changes: () => changedSettings?.refreshLimits?.(),
     });
@@ -737,10 +742,23 @@
         resetActions: {
           // Row 133: the reset covers the Appearance page. Rows that share its store but sit on Chat and General keep their values.
           appearance: () => {
-            const next = { ...appearanceAdapter.read() };
+            const before = { ...appearanceAdapter.read() };
+            const next = { ...before };
             const defaults = getDefaultAppearancePreferences();
-            for (const key of (appearanceUtils || globalThis.appearanceUtils).APPEARANCE_PAGE_KEYS) next[key] = defaults[key];
+            const keys = (appearanceUtils || globalThis.appearanceUtils).APPEARANCE_PAGE_KEYS;
+            for (const key of keys) next[key] = defaults[key];
             return appearanceAdapter.write(next).then((saved) => {
+              const descriptors = globalThis.rendererSettingsFieldDescriptors?.listSettingDescriptors?.() || [];
+              const logged = [];
+              for (const key of keys) {
+                const found = descriptors.find((item) => item.adapterId === 'appearance' && item.key === key);
+                if (!found) continue;
+                const norm = (v) => (found.kind === 'boolean' && typeof v === 'string' ? v !== 'off' : v);
+                const prevVal = norm(before[key]);
+                const nextVal = norm(saved[key]);
+                if (prevVal !== nextVal) logged.push({ settingId: found.id, before: prevVal, after: nextVal, who: 'reset' });
+              }
+              if (logged.length) Promise.resolve(globalWindow?.jennyShell?.settingsChangeLog?.record?.(logged)).catch(() => {});
               applySurfaceEffect();
               activateSurfaceEffect(saved.surfaceEffectId);
               renderAll();
@@ -762,6 +780,10 @@
       });
     }
 
+    function onLimitsChanged() {
+      if (state.ui.activeView === 'settings') void changedSettings?.refreshLimits?.();
+    }
+
     function bind() {
       if (bound) {
         return;
@@ -769,6 +791,7 @@
       bound = true;
       settingsNavController?.bind?.();
       globalDocument?.addEventListener?.('jenny:titlebar-load-toggle', replayTitlebarLoadToggle);
+      globalDocument?.addEventListener?.('jenny:settings-limits-changed', onLimitsChanged);
       whenSettingsPageReady(() => {
         settingsEventBindings?.bind?.();
         mountFieldReset();
@@ -794,6 +817,7 @@
       }
       bound = false;
       globalDocument?.removeEventListener?.('jenny:titlebar-load-toggle', replayTitlebarLoadToggle);
+      globalDocument?.removeEventListener?.('jenny:settings-limits-changed', onLimitsChanged);
       settingsEventBindings?.dispose?.();
       changedSettings?.dispose?.();
       changedSettings = null;

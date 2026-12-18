@@ -533,3 +533,32 @@ test('the codebase search is handed the same env so its own guard follows the fl
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('row 214 S7: active file and @-mentions follow links to a credentials folder and allow .env.example', async () => {
+  const { linkDirectory } = require('./helpers/platform-skips');
+  const dir = makeCodebaseTempDir();
+  try {
+    fs.mkdirSync(path.join(dir, '.ssh'));
+    fs.writeFileSync(path.join(dir, '.ssh', 'known_hosts'), 'ssh-secret-marker\n');
+    linkDirectory(path.join(dir, '.ssh'), path.join(dir, 'shortcut'));
+    fs.writeFileSync(path.join(dir, '.env.example'), 'PORT=3000\n');
+    const service = makeCodebaseService(dir, { activeFileFlag: true });
+    const base = makeDedupeOptions(dir, { filesystemDisabled: false });
+    const wsId = base.activeFileContext.workspace_id;
+    const result = await assembleContextForChat(service, {
+      ...base,
+      activeFileContext: { path: 'shortcut/known_hosts', workspace_id: wsId, slice: 'ssh-secret-marker', startLine: 1, endLine: 1, totalLines: 1 },
+      mentionContents: [
+        { path: 'shortcut/known_hosts', workspace_id: wsId, content: 'ssh-secret-marker' },
+        { path: '.env.example', workspace_id: wsId, content: 'PORT=3000' },
+      ],
+    });
+    const block = blockOfKind(result, 'active_file');
+    assert.ok(block);
+    assert.ok(!block.includes('ssh-secret-marker'), 'linked sensitive file leaked');
+    assert.ok(block.includes(NOT_ATTACHED), 'linked mention carries the notice');
+    assert.ok(block.includes('PORT=3000'), '.env.example template is let through');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

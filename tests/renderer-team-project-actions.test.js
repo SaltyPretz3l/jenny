@@ -30,6 +30,7 @@ const rowOf = (m, attr, id) => [...m.root.querySelectorAll('.team-msg')].find((e
 function rightClick(m, el) { el.dispatchEvent(new m.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 6 })); }
 function key(m, el, k, extra = {}) { el.focus(); el.dispatchEvent(new m.window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...extra })); }
 const toast = (m) => [...m.root.querySelectorAll('.team-copied')].map((el) => el.textContent).join(' ');
+const modal = (m, s) => { const el = m.window.document.querySelector('[data-step-modal]'); return s ? (el ? el.querySelector(s) : null) : el; };
 
 test('message menu on a conversation row: right-click, the Menu key and Shift+F10 open it with the items; a reader gets them greyed with reasons', async (t) => {
   const shown = fakeMenu(t);
@@ -87,15 +88,15 @@ test('Regenerate on the latest prompt: the confirm names the replaced answer, th
   assert.equal(item(shown[0], 'regenerate'), undefined, 'an earlier prompt offers no redo');
   rightClick(m, rowOf(m, 'messageId', 'm1'));
   item(shown[1], 'regenerate').action();
-  const panel = m.q('[data-conv-act-panel="redo"]');
+  const panel = modal(m, '[role="dialog"][aria-modal="true"]');
+  assert.ok(panel && m.window.document.body.contains(panel) && !m.q('[data-conv-act-panel], .team-set-confirm, .team-confirm'));
   assert.match(panel.textContent, /The current answer is replaced\. Branch from here first to keep it\./);
-  assert.ok(panel.querySelector('[data-conv-act="redo-branch"]'), 'Branch first is offered');
+  assert.ok(modal(m, '[data-step-modal-action="branch"]'), 'Branch first is offered');
   assert.equal(m.sent('projectRegenerate').length, 0, 'nothing sent before the confirm');
-  panel.querySelector('[data-conv-act="redo-go"]').click();
-  await flush();
+  modal(m, '[data-step-modal-action="confirm"]').click();
+  await flush(); assert.equal(modal(m), null, 'the confirm modal goes');
   assert.deepEqual(m.sent('projectRegenerate'), [{ team_id: OTHER, project_id: P1, session_id: S1, message_id: 'm1' }]);
   assert.equal(m.calls.some((c) => c.method === 'conversationControl'), false, 'no driver seat to take');
-  assert.equal(m.q('[data-conv-act-panel]'), null, 'the confirm goes');
 });
 
 test('a refused regenerate says why in the confirm and takes no lease', async (t) => {
@@ -104,9 +105,9 @@ test('a refused regenerate says why in the confirm and takes no lease', async (t
   await flush();
   rightClick(m, rowOf(m, 'messageId', 'm1'));
   item(shown[0], 'regenerate').action();
-  m.q('[data-conv-act="redo-go"]').click();
+  modal(m, '[data-step-modal-action="confirm"]').click();
   await flush();
-  assert.ok(m.q('[data-conv-act-panel="redo"] [role="status"]').textContent.length > 0, 'the refusal’s sentence');
+  assert.ok(modal(m, '[role="status"]').textContent.length > 0, 'the refusal’s sentence');
   assert.equal(m.sent('conversationControl').length, 0);
 });
 
@@ -117,7 +118,7 @@ test('Edit and resend: only for the author; the edited text is sent, capped as t
   rightClick(m, rowOf(m, 'messageId', 'm1'));
   item(shown[0], 'edit').action();
   const field = m.q('[data-conv-act-panel="edit"] textarea');
-  assert.equal(field.value, 'Why twice?');
+  assert.deepEqual([field.value, modal(m)], ['Why twice?', null], 'Edit and resend stays inline');
   assert.equal(field.maxLength, require('../renderer/team/renderer-team-project-box').PROMPT_MAX, 'the box’s own limit, not a smaller one');
   key(m, field, 'Escape');
   assert.equal(m.q('[data-conv-act-panel]'), null, 'Esc closes the editor');
@@ -211,7 +212,7 @@ test('Ask a teammate from an approval card offers the project’s writers and ad
   shown[0].items[0].action();
   await flush();
   assert.equal(m.sent('projectAskTeammate').length, 0, 'the pick opens the ask form and sends nothing');
-  m.q('[data-conv-act="ask-send"]').click();
+  modal(m, '[data-step-modal-action="send"]').click();
   await flush();
   assert.deepEqual(m.sent('projectAskTeammate'), [{ team_id: OTHER, project_id: P1, session_id: S1, member_id: LENA, approval_id: 'appr_1', tag_approval: true }]);
   assert.match(toast(m), /Asked Lena/);
@@ -246,10 +247,10 @@ test('row 223 C9-C10: a teammate message is #team\'s row; its author edits and d
   assert.deepEqual(m.sent('conversationMessageReact'), [{ team_id: OTHER, project_id: P1, session_id: S1, message_id: 'tm1', key: '👍', on: true }]);
 
   rightClick(m, rowOf(m, 'messageId', 'tm1').querySelector('.team-msg__text'));
-  assert.deepEqual(values(shown[0]).slice(0, 8), ['reply-project', 'reply-thread', 'save-decision', '-', 'react', 'message-edit', 'message-delete', '-'], 'a writer may start a side-thread (row 223 Phase 2)');
+  assert.deepEqual(values(shown[0]).slice(0, 9), ['reply-project', 'reply-thread', 'save-decision', '-', 'send-to-jenny', 'react', 'message-edit', 'message-delete', '-'], 'a writer may start a side-thread (row 223 Phase 2) and send a teammate message to Jenny (row 259 F13)');
   item(shown[0], 'message-edit').action();
   const field = m.q('[data-conv-act-panel="message-edit"] textarea');
-  assert.equal(field.value, 'Ship it <@' + MAYA + '>');
+  assert.deepEqual([field.value, modal(m)], ['Ship it <@' + MAYA + '>', null], 'message edit stays inline');
   field.value = 'Ship it today';
   field.dispatchEvent(new m.window.Event('input', { bubbles: true }));
   key(m, field, 'Enter');
@@ -258,11 +259,11 @@ test('row 223 C9-C10: a teammate message is #team\'s row; its author edits and d
   assert.equal(m.q('[data-conv-act-panel]'), null, 'saved: the editor goes');
   rightClick(m, rowOf(m, 'messageId', 'tm1'));
   item(shown[1], 'message-delete').action();
-  const confirm = m.q('[data-conv-act-panel="message-delete"]');
-  assert.equal(confirm.querySelector('p').textContent, 'Delete this message for everyone? Its place says it was deleted.', 'the destructive action says what it does');
+  const confirm = modal(m, '[role="dialog"][aria-modal="true"]');
+  assert.ok(confirm && !m.q('[data-conv-act-panel], .team-set-confirm, .team-confirm'));
+  assert.match(confirm.textContent, /Delete this message for everyone\? Its place says it was deleted\./, 'the destructive action says what it does');
   assert.equal(m.sent('conversationMessageDelete').length, 0, 'nothing before the confirm');
-  confirm.querySelector('[data-conv-act="message-delete-go"]').click();
-  await flush();
+  modal(m, '[data-step-modal-action="confirm"]').click(); await flush(); assert.equal(modal(m), null);
   assert.deepEqual(m.sent('conversationMessageDelete'), [{ team_id: OTHER, project_id: P1, session_id: S1, message_id: 'tm1' }]);
 
   rightClick(m, rowOf(m, 'messageId', 'tm2'));
@@ -333,18 +334,16 @@ test('T5: Esc and Cancel do nothing while Regenerate or Edit is out, a refusal i
   await flush();
   rightClick(m, rowOf(m, 'messageId', 'm1'));
   item(shown[0], 'regenerate').action();
-  m.q('[data-conv-act="redo-go"]').click();
-  assert.equal(m.q('[data-conv-act="panel-cancel"]').disabled, true, 'Cancel is greyed while the call is out');
-  key(m, m.q('[data-conv-act-panel="redo"]'), 'Escape');
-  m.q('[data-conv-act="panel-cancel"]').click();
-  assert.ok(m.q('[data-conv-act-panel="redo"]'), 'the panel stays');
-  release({ ok: false, error: { reason: 'disk_pressure' } });
-  await flush();
-  assert.ok(m.q('[data-conv-act-panel="redo"] [role="status"]').textContent.length > 0, 'the refusal is not dropped');
+  modal(m, '[data-step-modal-action="confirm"]').click();
+  assert.equal(modal(m, '[data-step-modal-action="cancel"]').disabled, true, 'Cancel is greyed while the call is out');
+  key(m, modal(m, '[role="dialog"]'), 'Escape'); modal(m, '[data-step-modal-action="cancel"]').click();
+  assert.ok(modal(m), 'the modal stays');
+  release({ ok: false, error: { reason: 'disk_pressure' } }); await flush();
+  assert.ok(modal(m, '[role="status"]').textContent.length > 0, 'the refusal is not dropped');
   rightClick(m, rowOf(m, 'messageId', 'm1'));
   item(shown[1], 'branch').action();
-  m.q('[data-conv-act="redo-go"]').click();
-  assert.match(m.q('[data-conv-act-panel="redo"] [role="status"]').textContent, /Wait for the last action to finish\./);
+  modal(m, '[data-step-modal-action="confirm"]').click();
+  assert.match(modal(m, '[role="status"]').textContent, /Wait for the last action to finish\./);
   assert.equal(m.sent('projectRegenerate').length, 1, 'nothing more was sent');
 });
 
@@ -399,4 +398,202 @@ test('Pin to board… is greyed with its reason for a reader and while the team 
   await flush();
   rightClick(offline, rowOf(offline, 'messageId', 'm1'));
   assert.equal(item(shown.at(-1), 'pin-board').description, 'Available when the team is online.');
+});
+
+// ---- row 259 Wave 2A: D1 A More (⋯), D2 A selection/link/code menu, F13 Send to Jenny, D3 B inline Markdown (edited), C2 + IME
+
+test('row 259 D1 A: trailing More (⋯) button on every non-deleted row opens the row menu anchored on the button and restores focus', async (t) => {
+  const shown = fakeMenu(t);
+  const team = message('tm1', 'user', 'Heads up', { kind: 'team_message', author: { kind: 'member', member_id: DOT }, mentions: [], reactions: {}, edits: [] });
+  const gone = message('tm2', 'user', '', { kind: 'team_message', author: { kind: 'member', member_id: MAYA }, mentions: [], reactions: {}, edits: [], deleted: { by: MAYA, at: '2026-11-12T10:41:00.000Z' } });
+  const m = mount(t, { open: withMessages([mine('m1', MAYA), message('m2', 'assistant', 'Done.'), team, gone]) });
+  await flush();
+  for (const [attr, id] of [['messageId', 'm1'], ['turnId', 'after:m1'], ['messageId', 'tm1']]) {
+    const row = rowOf(m, attr, id);
+    const btn = row.querySelector('.team-acts [data-project-action="row-menu"]');
+    assert.ok(btn, 'More button on ' + id);
+    assert.equal(row.querySelector('.team-acts').lastElementChild, btn, 'More button is trailing');
+    assert.deepEqual([btn.getAttribute('aria-haspopup'), btn.getAttribute('aria-expanded'), btn.getAttribute('aria-label')], ['menu', 'false', 'More actions']);
+    btn.click();
+    assert.equal(btn.getAttribute('aria-expanded'), 'true', 'expanded while open');
+    assert.equal(shown.at(-1).anchorEl, btn);
+    assert.equal(shown.at(-1).restoreFocusTo, btn);
+    globalThis.inventoryContextMenu.hide();
+    assert.equal(btn.getAttribute('aria-expanded'), 'false', 'collapsed on hide');
+  }
+  assert.equal(rowOf(m, 'messageId', 'tm2').querySelector('[data-project-action="row-menu"]'), null, 'deleted row has no More button');
+});
+
+test('row 259 D2 A: selection, link and code-block right-click open selection-first menu with Message actions submenu; editable fields stay native', async (t) => {
+  const shown = fakeMenu(t);
+  const wrote = [];
+  const docHtml = 'Read [Docs](https://example.com/docs)\n\n```js\nconst x = 1;\n```';
+  const m = mount(t, { clipboard: { writeText: async (text) => { wrote.push(text); } }, open: withMessages([mine('m1', MAYA), message('m2', 'assistant', docHtml)]) });
+  await flush();
+  const doc = m.window.document;
+  const turn = rowOf(m, 'turnId', 'after:m1');
+  const fire = (el) => { const ev = new m.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 12, clientY: 18 }); el.dispatchEvent(ev); return ev; };
+
+  // 1. Highlighted selection: Copy, Copy with source (selected text only), Pin selection, separator, Message actions submenu.
+  doc.getSelection = () => ({ isCollapsed: false, toString: () => 'Docs' });
+  const selEv = fire(turn.querySelector('.team-msg__text'));
+  assert.equal(selEv.defaultPrevented, true);
+  assert.deepEqual(values(shown.at(-1)), ['copy', 'copy-with-source', 'pin-selection', '-', 'row-actions']);
+  assert.ok(item(shown.at(-1), 'row-actions').items.some((i) => i.value === 'branch'), 'submenu carries full row actions');
+  item(shown.at(-1), 'copy').action();
+  item(shown.at(-1), 'copy-with-source').action();
+  await flush();
+  assert.equal(wrote[0], 'Docs');
+  assert.match(wrote[1], /^> \*\*Jenny\*\*, jenny-site, 2026-11-12\n> Docs$/);
+
+  // 2. Link & code block with empty selection.
+  doc.getSelection = () => ({ isCollapsed: true, toString: () => '' });
+  const linkEv = fire(turn.querySelector('a[href]'));
+  assert.equal(linkEv.defaultPrevented, true);
+  assert.deepEqual(values(shown.at(-1)), ['copy-link', 'open-link', '-', 'row-actions']);
+  const codeEv = fire(turn.querySelector('pre code'));
+  assert.equal(codeEv.defaultPrevented, true);
+  assert.deepEqual(values(shown.at(-1)), ['copy-code', '-', 'row-actions']);
+  item(shown.at(-1), 'copy-code').action();
+  await flush();
+  assert.match(wrote[2], /const x = 1;/);
+
+  // 3. Reader gets no Pin selection to board…; editable textarea inside inline edit is skipped.
+  const reader = mount(t, { role: 'reader', open: withMessages([mine('m1', DOT), message('m2', 'assistant', 'Read me')]) });
+  await flush();
+  reader.window.document.getSelection = () => ({ isCollapsed: false, toString: () => 'Read me' });
+  const rEv = new reader.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 6 });
+  rowOf(reader, 'turnId', 'after:m1').querySelector('.team-msg__text').dispatchEvent(rEv);
+  assert.equal(rEv.defaultPrevented, true);
+  assert.deepEqual(values(shown.at(-1)), ['copy', 'copy-with-source', '-', 'row-actions'], 'reader omits Pin selection');
+
+  const editRow = rowOf(m, 'messageId', 'm1');
+  rightClick(m, editRow);
+  const beforeCount = shown.length;
+  const tmEdit = mount(t, { open: withMessages([message('tm1', 'user', 'Draft', { kind: 'team_message', author: { kind: 'member', member_id: DOT }, mentions: [], reactions: {}, edits: [] })]) });
+  await flush();
+  rightClick(tmEdit, rowOf(tmEdit, 'messageId', 'tm1'));
+  item(shown.at(-1), 'message-edit').action();
+  const ta = tmEdit.q('[data-conv-act-panel="message-edit"] textarea');
+  assert.equal(ta.getAttribute('spellcheck'), 'true', 'C2: inline edit textarea enables spellcheck');
+  const taEv = new tmEdit.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 4, clientY: 4 });
+  ta.dispatchEvent(taEv);
+  assert.equal(taEv.defaultPrevented, false, 'editable textarea leaves contextmenu for text-field handler');
+  assert.ok(beforeCount > 0);
+});
+
+test('row 259 F13: Send to Jenny on live team_message shows SPARK_ICON, calls conversationMessageAskJenny, and greys with reason for readers/offline/no-GPU', async (t) => {
+  const shown = fakeMenu(t);
+  const { SPARK_ICON } = require('../renderer/team/renderer-team-context-fallback');
+  const team = (id, who, over = {}) => message(id, 'user', 'Check the build', { kind: 'team_message', author: { kind: 'member', member_id: who }, mentions: [], reactions: {}, edits: [], ...over });
+  let queued = false;
+  const m = mount(t, { answers: { conversationMessageAskJenny: () => (queued ? { ok: true, queued: true, queue_id: 'q_' + '1'.repeat(26), position: 1, revision: 'r3' } : { ok: true, turn_id: 'turn_9', revision: 'r2', removed: true }) },
+    open: withMessages([mine('m1', DOT), message('m2', 'assistant', 'ok'), team('tm1', DOT), team('tm2', MAYA, { content: '', deleted: { by: MAYA, at: '2026-11-12T10:41:00.000Z' } })]) });
+  await flush();
+  rightClick(m, rowOf(m, 'messageId', 'm1'));
+  assert.equal(item(shown.at(-1), 'send-to-jenny'), undefined, 'omitted on prompt row');
+  rightClick(m, rowOf(m, 'turnId', 'after:m1'));
+  assert.equal(item(shown.at(-1), 'send-to-jenny'), undefined, 'omitted on Jenny turn');
+  rightClick(m, rowOf(m, 'messageId', 'tm2'));
+  assert.equal(item(shown.at(-1), 'send-to-jenny'), undefined, 'omitted on deleted team_message');
+
+  rightClick(m, rowOf(m, 'messageId', 'tm1'));
+  const entry = item(shown.at(-1), 'send-to-jenny');
+  assert.deepEqual([entry.label, entry.iconHtml, entry.disabled], ['Send to Jenny', SPARK_ICON, undefined]);
+  entry.action();
+  await flush();
+  assert.deepEqual(m.sent('conversationMessageAskJenny'), [{ team_id: OTHER, project_id: P1, session_id: S1, message_id: 'tm1' }]);
+  queued = true;
+  entry.action();
+  await flush();
+  assert.equal(m.sent('conversationMessageAskJenny').length, 2, 'queued path dispatches cleanly too');
+
+  const reader = mount(t, { role: 'reader', open: withMessages([team('tm1', DOT)]) });
+  await flush();
+  rightClick(reader, rowOf(reader, 'messageId', 'tm1'));
+  assert.equal(item(shown.at(-1), 'send-to-jenny').disabled, true);
+  assert.match(item(shown.at(-1), 'send-to-jenny').description, /Only writers and admins/);
+
+  const offline = mount(t, { teamState: 'offline', open: withMessages([team('tm1', DOT)]) });
+  await flush();
+  rightClick(offline, rowOf(offline, 'messageId', 'tm1'));
+  assert.equal(item(shown.at(-1), 'send-to-jenny').disabled, true);
+  assert.match(item(shown.at(-1), 'send-to-jenny').description, /when the team is online/);
+
+  const noGpu = mount(t, { gpus: { nodes: [] }, open: withMessages([team('tm1', DOT)]) });
+  await flush();
+  rightClick(noGpu, rowOf(noGpu, 'messageId', 'tm1'));
+  assert.equal(item(shown.at(-1), 'send-to-jenny').disabled, true);
+  assert.match(item(shown.at(-1), 'send-to-jenny').description, /Nobody is sharing a GPU/);
+});
+
+test('row 259 D3 B: clicking (edited) toggles inline Markdown .team-inline-hist under the message body with aria-expanded', async (t) => {
+  const shown = fakeMenu(t);
+  const team = message('tm1', 'user', 'Final copy', { kind: 'team_message', author: { kind: 'member', member_id: DOT }, mentions: [], reactions: {},
+    edited_at: '2026-11-12T10:42:00.000Z', edits: [
+      { text: 'First **bold** draft <img src=x onerror=1>', edited_at: '2026-11-12T10:35:00.000Z' },
+      { text: 'Second `code` draft', edited_at: '2026-11-12T10:40:00.000Z' },
+    ] });
+  const m = mount(t, { open: withMessages([team]) });
+  await flush();
+  const btn = () => rowOf(m, 'messageId', 'tm1').querySelector('[data-team-msg-action="versions"]');
+  assert.equal(btn().getAttribute('aria-expanded'), 'false');
+  assert.equal(rowOf(m, 'messageId', 'tm1').querySelector('.team-inline-hist'), null);
+
+  btn().click();
+  assert.equal(shown.length, 0, 'does not open a disabled context menu');
+  assert.equal(btn().getAttribute('aria-expanded'), 'true');
+  const hist = rowOf(m, 'messageId', 'tm1').querySelector('.team-msg__text + .team-inline-hist');
+  assert.ok(hist, 'inline history renders directly under .team-msg__text');
+  assert.equal(hist.querySelector('.team-inline-hist__head').textContent, 'Earlier versions (2)');
+  const vers = [...hist.querySelectorAll('.team-ver')];
+  assert.equal(vers.length, 2);
+  assert.ok(vers[0].querySelector('.team-ver__when').textContent.length > 0);
+  assert.equal(vers[0].querySelector('.team-ver__text code').textContent, 'code', 'newest edit first, rendered as Markdown');
+  assert.equal(vers[1].querySelector('.team-ver__text strong').textContent, 'bold', 'older edit rendered as Markdown');
+  assert.equal(hist.querySelector('img'), null, 'raw HTML escaped in history');
+
+  btn().click();
+  assert.equal(btn().getAttribute('aria-expanded'), 'false');
+  assert.equal(rowOf(m, 'messageId', 'tm1').querySelector('.team-inline-hist'), null, 'second click collapses');
+});
+
+test('row 259 C2 + IME: composer image-paste attr, spellcheck on decision body/queue edit, and keyCode 229 Enter guard', async (t) => {
+  const m = mount(t, { open: withMessages([message('tm1', 'user', 'Hi', { kind: 'team_message', author: { kind: 'member', member_id: DOT }, mentions: [], reactions: {}, edits: [] })]) });
+  await flush();
+  const boxField = m.q('[id$="teamConversationInput"]');
+  assert.equal(boxField.getAttribute('data-composer-image-paste'), 'true');
+  assert.equal(boxField.getAttribute('spellcheck'), 'true');
+  boxField.value = 'IME text';
+  boxField.dispatchEvent(new m.window.Event('input', { bubbles: true }));
+  const ime = new m.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  Object.defineProperty(ime, 'keyCode', { value: 229 });
+  boxField.dispatchEvent(ime);
+  await flush();
+  assert.equal(m.sent('conversationMessagePost').length, 0, 'keyCode 229 Enter does not submit composer');
+
+  const queueMod = require('../renderer/team/renderer-team-project-queue');
+  const qHtml = queueMod.nextUpHtml({ queue: [{ queue_id: 'q1', member_id: DOT, prompt: 'Ask', position: 1 }], me: DOT, admin: false, nameOf: () => 'Dot', editing: { id: 'q1', value: 'Ask', busy: false, note: '' }, busy: new Set() });
+  assert.match(qHtml, /spellcheck="true"/, 'queue edit textarea has spellcheck="true"');
+  const shown = fakeMenu(t);
+  rightClick(m, rowOf(m, 'messageId', 'tm1'));
+  item(shown.at(-1), 'save-decision').action();
+  assert.equal(modal(m, '[data-decision-field="body"]').getAttribute('spellcheck'), 'true', 'decision body textarea has spellcheck="true"');
+});
+
+test('Regenerate Branch first and stale Delete/Regenerate auto-close', async (t) => {
+  const shown = fakeMenu(t);
+  const team = message('tm1', 'user', 'Note', { kind: 'team_message', author: { kind: 'member', member_id: DOT }, mentions: [], reactions: {}, edits: [] });
+  const m = mount(t, { answers: { projectBranch: { ok: true, session_id: S2, revision: 'r1' } }, open: withMessages([mine('m1'), message('m2', 'assistant', 'x'), team]) });
+  const open = (id, act) => { rightClick(m, rowOf(m, 'messageId', id)); item(shown.at(-1), act).action(); };
+  await flush();
+  open('m1', 'regenerate'); modal(m, '[data-step-modal-action="branch"]').click(); await flush();
+  assert.equal(modal(m), null); assert.equal(m.sent('projectBranch')[0].message_id, 'm2');
+  open('tm1', 'message-delete');
+  m.conv.push({ kind: 'snapshot', session_id: S1, snapshot: snapshot({ messages: [mine('m1'), message('m2', 'assistant', 'x'), { ...team, content: '', deleted: { by: DOT, at: 'x' } }] }) });
+  assert.equal(modal(m), null, 'deleted message auto-closes');
+  open('m1', 'regenerate');
+  m.conv.push({ kind: 'snapshot', session_id: S1, snapshot: snapshot({ messages: [mine('m1'), message('m2', 'assistant', 'x'), mine('m3')] }) });
+  assert.equal(modal(m), null, 'newer prompt auto-closes');
+  open('m3', 'regenerate'); m.conv.dispose(); assert.equal(modal(m), null, 'dispose closes');
 });

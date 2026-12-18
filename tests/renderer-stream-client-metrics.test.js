@@ -445,3 +445,15 @@ test('render wall time is summed per stream with its largest and the renders ove
   assert.strictEqual(snapshot.renders_over_16ms, 4);
   assert.strictEqual(snapshot.renders_over_50ms, 2);
 });
+
+test('background-tab streams do not inflate first_delta_to_first_paint_ms', () => {
+  let clock = 1000;
+  const metrics = createStreamClientMetrics({ now: () => clock, ship: () => {} });
+  metrics.noteDelta('stream-bg', 'session-bg', { isBackground: true });
+  clock = 8791;
+  metrics.noteRenderForSession('session-bg', 'full');
+  const snapshot = metrics.take('stream-bg');
+  assert.strictEqual(snapshot.first_delta_at_ms, 1000);
+  assert.strictEqual(snapshot.first_paint_at_ms, 8791);
+  assert.strictEqual(snapshot.first_delta_to_first_paint_ms, null);
+});

@@ -149,7 +149,7 @@ def _tool_call_arguments(candidate: Any) -> dict[str, Any]:
     if isinstance(arguments, str) and arguments.strip():
         try:
             parsed = json.loads(arguments)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):
             return {}
         if isinstance(parsed, dict):
             return parsed

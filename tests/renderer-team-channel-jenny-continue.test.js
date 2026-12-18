@@ -5,7 +5,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { openProjects, P1, DOT, OTHER, flush, listAnswer, conversation } = require('./helpers/team-project-renderer-host');
+const { openProjects, P1, DOT, OTHER, flush, listAnswer, conversation, project } = require('./helpers/team-project-renderer-host');
 const { message, reply, rootMsg, msgId, threadAnswer, type } = require('./helpers/team-settings-harness');
 
 const PROJECT_CHANNEL = 'chan_' + P1;
@@ -34,9 +34,11 @@ async function createChat(h) {
   const thread = h.view.q('aside.team-thread');
   thread.querySelector('[data-jenny-act="promote"]').click();
   await flush();
-  type(h, 'Palette loads twice', thread.querySelector('.team-promote .inv-text-field-control'));
-  thread.querySelector('[data-jenny-act="promote-create"]').click();
+  assert.equal(thread.querySelector('[data-jenny-field="title"]'), null, 'form is mounted in a modal, not inline');
+  type(h, 'Palette loads twice', h.modal('[data-jenny-field="title"]'));
+  h.modal('[data-step-modal-action="create"]').click();
   await flush();
+  assert.equal(h.modal(), null, 'modal closes after promote');
 }
 
 test('Continue in Project Chat shows the new Project Chat at once, though the list does not hold it yet', async (t) => {
@@ -62,4 +64,23 @@ test('a toast or link for a chat the list does not hold still says it is no long
   notifyOf().request({ kind: 'conversation', teamId: OTHER, sessionId: NEW_SESSION });
   await flush();
   assert.notEqual(notifyOf().shownFrame().channelId, 'conv:' + NEW_SESSION);
+});
+
+test('Continue in Project Chat modal closes when the thread is disposed or role drops to reader', async (t) => {
+  const { h, push } = await openContinue(t);
+  h.view.q('aside.team-thread [data-jenny-act="promote"]').click();
+  await flush();
+  assert.ok(h.modal('[role="dialog"][aria-modal="true"]'));
+  push({ kind: 'projects', ...listAnswer({ projects: [project(P1, 'jenny-site', 'reader')] }) });
+  await flush();
+  assert.equal(h.modal(), null, 'auto-closed when writer role is lost');
+  push({ kind: 'projects', ...listAnswer({ projects: [project(P1, 'jenny-site', 'writer')] }) });
+  h.listeners.chat({ team_id: OTHER, type: 'channels' });
+  await flush();
+  h.view.q('aside.team-thread [data-jenny-act="promote"]').click();
+  await flush();
+  assert.ok(h.modal('[role="dialog"][aria-modal="true"]'));
+  h.view.q('aside.team-thread [data-team-thread-action="close"]').click();
+  await flush();
+  assert.equal(h.modal(), null, 'closed when thread is disposed');
 });

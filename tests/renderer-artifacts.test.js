@@ -13,7 +13,7 @@ const {
 } = require('../renderer/features/renderer-artifacts-utils.js');
 const { renderArtifactCard } = require('../renderer/features/renderer-artifacts-render.js');
 
-test('artifact projection derives persisted images and tool outputs from session messages', () => {
+test('artifact projection lists persisted images and leaves a plain tool result in the chat', () => {
   const messages = [
     {
       id: 'msg-user-1',
@@ -64,13 +64,10 @@ test('artifact projection derives persisted images and tool outputs from session
 
   const artifacts = buildArtifactsFromMessages(messages, { sessionId: 'session-1' });
 
-  assert.equal(artifacts.length, 2);
-  assert.equal(artifacts[0].artifactType, TOOL_OUTPUT_FILTER);
-  assert.equal(artifacts[0].sourceMessageId, 'tool-use-1');
-  assert.equal(artifacts[0].tool.toolName, 'Read');
-  assert.equal(artifacts[1].artifactType, IMAGE_FILTER);
-  assert.equal(artifacts[1].image.displayName, 'capture.png');
-  assert.match(artifacts[1].previewText, /Screenshot - 1280 x 720/);
+  assert.equal(artifacts.length, 1);
+  assert.equal(artifacts[0].artifactType, IMAGE_FILTER);
+  assert.equal(artifacts[0].image.displayName, 'capture.png');
+  assert.match(artifacts[0].previewText, /Screenshot - 1280 x 720/);
 });
 
 test('artifact projection fails closed for missing image assets and filters by type', () => {
@@ -141,7 +138,7 @@ test('tool result without matching tool_call falls back gracefully', () => {
       tool_result: {
         call_id: 'orphan-call',
         tool_name: 'Execute',
-        output_text: 'ls output',
+        output_text: 'flowchart TD\n  A --> B',
         is_error: false,
       },
     },
@@ -368,7 +365,7 @@ test('artifact projection dedupes repeated tool results for the same call_id', (
         call_id: 'call-dedupe-1',
         tool_name: 'read_file',
         summary: 'Read notes.md',
-        output_text: 'first output',
+        output_text: 'flowchart TD\n  A --> B',
         is_error: false,
       },
     },
@@ -381,7 +378,7 @@ test('artifact projection dedupes repeated tool results for the same call_id', (
         call_id: 'call-dedupe-1',
         tool_name: 'read_file',
         summary: 'Read notes.md',
-        output_text: 'second output',
+        output_text: 'flowchart TD\n  A --> C',
         is_error: false,
       },
     },
@@ -390,7 +387,7 @@ test('artifact projection dedupes repeated tool results for the same call_id', (
   assert.equal(artifacts.length, 1);
   assert.equal(artifacts[0].artifactType, TOOL_OUTPUT_FILTER);
   assert.equal(artifacts[0].tool.callId, 'call-dedupe-1');
-  assert.equal(artifacts[0].outputText, 'second output');
+  assert.equal(artifacts[0].outputText, 'flowchart TD\n  A --> C');
 });
 
 test('artifact projection dedupes generated artifacts with the same artifact_id', () => {

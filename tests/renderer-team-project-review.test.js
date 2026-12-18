@@ -47,6 +47,7 @@ function open(t, { admin = true, answers = {}, name = 'jenny-site', pool = POOL 
   const root = dom.window.document.getElementById('root');
   const review = reviewModule.createReview({ teamId: TEAM, projectId: PROJECT, call, isAdmin: () => admin, projectName: () => name, errorText: (error) => words.errorText(error),
     poolRead: () => pool, onChange: () => { root.innerHTML = review.html() + review.modelHtml(); } });
+  t.after(() => review.dispose());
   root.innerHTML = review.html() + review.modelHtml();
   root.addEventListener('click', (event) => review.onClick(event));
   root.addEventListener('change', (event) => review.onChange(event));
@@ -58,7 +59,8 @@ function open(t, { admin = true, answers = {}, name = 'jenny-site', pool = POOL 
   const key = (el, name2) => el.dispatchEvent(new win.KeyboardEvent('keydown', { key: name2, bubbles: true }));
   const pick = (el, value) => { el.value = value; el.dispatchEvent(new win.Event('change', { bubbles: true })); };
   const type = (el, value) => { el.value = value; el.dispatchEvent(new win.Event('input', { bubbles: true })); };
-  return { review, root, q, calls, sentOf, answer, key, pick, type, doc: dom.window.document };
+  const modal = (s) => { const m = dom.window.document.querySelector('[data-step-modal]'); return s ? (m ? m.querySelector(s) : null) : m; };
+  return { review, root, q, modal, calls, sentOf, answer, key, pick, type, doc: dom.window.document };
 }
 const mode = (h, value) => h.q('[data-review-mode] [data-value="' + value + '"]');
 const ttl = (h) => h.q('#teamReviewTtl');
@@ -138,8 +140,8 @@ test('mode() answers the saved review mode, null before the read; every row save
   h.pick(model(h), 'Gemma 3 27B');
   await flush();
   addButton(h).click();
-  h.type(h.q('#teamReviewPath'), 'docs');
-  h.key(h.q('#teamReviewPath'), 'Enter');
+  h.type(h.modal('#teamReviewPath'), 'docs');
+  h.key(h.modal('#teamReviewPath'), 'Enter');
   await flush();
   h.root.innerHTML = h.review.filesHtml();
   h.q('[data-settings-field="teamCarryGithubRow"] [data-inv-toggle="teamCarryGithub"]').click();
@@ -191,60 +193,69 @@ test('while a save is out every control of the section is disabled, and a second
   assert.equal(ttl(h).disabled, false);
 });
 
-test('Add a path opens one field; Enter adds the trimmed path with only that field; the row, the count and the list follow', async (t) => {
+test('Add a path opens a modal; Enter adds the trimmed path with only that field; the button stays in place and the list follows', async (t) => {
   const h = open(t, { answers: { projectSettingsGet: settings(3, { protected_paths: ['config'] }), projectSettingsSet: (p) => settings(p.expected_rev + 1, { protected_paths: p.protected_paths }) } });
   await flush();
-  assert.equal(h.q('#teamReviewPath'), null, 'no field until asked for');
+  assert.equal(h.modal(), null, 'no modal until asked for');
   addButton(h).click();
-  const field = h.q('#teamReviewPath');
-  assert.ok(field, 'one inline field');
+  assert.ok(addButton(h), 'Add a path button stays mounted in place');
+  assert.equal(h.q('#teamReviewPath'), null, 'not inline');
+  assert.ok(h.modal('[role="dialog"][aria-modal="true"]'));
+  const field = h.modal('#teamReviewPath');
+  assert.ok(field, 'one modal field');
   assert.equal(field.getAttribute('maxlength'), '512');
   assert.equal(h.doc.activeElement, field, 'the focus goes into it');
   h.type(field, '  docs/plan.md  ');
-  h.key(h.q('#teamReviewPath'), 'Enter');
+  h.key(h.modal('#teamReviewPath'), 'Enter');
   await flush();
   assert.deepEqual(h.sentOf('projectSettingsSet'), [{ team_id: TEAM, project_id: PROJECT, expected_rev: 3, protected_paths: ['config', 'docs/plan.md'] }]);
   assert.deepEqual(paths(h), ['config', 'docs/plan.md']);
-  assert.equal(h.q('#teamReviewPath'), null, 'the field closes');
+  assert.equal(h.modal(), null, 'the modal closes');
+  assert.equal(h.doc.activeElement, addButton(h), 'focus returns to Add a path');
   assert.ok(h.q('.team-review__sub').textContent.includes('2 of 32'));
   assert.equal(h.q('[data-team-project-section="review"] > h4').textContent.replace(/\s+/g, ' ').trim(), 'Review Standard · 2 protected');
   assert.equal(h.q('.team-set-person__fact'), null, 'a path row no longer repeats that everything inside it is protected');
 });
 
-test('Escape and Cancel close the field with nothing sent; a blank or a long path is refused in place without a call', async (t) => {
+test('Escape and Cancel close the modal with nothing sent; a blank or a long path is refused inside the modal without a call', async (t) => {
   const h = open(t, { answers: { projectSettingsGet: settings(1) } });
   await flush();
+  const modalNotes = () => (h.modal() ? [...h.modal().querySelectorAll('.team-set-note')].map((el) => el.textContent) : []);
   addButton(h).click();
-  h.key(h.q('#teamReviewPath'), 'Escape');
-  assert.equal(h.q('#teamReviewPath'), null);
+  h.key(h.modal('#teamReviewPath'), 'Escape');
+  assert.equal(h.modal(), null);
+  assert.equal(h.doc.activeElement, addButton(h));
   addButton(h).click();
-  h.q('[data-project-action="review-add-cancel"]').click();
-  assert.equal(h.q('#teamReviewPath'), null);
+  h.modal('[data-step-modal-action="cancel"]').click();
+  assert.equal(h.modal(), null);
+  assert.equal(h.doc.activeElement, addButton(h));
   addButton(h).click();
-  h.type(h.q('#teamReviewPath'), '   ');
-  h.q('[data-project-action="review-add-go"]').click();
-  assert.ok(h.q('#teamReviewPath'), 'the field stays');
-  assert.ok(notes(h).length === 1 && notes(h)[0].includes('A protected path is a folder or file inside the project'), notes(h).join('|'));
-  h.type(h.q('#teamReviewPath'), 'a'.repeat(513));
-  h.key(h.q('#teamReviewPath'), 'Enter');
+  h.type(h.modal('#teamReviewPath'), '   ');
+  h.modal('[data-step-modal-action="add"]').click();
+  assert.ok(h.modal('#teamReviewPath'), 'the modal stays');
+  assert.ok(modalNotes().length === 1 && modalNotes()[0].includes('A protected path is a folder or file inside the project'), modalNotes().join('|'));
+  h.type(h.modal('#teamReviewPath'), 'a'.repeat(513));
+  h.key(h.modal('#teamReviewPath'), 'Enter');
   assert.equal(h.sentOf('projectSettingsSet').length, 0, 'nothing was sent');
-  assert.ok(notes(h)[0].includes('A protected path is a folder or file inside the project'));
+  assert.ok(modalNotes()[0].includes('A protected path is a folder or file inside the project'));
 });
 
-test('a duplicate (any case) is refused in place without a call; the host’s refusal of a path shows its sentence and keeps the field', async (t) => {
+test('a duplicate (any case) is refused inside the modal without a call; the host’s refusal shows its sentence inside the modal and keeps the field', async (t) => {
   const h = open(t, { answers: { projectSettingsGet: settings(1, { protected_paths: ['Config', 'docs'] }), projectSettingsSet: refusal('team_protected_path_invalid') } });
   await flush();
+  const modalNotes = () => (h.modal() ? [...h.modal().querySelectorAll('.team-set-note')].map((el) => el.textContent) : []);
   addButton(h).click();
-  h.type(h.q('#teamReviewPath'), ' config ');
-  h.key(h.q('#teamReviewPath'), 'Enter');
+  h.type(h.modal('#teamReviewPath'), ' config ');
+  h.key(h.modal('#teamReviewPath'), 'Enter');
   assert.equal(h.sentOf('projectSettingsSet').length, 0);
-  assert.deepEqual(notes(h), ['config is already protected.']);
-  h.type(h.q('#teamReviewPath'), '../etc');
-  h.key(h.q('#teamReviewPath'), 'Enter');
+  assert.deepEqual(modalNotes(), ['config is already protected.']);
+  assert.deepEqual(notes(h), [], 'not duplicated on the section behind');
+  h.type(h.modal('#teamReviewPath'), '../etc');
+  h.key(h.modal('#teamReviewPath'), 'Enter');
   await flush();
   assert.deepEqual(h.sentOf('projectSettingsSet').map((p) => p.protected_paths), [['Config', 'docs', '../etc']]);
-  assert.deepEqual(notes(h), ['A protected path is a folder or file inside the project: no hidden folders (starting with a dot), no ~ short names, no .. and no absolute paths.']);
-  assert.equal(h.q('#teamReviewPath').value, '../etc', 'the person’s text is kept to fix');
+  assert.deepEqual(modalNotes(), ['A protected path is a folder or file inside the project: no hidden folders (starting with a dot), no ~ short names, no .. and no absolute paths.']);
+  assert.equal(h.modal('#teamReviewPath').value, '../etc', 'the person’s text is kept to fix');
   assert.deepEqual(paths(h), ['Config', 'docs'], 'the saved list is unchanged');
 });
 
@@ -256,7 +267,7 @@ test('a 33rd path is not offered: Add is disabled and its title says the cap', a
   assert.equal(addButton(h).title, 'A project protects at most 32 paths. Remove one to add another.');
   assert.ok(h.q('.team-review__sub').textContent.includes('32 of 32'));
   addButton(h).click();
-  assert.equal(h.q('#teamReviewPath'), null);
+  assert.equal(h.modal(), null);
 });
 
 test('Remove sends the list without that entry, and nothing else', async (t) => {
@@ -353,7 +364,7 @@ test('a writer or reader sees both sections with every control disabled, the sen
   await flush();
   assert.equal(h.sentOf('projectSettingsSet').length, 0);
   assert.equal(ttl(h).value, String(WEEK), 'the select is put back');
-  assert.equal(h.q('#teamReviewPath'), null);
+  assert.equal(h.modal(), null);
   assert.equal(mode(h, 'second_eyes').getAttribute('aria-checked'), 'true', 'the mode as the host holds it');
 });
 
@@ -500,4 +511,20 @@ test('Files: an admin switches .github on and it saves only carried_names; a non
   assert.match(reader.q('#teamCarryWhy').textContent, /^Only jenny-site’s admins can change which folders are carried\.$/);
   reader.q('[data-inv-toggle="teamCarryGithub"]').click();
   assert.equal(reader.sentOf('projectSettingsSet').length, 0);
+});
+
+test('C5: Add a path modal auto-closes when the cap is reached on refresh or on dispose', async (t) => {
+  const h = open(t, { answers: { projectSettingsGet: settings(1, { protected_paths: ['a'] }) } });
+  await flush();
+  addButton(h).click();
+  assert.ok(h.modal('[role="dialog"]'));
+  h.answer.projectSettingsGet = settings(2, { protected_paths: Array.from({ length: 32 }, (_x, i) => 'p' + i) });
+  await h.review.refresh();
+  assert.equal(h.modal(), null, 'auto-closes at 32 paths');
+  h.answer.projectSettingsGet = settings(3, { protected_paths: ['a'] });
+  await h.review.refresh();
+  addButton(h).click();
+  assert.ok(h.modal('[role="dialog"]'));
+  h.review.dispose();
+  assert.equal(h.modal(), null, 'dispose closes open modal');
 });

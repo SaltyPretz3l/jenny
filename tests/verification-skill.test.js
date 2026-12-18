@@ -45,6 +45,7 @@ test('bundled verification skill is discoverable with the expected metadata', ()
     'git_show',
     'workspace_change_baseline',
     'workspace_change_delta',
+    'verify',
     'run_command',
     'run_temp_script',
     'preview_test',

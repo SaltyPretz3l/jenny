@@ -13,10 +13,14 @@
   const teamReasons = Object.freeze(['renderer/shell/renderer-settings-team-reasons.js', 'rendererSettingsTeamReasons']);
   const teamStrings = Object.freeze(['renderer/shell/renderer-settings-team-strings.js', 'rendererSettingsTeamStrings']);
   const teamStoreScript = Object.freeze(['renderer/team/renderer-team-store.js', 'rendererTeamStore']);
+  // Shared centered modal host over inventory/step-modal.js for Team overlays (C1).
+  const teamModalScript = Object.freeze(['renderer/team/renderer-team-modal.js', 'rendererTeamModal']);
   // Row 173: channel management. The menu holds the rules the channel helpers read, so it loads first wherever they do.
   const teamChannelMenuScript = Object.freeze(['renderer/team/renderer-team-channel-menu.js', 'rendererTeamChannelMenu']);
   // Row 175 (item 14): the column rows' own menu, read by the channel menu when it builds.
   const teamChannelRowMenuScript = Object.freeze(['renderer/team/renderer-team-channel-row-menu.js', 'rendererTeamChannelRowMenu']);
+  // Row 259 (C1): shared Team selection/link/code fallback menu and Jenny star icon, before message/project actions.
+  const teamContextFallbackScript = Object.freeze(['renderer/team/renderer-team-context-fallback.js', 'rendererTeamContextFallback']);
   const teamChannelsScript = Object.freeze(['renderer/team/renderer-team-channels.js', 'rendererTeamChannels']);
   const teamExportScript = Object.freeze(['renderer/team/renderer-team-export.js', 'rendererTeamExport']);
   const teamView = Object.freeze(['renderer/shell/renderer-settings-team-view.js', 'rendererSettingsTeamView']);
@@ -34,7 +38,7 @@
   const teamModelStoreScript = Object.freeze(['renderer/team/renderer-team-model-store.js', 'rendererTeamModelStore']);
   const teamShareRowsScript = Object.freeze(['renderer/shell/model-library/model-library-share-rows.js', 'modelLibraryShareRows']);
   // The export (2a-6c) loads with the page too, after the channel helpers it shares with the tab: Leave offers it first.
-  const teamSection = Object.freeze([teamReasons, teamStrings, teamStoreScript, teamChatReadsScript, teamChatLiveScript, teamChatStoreScript, teamChannelRowMenuScript, teamChannelMenuScript, teamChannelsScript, teamExportScript, teamView, teamOwnerView, teamServerScript,
+  const teamSection = Object.freeze([teamReasons, teamStrings, teamStoreScript, teamModalScript, teamChatReadsScript, teamChatLiveScript, teamChatStoreScript, teamChannelRowMenuScript, teamChannelMenuScript, teamChannelsScript, teamExportScript, teamView, teamOwnerView, teamServerScript,
     Object.freeze(['renderer/shell/renderer-settings-team-pairing.js', 'rendererSettingsTeamPairing']), // row 218: the pairing code, the invite picture, the join box
     Object.freeze(['renderer/shell/renderer-settings-team-gpu.js', 'rendererSettingsTeamGpu']), // slice 4e: the GPU groups
     Object.freeze(['renderer/shell/renderer-settings-team-network.js', 'rendererSettingsTeamNetwork']), // slice 5-6: Network
@@ -42,6 +46,7 @@
     teamModelStoreScript, Object.freeze(['renderer/shell/renderer-settings-team-models.js', 'rendererSettingsTeamModels']), // 6-7: Model sharing
     Object.freeze(['renderer/shell/renderer-settings-team-files.js', 'rendererSettingsTeamFiles']), // row 123: Project files (file tools on a team host)
     Object.freeze(['renderer/shell/renderer-settings-team-execution.js', 'rendererSettingsTeamExecution']), // row 145: Project commands, after Project files
+    Object.freeze(['renderer/shell/renderer-settings-team-modals.js', 'rendererSettingsTeamModals']), // Team overlays (C8): modal coordinator
     Object.freeze(['renderer/shell/renderer-settings-team-section.js', 'rendererSettingsTeamSection']),
   ]);
   // Settings > Remote Control (row 229): loaded on its own, on the first open of the section (renderer-settings-utils.js
@@ -58,14 +63,15 @@
   // The Team tab (slice 1g-2; the channel since 2a-5a, its composer and actions since 2a-5b): loaded by the gate
   // on the tab's first activation. It shares the strings, the stores and the two Settings views with the page
   // above; each script loads once, search, jump and message links included.
-  const teamTab = Object.freeze([teamReasons, teamStrings, teamStoreScript, teamChatReadsScript, teamChatLiveScript, teamChatStoreScript, teamView, teamOwnerView, teamServerScript,
-    teamChannelRowMenuScript, teamChannelMenuScript, teamChannelsScript,
+  const teamTab = Object.freeze([teamReasons, teamStrings, teamStoreScript, teamModalScript, teamChatReadsScript, teamChatLiveScript, teamChatStoreScript, teamView, teamOwnerView, teamServerScript,
+    teamChannelRowMenuScript, teamContextFallbackScript, teamChannelMenuScript, teamChannelsScript,
     Object.freeze(['renderer/team/renderer-team-dm-picker.js', 'rendererTeamDmPicker']),
     Object.freeze(['renderer/team/renderer-team-channel-form.js', 'rendererTeamChannelForm']), // row 173: the New channel view
     Object.freeze(['renderer/team/renderer-team-gpus.js', 'rendererTeamGpus']), // slice 4e: the GPUs section
     Object.freeze(['renderer/team/renderer-team-chat-writes.js', 'rendererTeamChatWrites']),
     Object.freeze(['renderer/team/renderer-team-link.js', 'rendererTeamLink']),
     Object.freeze(['renderer/team/renderer-team-common.js', 'rendererTeamCommon']), // row 223 L56: the helpers @Jenny, Catch me up, Save as decision and find shared as copies, before the first of them
+    Object.freeze(['renderer/team/renderer-team-stream-markdown.js', 'rendererTeamStreamMarkdown']), // incremental unit Markdown streaming for Team Project Chats and @Jenny channel replies
     Object.freeze(['renderer/team/renderer-team-channel-jenny.js', 'rendererTeamChannelJenny']), // row 223 Phase 3: @Jenny's scope, live and reply lines, Continue, milestone rows
     Object.freeze(['renderer/team/renderer-team-project-data.js', 'rendererTeamProjectData']), // row 223 Phase 7: the one read of a project's settings, brief and decisions, before its first user
     Object.freeze(['renderer/team/renderer-team-decision-save.js', 'rendererTeamDecisionSave']), // row 223 Phase 4: Save as decision, before the message menus
@@ -79,6 +85,7 @@
     Object.freeze(['renderer/team/renderer-team-pop.js', 'rendererTeamPop']),
     Object.freeze(['renderer/team/renderer-team-marks.js', 'rendererTeamMarks']),
     Object.freeze(['renderer/team/renderer-team-receipts.js', 'rendererTeamReceipts']),
+    Object.freeze(['renderer/team/renderer-team-panel-menus.js', 'rendererTeamPanelMenus']), // row 259 (C13): shared secondary panel right-click menu helpers
     Object.freeze(['renderer/team/renderer-team-pins.js', 'rendererTeamPins']),
     // Slice 3-10: shared projects; the column before the tab view that draws it, the rest before the tab.
     Object.freeze(['renderer/team/renderer-team-project-store.js', 'rendererTeamProjectStore']),
@@ -156,6 +163,8 @@
     Object.freeze(['renderer/team/renderer-team-start.js', 'rendererTeamStart']), // row 168: the start page, with no team yet
     Object.freeze(['renderer/team/renderer-team-overview.js', 'rendererTeamOverview']), // row 168: the Overview page of the column
     Object.freeze(['renderer/team/renderer-team-tab-notify-menu.js', 'rendererTeamTabNotifyMenu']), // row 175: the channel notify-level menu, moved out of the tab
+    Object.freeze(['renderer/team/renderer-team-channel-find.js', 'rendererTeamChannelFind']), // row 259 (D4 A): inline Ctrl+F find bar for Channels & DMs
+    Object.freeze(['renderer/team/renderer-team-sidebar-menus.js', 'rendererTeamSidebarMenus']), // row 259 (C8): sidebar People, GPU, switcher & section context menus
     Object.freeze(['renderer/team/renderer-team-tab-frame.js', 'rendererTeamTabFrame']), // row 201 (OD-10): the team's frame and its swappable main pane
     Object.freeze(['renderer/team/renderer-team-tab.js', 'rendererTeamTab']),
   ]);
@@ -178,7 +187,7 @@
   // A team project's boards in the Board tab (row 151 slice T7, D30): loaded by the Board page (board-page.js
   // `attachTeam`) through the gate's loader, so only while the `team` flag is on. The Board's own scripts are
   // renderer-board-script-manifest.js; none of these is in it.
-  const teamBoard = Object.freeze([teamReasons, teamStrings, teamStoreScript,
+  const teamBoard = Object.freeze([teamReasons, teamStrings, teamStoreScript, teamModalScript,
     Object.freeze(['renderer/features/board/board-source-team.js', 'rendererBoardSourceTeam']),
     // The page's team half: its four parts, then the file that joins them (board-team.js, last).
     Object.freeze(['renderer/features/board/board-team-menu.js', 'rendererBoardTeamMenu']),
@@ -214,8 +223,9 @@
     Object.freeze(['renderer/shell/renderer-settings-session-runtime.js', 'rendererSettingsSessionRuntime']),
     Object.freeze(['renderer/shell/renderer-settings-subagents.js', 'rendererSettingsSubagents']),
     Object.freeze(['renderer/shell/renderer-settings-section-binders.js', 'rendererSettingsSectionBinders']),
-    // Row 202: Changed settings (the list's logic, its page, the wiring the Settings shell creates).
+    // Row 202: Changed settings (the list's logic, its log view, its page, the wiring the Settings shell creates).
     Object.freeze(['renderer/shell/renderer-settings-changed-model.js', 'rendererSettingsChangedModel']),
+    Object.freeze(['renderer/shell/renderer-settings-changed-log.js', 'rendererSettingsChangedLog']),
     Object.freeze(['renderer/shell/renderer-settings-changed-section.js', 'rendererSettingsChangedSection']),
     Object.freeze(['renderer/shell/renderer-settings-changed-page.js', 'rendererSettingsChangedPage']),
     // Settings integrations.
@@ -242,6 +252,8 @@
     Object.freeze(['renderer/shell/renderer-model-tuning-companions.js', 'rendererModelTuningCompanions']),
     // Tune drawer ▸ Engine ▸ Extra arguments (row 205 S5b); the row stays hidden until it loads.
     Object.freeze(['renderer/shell/renderer-model-tuning-extra-args.js', 'rendererModelTuningExtraArgs']),
+    // Tune drawer ▸ Engine ▸ Concurrency & KV memory rows (Chats at once, KV cache format, Skip auto-cap).
+    Object.freeze(['renderer/shell/renderer-model-tuning-concurrency.js', 'rendererModelTuningConcurrency']),
     // Image engine ▸ ComfyUI block and Model sets (row 127); kept out of the eager byte budget.
     Object.freeze(['renderer/shell/model-library/model-library-image-engine-comfyui.js', 'modelLibraryImageEngineComfyui']),
   ], { teamSection, teamTab, teamStore, teamChat, teamGate, teamShareDrawers, teamBoard, remoteSection }));

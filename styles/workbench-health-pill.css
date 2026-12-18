@@ -141,7 +141,7 @@
   appearance: none;
   padding: 3px var(--space-4);
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
   background: var(--toprail-item-hover-bg);
   color: var(--text-secondary);
   font-family: inherit;
@@ -183,7 +183,7 @@
   height: 14px;
   padding: 0 4px;
   margin-inline-start: 1px;
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
   background: color-mix(in srgb, var(--text-danger-emphasis, #e5484d) 82%, var(--bg-surface));
   color: var(--bg-surface, #fff);
   /* The caption role exactly: nothing in the chrome renders under 12px. */

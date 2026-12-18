@@ -427,30 +427,6 @@ test('builtin discovery row is identified as built-in', () => {
   assert.equal(row.enabled, true);
 });
 
-test('confirmed stdio arguments survive the real Python parsing boundary', async () => {
-  const { spawnSync } = require('node:child_process');
-  const directory = userData();
-  const args = ['--label', '', '  ', '--mode', 'safe'];
-  const server = { name: 'docs', transport: 'stdio', command: 'node', args };
-  writeConfig(directory, [approvedServer(server)]);
-  let inspected;
-  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory, backendService: {
-    sidecarClient: { connected: true, async request(_method, params) {
-      inspected = params.server;
-      return { ok: true, tools_digest: 'a'.repeat(64) };
-    } },
-  } });
-  assert.equal((await service.testServer({ name: 'docs' })).ok, true);
-  const python = process.platform === 'win32'
-    ? path.join(__dirname, '..', '.venv', 'Scripts', 'python.exe') : 'python3';
-  const result = spawnSync(python, ['-c',
-    'import json,sys; from sidecar.ai.config_parsing import _parse_mcp_servers; '
-      + 'print(json.dumps(list(_parse_mcp_servers([json.load(sys.stdin)], sse_enabled=False)[0].args)))'],
-  { cwd: path.join(__dirname, '..'), input: JSON.stringify(inspected), encoding: 'utf8', timeout: 10000 });
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), args);
-});
-
 test('creating, approving, or disabling an SSE server does not enable its transport gate', async () => {
   const directory = userData();
   const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory });

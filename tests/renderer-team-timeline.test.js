@@ -500,7 +500,7 @@ test('Delete on a failed post puts its text back into an empty composer, then di
   h.view.q('.team-msg[data-pending="true"] [data-team-msg-action="discard"]').click();
   await flush();
   assert.equal(h.view.q('.team-composer__input').value, 'try me @Dot');
-  assert.equal(h.view.q('.team-confirm'), null, 'no question when the composer was empty');
+  assert.equal(h.modal(), null, 'no question when the composer was empty');
   assert.deepEqual(h.sent('chatOutboxDiscard').map((call) => call.payload), [{ team_id: OTHER, entry_id: 'out_f_entry_00000000' }]);
 });
 
@@ -513,16 +513,19 @@ test('Delete on a failed post asks first when the composer has text; Cancel keep
   const pending = () => h.view.q('.team-msg[data-pending="true"]');
   pending().querySelector('[data-team-msg-action="discard"]').click();
   await flush();
-  assert.match(pending().querySelector('.team-confirm').textContent, /^Discard this unsent message\?/);
+  const dialog = h.modal('[role="dialog"][aria-modal="true"]');
+  assert.ok(dialog && h.window.document.body.contains(dialog) && !h.view.q('.team-confirm'));
+  assert.ok(pending().querySelector('[data-team-msg-action="discard"]'), 'Delete stays mounted behind modal');
+  assert.match(dialog.textContent, /Discard this unsent message\?/);
   assert.equal(h.sent('chatOutboxDiscard').length, 0, 'nothing discarded before the answer');
-  pending().querySelector('[data-team-msg-action="discard-cancel"]').click();
-  await flush();
-  assert.equal(pending().querySelector('.team-confirm'), null);
-  assert.equal(h.sent('chatOutboxDiscard').length, 0);
-  pending().querySelector('[data-team-msg-action="discard"]').click();
-  await flush();
-  pending().querySelector('[data-team-msg-action="discard-confirm"]').click();
-  await flush();
+  h.modal('[data-step-modal-action="cancel"]').click(); await flush();
+  assert.equal(h.modal(), null); assert.equal(h.sent('chatOutboxDiscard').length, 0);
+  pending().querySelector('[data-team-msg-action="discard"]').click(); await flush();
+  outbox(h, []); await flush(); assert.equal(h.modal(), null, 'stale discard modal closes');
+  outbox(h, [failed]); await flush();
+  pending().querySelector('[data-team-msg-action="discard"]').click(); await flush();
+  h.modal('[data-step-modal-action="confirm"]').click(); await flush();
+  assert.equal(h.modal(), null);
   assert.equal(h.sent('chatOutboxDiscard').length, 1);
   assert.equal(box.value, 'typed already', 'the typed text is untouched');
 });

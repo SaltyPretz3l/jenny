@@ -388,3 +388,39 @@ def test_deleted_hit_frees_a_passage_slot(
 
     assert len(payload["passages"]) == 1
     assert payload["passages"][0]["path"] in {"notes/rockets.txt", "notes/kitchen/soup.md"}
+
+
+def test_direct_catalog_search_drops_preindexed_sensitive_paths(
+    tmp_path: Path, notes: Path, provider: SynonymProvider
+) -> None:
+    """Row 214 S7: even direct SemanticCatalog.search with accept=None drops sensitive files."""
+    from sidecar.ai.semantic.catalog import SemanticCatalog
+    from sidecar.ai.semantic.store import CatalogStore, ChunkInput, ScanEntry
+
+    db = _build_catalog(tmp_path, notes)
+    store = CatalogStore(db)
+    try:
+        # Simulate a document that entered the index before its name joined the sensitive list.
+        root_row = store.roots()[0]
+        store.apply_scan(root_row.root_key, [ScanEntry(rel_path="deploy/kubeconfig", size=24, mtime_ns=1)])
+        doc = next(item for item in store.pending_documents(20) if item.rel_path == "deploy/kubeconfig")
+        store.replace_chunks(
+            doc.doc_id,
+            [ChunkInput(ordinal=0, locator="L1-1", text="felines cats secret token")],
+            sha256="a" * 64,
+        )
+        missing = store.chunks_missing_vectors("test-embed", limit=10)
+        vecs = provider.embed_many([c.text for c in missing], timeout_seconds=5.0)
+        store.store_vectors(
+            "test-embed",
+            [(c.chunk_id, vec) for c, vec in zip(missing, vecs, strict=True)],
+        )
+        catalog = SemanticCatalog(
+            store, provider, model_key="test-embed", query_template="{text}",
+            document_template="{text}", dims=len(vecs[0]),
+        )
+        direct = catalog.search("felines", root_paths=[str(notes)], limit=10, timeout_seconds=5.0)
+        assert direct.hits, "ordinary documents should still match"
+        assert all(hit.rel_path != "deploy/kubeconfig" for hit in direct.hits)
+    finally:
+        store.close()

@@ -53,6 +53,7 @@ function chatOperations({ BRAIN }) {
     chatChannelDelete: 'team.chat.channel_delete',
     chatPsubCreate: 'team.chat.psub_create',
     chatPromote: 'team.chat.promote_to_conversation',
+    chatAskJenny: 'team.chat.ask_jenny',
     ...BRAIN.chatOperations,
   });
 }
@@ -89,6 +90,7 @@ function projectOperations({ IMPORT, BRAIN, CHANGES, HUB, APPROVALS }) {
     conversationMessageEdit: 'team.project.message.edit',
     conversationMessageDelete: 'team.project.message.delete',
     conversationMessageReact: 'team.project.message.react',
+    conversationMessageAskJenny: 'team.project.message.ask_jenny',
     conversationTyping: 'team.project.typing',
     conversationQueueEdit: 'team.project.queue.edit',
     conversationQueueRemove: 'team.project.queue.remove',

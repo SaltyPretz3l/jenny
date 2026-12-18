@@ -145,7 +145,7 @@
     const runModes = form.auto ? ['auto'] : null;
     const target = targetOf(form.target);
     if (form.action === 'launch' && form.effect === 'allow') {
-      return { method: 'grantLaunch', request: { schema_version: 1, project_id: target.kind === 'project' ? target.id : '*', run_modes: runModes } };
+      return { method: 'grantLaunch', request: { schema_version: 1, project_id: target.kind === 'project' ? target.id : '*', run_modes: runModes, max_children_per_turn: 4 } };
     }
     return { method: 'addRule', request: { schema_version: 1, action: form.action, target, effect: form.effect, run_modes: runModes } };
   }

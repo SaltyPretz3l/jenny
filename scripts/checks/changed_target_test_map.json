@@ -806,6 +806,7 @@
     {"target_prefixes": ["renderer/team/renderer-team-refs.js", "renderer/team/renderer-team-ref-chips.js"], "required_tests": ["tests/renderer-team-refs.test.js", "tests/renderer-team-ref-chips.test.js"]},
     {"target_prefixes": ["renderer/team/renderer-team-thread-marks.js", "renderer/team/renderer-team-thread-parts.js"], "required_tests": ["tests/renderer-team-thread-marks.test.js", "tests/renderer-team-project-thread.test.js", "tests/renderer-team-project-side.test.js"]},
     {"target_prefixes": ["renderer/team/renderer-team-common.js"], "required_tests": ["tests/renderer-team-common.test.js", "tests/renderer-team-catch-up.test.js", "tests/renderer-team-channel-jenny.test.js", "tests/renderer-team-decision-save.test.js"]},
+    {"target_prefixes": ["renderer/team/renderer-team-stream-markdown.js"], "required_tests": ["tests/renderer-team-stream-markdown.test.js", "tests/renderer-team-projects-conversation-live.test.js", "tests/renderer-team-channel-jenny.test.js", "tests/renderer-team-thread-live.test.js"]},
     {"target_prefixes": ["renderer/team/renderer-team-composer-refs.js"], "required_tests": ["tests/renderer-team-composer-refs.test.js", "tests/renderer-team-composer.test.js"]},
     {"target_prefixes": ["server/team/conversation-thread-files.js"], "required_tests": ["tests/server/team-conversation-thread-files.test.js", "tests/server/team-conversation-threads.test.js"]},
     {"target_prefixes": ["renderer/team/renderer-team-project-refs.js"], "required_tests": ["tests/renderer-team-project-refs.test.js", "tests/renderer-team-projects-conversation.test.js"]},
@@ -849,6 +850,7 @@
     {"target_prefixes": ["scripts/observe/row236/"], "required_tests": ["tests/observe-row236-benches-renderer.test.js", "tests/observe-row236-benches-services.test.js"]},
     {"target_prefixes": ["renderer/features/renderer-artifact-file-preview-body.js"], "required_tests": ["tests/renderer-artifact-file-preview.test.js"]},
     {"target_prefixes": ["renderer/chat/renderer-render-pipeline-tail-first-reopen.js", "renderer/chat/renderer-chat-timeline-virtualizer-"], "required_tests": ["tests/renderer-chat-tail-first-reopen.test.js", "tests/renderer-chat-timeline-virtualizer.test.js"]},
-    {"target_prefixes": ["styles/calendar-tokens.css", "styles/components/confirm-dialog.css", "styles/components/inventory-fields.css", "styles/model-memory-meter.css", "styles/composer-model-picker-hint.css", "styles/chat-composer-responsive.css"], "required_tests": ["tests/renderer-startup-css-budget.test.js", "tests/views-home-artifacts-split-css.test.js"]}
+    {"target_prefixes": ["styles/calendar-tokens.css", "styles/components/confirm-dialog.css", "styles/components/inventory-fields.css", "styles/model-memory-meter.css", "styles/composer-model-picker-hint.css", "styles/chat-composer-responsive.css"], "required_tests": ["tests/renderer-startup-css-budget.test.js", "tests/views-home-artifacts-split-css.test.js"]},
+    {"target_prefixes": ["sidecar/ai/tools/builtins/dataset/"], "required_tests": ["tests/sidecar/ai/tools/builtins/test_dataset_tools.py", "tests/sidecar/ai/tools/builtins/test_dataset_excel_sqlite.py"]}
   ]
 }

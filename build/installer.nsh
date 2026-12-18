@@ -352,6 +352,7 @@
   !insertmacro RemoveJennyProfileChild "Session Storage"
   !insertmacro RemoveJennyProfileChild "sessions"
   !insertmacro RemoveJennyProfileChild "sessions.json"
+  !insertmacro RemoveJennyProfileChild "settings-change-log.json"
   !insertmacro RemoveJennyProfileChild "Shared Dictionary"
   !insertmacro RemoveJennyProfileChild "SharedStorage"
   !insertmacro RemoveJennyProfileChild "SharedStorage-wal"

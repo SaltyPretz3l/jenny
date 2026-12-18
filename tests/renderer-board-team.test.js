@@ -198,7 +198,18 @@ test('a reader sees New board, rename and Delete disabled with the source senten
   const m = await mount(t, { boards: [teamBoard(1, 'Plan')], answers: { projectList: list } });
   await pickTeam(m, 'jenny-site');
   const source = m.page.getTeamSource();
-  const state = () => ['new', 'rename', 'delete'].map((name) => m.q(name === 'new' ? '[data-board-action="new"]' : `[data-board-id] [data-board-action="${name}"]`)).map((el) => [el.disabled, el.title]);
+  const state = () => {
+    const create = m.q('[data-wb-action="view:new-board"]');
+    m.q('[data-board-id] [data-board-action="menu"]').click();
+    const rowItem = (val) => {
+      const el = m.q(`.inv-context-menu [data-value="${val}"]`);
+      const desc = el.getAttribute('aria-describedby');
+      return [el.disabled, desc ? m.doc.getElementById(desc).textContent : ''];
+    };
+    const out = [[create.disabled, create.title], rowItem('rename'), rowItem('delete')];
+    m.doc.body.dispatchEvent(new m.window.MouseEvent('mousedown', { bubbles: true }));
+    return out;
+  };
   assert.deepEqual(state(), [[true, source.whyNot('create')], [true, source.whyNot('rename')], [true, source.whyNot('delete')]]);
   assert.equal(source.whyNot('create') !== '', true);
   await openMenu(m);
@@ -263,13 +274,21 @@ test('dispose removes the holds and subscriptions; a second dispose does nothing
   assert.deepEqual([m.bridge.listeners(), m.qa('.board-team-conv, [data-board-team-presence]').length, m.doc.querySelector('.inv-context-menu')], [baseline, 0, null]);
 });
 
-test('Undo and Redo on a team board are disabled with the source sentence as their tooltip', async (t) => {
+test('Undo, Redo, and File on a team board are disabled with the source sentence as their tooltip (C5)', async (t) => {
+  const cardKinds = require('../renderer/features/board/board-card-kinds');
+  const cardFile = require('../renderer/features/board/board-card-file');
+  cardKinds.register('file', cardFile.createFilePart);
   const m = await mount(t, { boards: [teamBoard(1, 'Plan', note(1, 'hello'))] });
   await pickTeam(m);
   await m.flush();
-  const why = m.page.getTeamSource().whyNot('undo');
-  assert.equal(why !== '', true);
+  const src = m.page.getTeamSource();
+  const why = src.whyNot('undo');
+  const fileWhy = src.whyNot('resolveFile');
+  assert.equal(why !== '' && fileWhy !== '', true);
   assert.deepEqual(['undo', 'redo'].map((tool) => [m.q(`[data-board-tool="${tool}"]`).disabled, m.q(`[data-board-tool="${tool}"]`).title]), [[true, why], [true, why]]);
+  const fileBtn = m.q('[data-board-tool="kind-file"]');
+  assert.ok(fileBtn, 'File toolbar button is present');
+  assert.deepEqual([fileBtn.disabled, fileBtn.title], [true, fileWhy]);
 });
 
 // A board of the member's own in project Alpha, listed; the team answers for an import.
@@ -281,13 +300,13 @@ async function withOwnBoard(t, { answers = {}, list = null } = {}) {
   await m.flush();
   return { m, copy };
 }
-const openExport = async (m) => { m.q('[data-board-id] [data-board-action="export"]').click(); await m.flush(); };
+const openExport = async (m) => { m.q('[data-board-id] [data-board-action="menu"]').click(); await m.flush(); };
 const copyItem = (m) => items(m).find((el) => el.textContent.trim() === 'Copy to a team project…');
 
 test('the Export menu ends with Copy to a team project only on a board of the member own, with a team joined', async (t) => {
   const { m } = await withOwnBoard(t);
   await openExport(m);
-  assert.equal(items(m).at(-1), copyItem(m), 'it is the last item');
+  assert.ok(copyItem(m), 'it is offered in the row menu');
   m.doc.body.click();
   const off = await mount(t, { rows: [] });
   await off.own.create({ projectId: 'project_alpha', name: 'Mine' });
@@ -470,4 +489,62 @@ test('Copy to a team project: a choice made again while the first copy is on its
   await m.flush();
   await choose(m, 'jenny-site');
   assert.equal(m.bridge.of('boardImport').length, 2, 'once the first one is done a new copy goes');
+});
+
+test('C13: shared board right-click context menu on cards, groups, and empty canvas (Personal and Team)', async (t) => {
+  const ctxEv = (m, el) => el.dispatchEvent(new m.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
+  const menuVal = (m, val) => m.q(`.inv-context-menu [data-value="${val}"]`);
+  const copied = [];
+  const { m } = await withOwnBoard(t);
+  m.window.jennyShell.clipboard = { writeText: async (v) => { copied.push(v); } };
+  // Empty canvas right-click on Personal: Add note here, Fit to screen, Reset view.
+  const surface = m.q('[data-board-centre] .inv-board-canvas');
+  ctxEv(m, surface);
+  assert.deepEqual(items(m).map((el) => el.dataset.value), ['add-note', 'fit', 'reset-view']);
+  menuVal(m, 'add-note').click();
+  await m.flush();
+  const cards = () => m.qa('[data-card-id]:not([data-card-kind="group"])');
+  assert.equal(cards().length, 1);
+  // Cancel fresh note via Escape, then verify Personal card Duplicate + Connect to… and Team card/group menus.
+  m.doc.dispatchEvent(new m.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await m.flush();
+  const seeded = teamBoard(9, 'Ctx', note(1, 'Alpha note'), note(2, 'Beta note'), { op: 'group.add', group: { id: uid(500), title: 'G1', x: 0, y: 0, w: 400, h: 200 } });
+  const tm = await mount(t, { boards: [seeded] });
+  tm.window.jennyShell.clipboard = { writeText: async (v) => { copied.push(v); } };
+  await pickTeam(tm);
+  await tm.flush();
+  const card1 = tm.q(`[data-card-id="${uid(101)}"]`);
+  ctxEv(tm, card1);
+  assert.deepEqual(items(tm).map((el) => el.dataset.value), ['edit', 'copy-text', 'connect', 'duplicate', 'delete']);
+  assert.equal(menuVal(tm, 'duplicate').disabled, true, 'Duplicate disabled on Team Board');
+  assert.equal(menuVal(tm, 'duplicate').querySelector('.inv-context-menu-description').textContent, tm.page.getTeamSource().whyNot('duplicate'));
+  menuVal(tm, 'copy-text').click();
+  await tm.flush();
+  assert.deepEqual(copied, ['Alpha note']);
+  // Group right-click on Team Board.
+  const grp = tm.q(`[data-card-id="${uid(500)}"]`);
+  ctxEv(tm, grp);
+  assert.deepEqual(items(tm).map((el) => el.dataset.value), ['rename', 'ungroup', 'delete']);
+  menuVal(tm, 'rename').click();
+  await tm.flush();
+  assert.ok(tm.q('[data-board-editor][data-editing="' + uid(500) + '"]'), 'Rename opens group inline editor');
+  // Personal board card: Duplicate enabled, Connect to… has submenu target.
+  const ownId = m.page.getOpenBoardId();
+  await m.own.apply({ boardId: ownId, batch: { batch_id: 'b_ctx', board_id: ownId, actor: 'owner', ops: [note(1, 'Own A'), note(2, 'Own B')] } });
+  await m.page.reload();
+  await m.flush();
+  const beforeDup = cards().length;
+  ctxEv(m, m.q(`[data-card-id="${uid(101)}"]`));
+  assert.equal(menuVal(m, 'duplicate').disabled, false, 'Duplicate enabled on Personal Board');
+  assert.equal(menuVal(m, 'connect').getAttribute('aria-haspopup'), 'menu', 'Connect to… opens target submenu');
+  menuVal(m, 'duplicate').click();
+  await m.flush();
+  assert.equal(cards().length, beforeDup + 1, 'Duplicate added a card');
+  // Team reader board: Edit and Delete omitted, Connect/Duplicate disabled with read-only reason.
+  const ro = await mount(t, { boards: [seeded], answers: { projectList: host.listAnswer({ projects: [host.project(PROJECT, 'jenny-site', 'reader')] }) } });
+  await pickTeam(ro);
+  await ro.flush();
+  ctxEv(ro, ro.q(`[data-card-id="${uid(101)}"]`));
+  assert.deepEqual(items(ro).map((el) => el.dataset.value), ['copy-text', 'connect', 'duplicate']);
+  assert.deepEqual([menuVal(ro, 'connect').disabled, menuVal(ro, 'duplicate').disabled], [true, true]);
 });

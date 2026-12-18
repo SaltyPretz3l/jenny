@@ -89,6 +89,7 @@ def schedule_delegate_tasks(  # noqa: PLR0913 - the scheduler boundary is explic
     on_task_started: TaskStartedCallback | None = None,
     on_task_settled: TaskSettledCallback | None = None,
     on_task_event: TaskEventCallback | None = None,
+    control_records: dict[int, Any] | None = None,
 ) -> DelegateSchedule:
     valid_tasks = request.valid_tasks
     execution = execution_for_request(router, request)
@@ -124,16 +125,11 @@ def schedule_delegate_tasks(  # noqa: PLR0913 - the scheduler boundary is explic
     }
     if effective_runtime_ms <= 0:
         invocations = _deadline_invocations(
-            tasks=valid_tasks,
-            identities=identities,
-            task_iteration_limit=task_iteration_limit,
-            on_task_settled=on_task_settled,
+            tasks=valid_tasks, identities=identities,
+            task_iteration_limit=task_iteration_limit, on_task_settled=on_task_settled,
         )
         return DelegateSchedule(
-            execution,
-            invocations,
-            effective_runtime_ms,
-            reserve_ms,
+            execution, invocations, effective_runtime_ms, reserve_ms,
             task_iteration_limit=task_iteration_limit,
         )
     if execution == "parallel":
@@ -141,56 +137,33 @@ def schedule_delegate_tasks(  # noqa: PLR0913 - the scheduler boundary is explic
         effective_runtime_ms = _remaining_runtime_ms(delegate_deadline)
         if effective_runtime_ms <= 0:
             invocations = _deadline_invocations(
-                tasks=valid_tasks,
-                identities=identities,
-                task_iteration_limit=task_iteration_limit,
-                on_task_settled=on_task_settled,
+                tasks=valid_tasks, identities=identities,
+                task_iteration_limit=task_iteration_limit, on_task_settled=on_task_settled,
             )
             return DelegateSchedule(
-                execution,
-                invocations,
-                effective_runtime_ms,
-                reserve_ms,
+                execution, invocations, effective_runtime_ms, reserve_ms,
                 task_iteration_limit=task_iteration_limit,
             )
         invocations, capacity_rejected = _run_parallel(
-            router=router,
-            parent_context=parent_context,
-            runtime=runtime,
-            tasks=valid_tasks,
-            identities=identities,
-            effective_runtime_ms=effective_runtime_ms,
-            delegate_deadline=delegate_deadline,
-            task_iteration_limit=task_iteration_limit,
-            on_task_started=on_task_started,
-            on_task_settled=on_task_settled,
-            on_task_event=on_task_event,
+            router=router, parent_context=parent_context, runtime=runtime, tasks=valid_tasks,
+            identities=identities, effective_runtime_ms=effective_runtime_ms,
+            delegate_deadline=delegate_deadline, task_iteration_limit=task_iteration_limit,
+            on_task_started=on_task_started, on_task_settled=on_task_settled,
+            on_task_event=on_task_event, control_records=control_records,
         )
         return DelegateSchedule(
-            execution,
-            invocations,
-            effective_runtime_ms,
-            reserve_ms,
-            capacity_rejected=capacity_rejected,
-            task_iteration_limit=task_iteration_limit,
+            execution, invocations, effective_runtime_ms, reserve_ms,
+            capacity_rejected=capacity_rejected, task_iteration_limit=task_iteration_limit,
         )
     invocations = _run_sequential(
-        router=router,
-        parent_context=parent_context,
-        runtime=runtime,
-        tasks=valid_tasks,
-        identities=identities,
-        delegate_deadline=delegate_deadline,
-        task_iteration_limit=task_iteration_limit,
-        on_task_started=on_task_started,
-        on_task_settled=on_task_settled,
-        on_task_event=on_task_event,
+        router=router, parent_context=parent_context, runtime=runtime, tasks=valid_tasks,
+        identities=identities, delegate_deadline=delegate_deadline,
+        task_iteration_limit=task_iteration_limit, on_task_started=on_task_started,
+        on_task_settled=on_task_settled, on_task_event=on_task_event,
+        control_records=control_records,
     )
     return DelegateSchedule(
-        execution,
-        invocations,
-        effective_runtime_ms,
-        reserve_ms,
+        execution, invocations, effective_runtime_ms, reserve_ms,
         task_iteration_limit=task_iteration_limit,
     )
 
@@ -218,44 +191,47 @@ def _run_sequential(  # noqa: PLR0913
     on_task_started: TaskStartedCallback | None,
     on_task_settled: TaskSettledCallback | None,
     on_task_event: TaskEventCallback | None,
+    control_records: dict[int, Any] | None = None,
 ) -> tuple[ScheduledInvocation, ...]:
+    from sidecar.runtime import subagent_control_hooks as _ctrl
+
     settled: list[ScheduledInvocation] = []
     for index, task in enumerate(tasks):
+        record = (control_records or {}).get(task.ordinal)
         remaining_ms = _remaining_runtime_ms(delegate_deadline)
-        if remaining_ms <= 0:
+        if _ctrl.record_stop_requested(record):
+            invocation = _owner_stopped_invocation(
+                task, identities[task.ordinal], max_steps=task_iteration_limit,
+                max_runtime_ms=remaining_ms, record=record,
+            )
+        elif remaining_ms <= 0:
             invocation = _unstarted_invocation(
-                task,
-                identities[task.ordinal],
-                max_steps=task_iteration_limit,
-                max_runtime_ms=0,
+                task, identities[task.ordinal], max_steps=task_iteration_limit, max_runtime_ms=0,
                 error_code=CMP_TOOL_SUBAGENT_BUDGET_EXCEEDED,
                 error_message=SUBAGENT_DEADLINE_EXCEEDED_MESSAGE,
                 completion_reason="deadline_exceeded",
             )
+            _ctrl.settle_unstarted_control(record, invocation.result)
         else:
             invocation = _invoke_task(
-                router=router,
-                parent_context=parent_context,
-                runtime=runtime,
-                task=task,
-                identity=identities[task.ordinal],
-                max_steps=task_iteration_limit,
-                max_runtime_ms=remaining_ms,
-                absolute_deadline=delegate_deadline,
-                on_task_started=on_task_started,
-                on_task_event=on_task_event,
+                router=router, parent_context=parent_context, runtime=runtime, task=task,
+                identity=identities[task.ordinal], max_steps=task_iteration_limit,
+                max_runtime_ms=remaining_ms, absolute_deadline=delegate_deadline,
+                on_task_started=on_task_started, on_task_event=on_task_event,
+                control_record=record,
             )
         settled.append(invocation)
         if on_task_settled is not None:
             on_task_settled(invocation)
-        if invocation.result.status == "cancelled":
+        if _ctrl.should_stop_remaining_sequential(invocation, runtime):
             for remaining_task in tasks[index + 1 :]:
                 cancelled = _cancelled_invocation(
-                    remaining_task,
-                    identities[remaining_task.ordinal],
+                    remaining_task, identities[remaining_task.ordinal],
                     max_steps=task_iteration_limit,
                     max_runtime_ms=_remaining_runtime_ms(delegate_deadline),
                 )
+                rem_rec = (control_records or {}).get(remaining_task.ordinal)
+                _ctrl.settle_unstarted_control(rem_rec, cancelled.result)
                 settled.append(cancelled)
                 if on_task_settled is not None:
                     on_task_settled(cancelled)
@@ -276,6 +252,7 @@ def _run_parallel(  # noqa: PLR0913
     on_task_started: TaskStartedCallback | None,
     on_task_settled: TaskSettledCallback | None,
     on_task_event: TaskEventCallback | None,
+    control_records: dict[int, Any] | None = None,
 ) -> tuple[tuple[ScheduledInvocation, ...], bool]:
     allocator = getattr(runtime, "sub_agent_slot_allocator", None)
     if allocator is None:
@@ -316,23 +293,15 @@ def _run_parallel(  # noqa: PLR0913
             thread_name_prefix="jenny-delegate",
         ) as executor:
             for task, lease in zip(tasks, leases, strict=True):
-                # submit() starts the child on a bare context: run it inside a
-                # copy of the caller's so the request-scoped safety fields
-                # (routing.request_safety) reach the child's tool loop.
+                # submit() runs on a bare context; copy so request_safety reaches the child.
                 future = executor.submit(
-                    contextvars.copy_context().run,
-                    _invoke_task,
-                    router=router,
-                    parent_context=parent_context,
-                    runtime=runtime,
-                    task=task,
-                    identity=identities[task.ordinal],
-                    max_steps=task_iteration_limit,
-                    max_runtime_ms=effective_runtime_ms,
-                    slot_lease=lease,
-                    absolute_deadline=delegate_deadline,
-                    on_task_started=on_task_started,
+                    contextvars.copy_context().run, _invoke_task, router=router,
+                    parent_context=parent_context, runtime=runtime, task=task,
+                    identity=identities[task.ordinal], max_steps=task_iteration_limit,
+                    max_runtime_ms=effective_runtime_ms, slot_lease=lease,
+                    absolute_deadline=delegate_deadline, on_task_started=on_task_started,
                     on_task_event=on_task_event,
+                    control_record=(control_records or {}).get(task.ordinal),
                 )
                 futures[future] = task
             for future in as_completed(futures):
@@ -365,91 +334,121 @@ def _run_parallel(  # noqa: PLR0913
     return tuple(settled_by_ordinal[task.ordinal] for task in tasks), False
 
 
-def _invoke_task(  # noqa: PLR0913
-    *,
-    router: Any,
-    parent_context: Any,
-    runtime: Any,
-    task: DelegateTask,
-    identity: SubAgentIdentity,
-    max_steps: int,
-    max_runtime_ms: int,
-    slot_lease: Any | None = None,
-    absolute_deadline: float | None = None,
-    on_task_started: TaskStartedCallback | None = None,
-    on_task_event: TaskEventCallback | None = None,
-) -> ScheduledInvocation:
-    # Loaded with the first delegate task, before a slot is taken: it pulls in the
-    # helper-worktree and operation admission modules, which no turn without a delegate
-    # needs at sidecar start.
-    from sidecar.ai.routing.delegate_write import task_invoker
+def _acquire_task_slot_lease(
+    *, runtime: Any, task: DelegateTask, identity: SubAgentIdentity,
+    max_steps: int, max_runtime_ms: int,
+) -> tuple[Any | None, ScheduledInvocation | None]:
+    allocator = getattr(runtime, "sub_agent_slot_allocator", None)
+    if allocator is None:
+        return None, _unstarted_invocation(
+            task, identity, max_steps=max_steps, max_runtime_ms=max_runtime_ms,
+            error_code=CMP_TOOL_EXECUTION_FAILED,
+            error_message=SUBAGENT_RUNTIME_UNAVAILABLE_MESSAGE,
+        )
+    try:
+        return allocator.acquire(
+            parent_agent_id=identity.parent_agent_id, agent_id=identity.agent_id
+        ), None
+    except (SubAgentSlotLimitExceededError, SubAgentSlotPerParentLimitExceededError):
+        return None, _capacity_invocation(
+            task, identity, max_steps=max_steps, max_runtime_ms=max_runtime_ms
+        )
 
+def _build_task_invocation_kwargs(  # noqa: PLR0913 - mirrors invoke_sub_agent inputs.
+    *, task: DelegateTask, runtime: Any, identity: SubAgentIdentity, slot_lease: Any,
+    max_steps: int, max_runtime_ms: int, absolute_deadline: float | None, control: Any | None,
+) -> dict[str, Any]:
+    inv_kwargs: dict[str, Any] = {
+        "messages": [{"role": "user", "content": str(task.prompt or "")}],
+        "latest_user_content": str(task.prompt or ""),
+        "slot_allocator": getattr(runtime, "sub_agent_slot_allocator", None),
+        "runtime": runtime, "cancel_handle": getattr(runtime, "cancel_handle", None),
+        "tool_preferences_override": build_subagent_tool_preferences(DEFAULT_ALLOWED_TOOL_FAMILIES),
+        "iteration_budget_override": max_steps, "max_runtime_ms": max_runtime_ms,
+        "identity": identity, "slot_lease": slot_lease,
+        "report_mode": SUB_AGENT_REPORT_MODE_PLAIN_TEXT, "absolute_deadline": absolute_deadline,
+    }
+    if control is not None:
+        inv_kwargs["control_record"] = control
+    return inv_kwargs
+
+def _release_slot_lease(slot_lease: Any | None) -> None:
+    if slot_lease is not None:
+        slot_lease.release()
+
+
+def _invoke_task(  # noqa: PLR0913
+    *, router: Any, parent_context: Any, runtime: Any, task: DelegateTask,
+    identity: SubAgentIdentity, max_steps: int, max_runtime_ms: int,
+    slot_lease: Any | None = None, absolute_deadline: float | None = None,
+    on_task_started: TaskStartedCallback | None = None,
+    on_task_event: TaskEventCallback | None = None, control_record: Any | None = None,
+) -> ScheduledInvocation:
+    # Loaded on first delegate task so non-delegate turns stay off the startup import graph.
+    from sidecar.ai.routing.delegate_write import task_invoker
+    from sidecar.runtime import subagent_control_hooks as _ctrl
+
+    def _stopped(rem_ms: int) -> ScheduledInvocation:
+        return _ctrl.owner_stopped_invocation(
+            _unstarted_invocation, task, identity, max_steps=max_steps,
+            max_runtime_ms=rem_ms, record=control_record,
+        )
+
+    if _ctrl.record_stop_requested(control_record):
+        _release_slot_lease(slot_lease)
+        return _stopped(max_runtime_ms)
     if slot_lease is None:
-        allocator = getattr(runtime, "sub_agent_slot_allocator", None)
-        if allocator is None:
-            return _unstarted_invocation(
-                task, identity, max_steps=max_steps, max_runtime_ms=max_runtime_ms,
-                error_code=CMP_TOOL_EXECUTION_FAILED,
-                error_message=SUBAGENT_RUNTIME_UNAVAILABLE_MESSAGE,
-            )
-        try:
-            slot_lease = allocator.acquire(
-                parent_agent_id=identity.parent_agent_id, agent_id=identity.agent_id
-            )
-        except (SubAgentSlotLimitExceededError, SubAgentSlotPerParentLimitExceededError):
-            return _capacity_invocation(
-                task, identity, max_steps=max_steps, max_runtime_ms=max_runtime_ms
-            )
+        slot_lease, rejected = _acquire_task_slot_lease(
+            runtime=runtime, task=task, identity=identity,
+            max_steps=max_steps, max_runtime_ms=max_runtime_ms,
+        )
+        if rejected is not None:
+            return rejected
     started_at = time.monotonic()
     route = None
     try:
+        if _ctrl.record_stop_requested(control_record):
+            return _stopped(max_runtime_ms)
         route = resolve_subagent_model_route(router, parent_context, task)
+        _ctrl.bind_record_route(control_record, route)
+        if _ctrl.record_stop_requested(control_record):
+            return _stopped(max_runtime_ms)
+        inv_kwargs = _build_task_invocation_kwargs(
+            task=task, runtime=runtime, identity=identity, slot_lease=slot_lease,
+            max_steps=max_steps, max_runtime_ms=max_runtime_ms,
+            absolute_deadline=absolute_deadline, control=control_record,
+        )
         result, route = invoke_routed_task(
-            router=router,
-            parent_context=parent_context,
-            task=task, identity=identity, route=route, invoke=task_invoker(
+            router=router, parent_context=parent_context, task=task, identity=identity,
+            route=route, invoke=task_invoker(
                 router=router, parent_context=parent_context, runtime=runtime,
                 task=task, route=route, invoke=invoke_sub_agent),
             on_task_started=on_task_started, on_task_event=on_task_event,
-            invocation_kwargs={
-                "messages": [{"role": "user", "content": str(task.prompt or "")}],
-                "latest_user_content": str(task.prompt or ""),
-                "slot_allocator": getattr(runtime, "sub_agent_slot_allocator", None),
-                "runtime": runtime, "cancel_handle": getattr(runtime, "cancel_handle", None),
-                "tool_preferences_override": build_subagent_tool_preferences(
-                    DEFAULT_ALLOWED_TOOL_FAMILIES),
-                "iteration_budget_override": max_steps, "max_runtime_ms": max_runtime_ms,
-                "identity": identity, "slot_lease": slot_lease,
-                "report_mode": SUB_AGENT_REPORT_MODE_PLAIN_TEXT,
-                "absolute_deadline": absolute_deadline,
-            },
+            invocation_kwargs=inv_kwargs,
         )
     except ToolExecutionFailure as error:
-        return _unstarted_invocation(
+        unstarted = _unstarted_invocation(
             task, identity, max_steps=max_steps, max_runtime_ms=max_runtime_ms,
             error_code=error.code, error_message=error.message,
             completion_reason="rejected" if route is None else None,
         )
+        _ctrl.settle_unstarted_control(control_record, unstarted.result)
+        return unstarted
     except TerminalChatStateError as error:
         if error.status != TURN_STATE_CANCELLED:
             raise
-        result = subagent_failure_result(
-            identity, message="Sub-agent cancelled by parent.", completion_reason="cancelled",
-        )
+        result = _ctrl.cancelled_child_result(error, control_record, runtime, identity)
     except Exception:  # noqa: BLE001 - settle one started child without leaking provider data.
         result = subagent_failure_result(identity)
     finally:
-        slot_lease.release()
+        _release_slot_lease(slot_lease)
+    result = _ctrl.settle_controlled_result(
+        control_record, result, identity, parent_cancelled=_ctrl.is_parent_cancelled(runtime),
+    )
     return ScheduledInvocation(
-        task=task,
-        identity=identity,
-        result=result,
-        elapsed_ms=_elapsed_ms(started_at),
-        max_steps=max_steps,
-        max_runtime_ms=max_runtime_ms,
-        started=True,
-        provider=route.provider if route else None,
-        model=route.model if route else None,
+        task=task, identity=identity, result=result, elapsed_ms=_elapsed_ms(started_at),
+        max_steps=max_steps, max_runtime_ms=max_runtime_ms, started=True,
+        provider=route.provider if route else None, model=route.model if route else None,
         reasoning_effort=route.reasoning_effort if route else None,
     )
 
@@ -505,6 +504,17 @@ def _cancelled_invocation(
         error_code=CMP_TOOL_EXECUTION_FAILED,
         error_message=message or "Sub-agent cancelled by parent.",
         completion_reason="cancelled",
+    )
+
+
+def _owner_stopped_invocation(
+    task: DelegateTask, identity: SubAgentIdentity, *, max_steps: int, max_runtime_ms: int,
+    record: Any = None,
+) -> ScheduledInvocation:
+    from sidecar.runtime.subagent_control_hooks import owner_stopped_invocation
+    return owner_stopped_invocation(
+        _unstarted_invocation, task, identity, max_steps=max_steps,
+        max_runtime_ms=max_runtime_ms, record=record,
     )
 
 

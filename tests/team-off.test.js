@@ -367,7 +367,7 @@ test('E50 the check opens no file, a check that cannot tell says yes, and once y
   const touched = spyFs(t, dir);
   assert.equal(probe.hasTeamData(dir), false);
   assert.deepEqual(touched.filter(([name]) => ['openSync', 'readFileSync', 'open', 'readFile'].includes(name)), [], 'no file is opened');
-  for (const name of ['readdirSync', 'statSync']) {
+  for (const name of ['readdirSync', 'lstatSync']) {
     const original = fs[name];
     fs[name] = () => { const error = new Error('denied'); error.code = 'EACCES'; throw error; };
     try { assert.equal(probe.hasTeamData(dir), true, `${name} that throws EACCES`); } finally { fs[name] = original; }

@@ -34,6 +34,7 @@
     activity: `${SVG_OPEN}<path d="M2 8.5h3l1.5-4 3 7 1.5-3H14"/></svg>`,
     project: `${SVG_OPEN}<path d="M2 4.5h4l1.5 1.5H14v6.5H2z"/></svg>`,
     runs: `${SVG_OPEN}<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>`,
+    helpers: `${SVG_OPEN}<circle cx="5.5" cy="5.5" r="2"/><circle cx="11.5" cy="6.5" r="1.8"/><path d="M2 13.5v-1.2a3.5 3.5 0 0 1 7 0v1.2M9.5 13.5v-1a2.7 2.7 0 0 1 4.5-2"/></svg>`,
     close: `${SVG_OPEN}<path d="M4 4l8 8M12 4l-8 8"/></svg>`,
     customize: `${SVG_OPEN}<path d="M3 4.5h10M3 8h10M3 11.5h10"/><circle cx="6" cy="4.5" r="1.3"/><circle cx="10.5" cy="8" r="1.3"/><circle cx="5" cy="11.5" r="1.3"/></svg>`,
     wide: `${SVG_OPEN}<path d="M5.5 5L2.5 8l3 3M10.5 5l3 3-3 3M2.5 8h11"/></svg>`,
@@ -55,6 +56,7 @@
       'live-view': () => jt('chat.workbench.view.liveView', 'Live'),
       terminal: () => jt('chat.workbench.view.terminal', 'Terminal'),
       runs: () => jt('chat.workbench.view.runs', 'Runs'),
+      helpers: () => jt('chat.workbench.view.helpers', 'Helpers'),
       activity: () => jt('chat.workbench.view.activity', 'Activity'),
     };
   }

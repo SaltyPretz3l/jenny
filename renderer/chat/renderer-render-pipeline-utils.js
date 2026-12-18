@@ -581,6 +581,7 @@
         syncPatchedArticlePrediction,
         renderThreadTree,
         renderThreadNode,
+        isNodeExpanded: (node, sid, forced) => !shouldShowThreadToggle(node) || isThreadBranchOpen(node, sid, forced),
         updateThreadRailExtents,
         measureThreadRailExtentsNow,
         scheduleRailResizeUpdate,

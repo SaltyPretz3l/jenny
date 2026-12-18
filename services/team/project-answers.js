@@ -355,6 +355,8 @@ const ANSWERS = Object.freeze({
   'team.project.message.edit': { message_id: boundedText(256), revision },
   'team.project.message.delete': { message_id: boundedText(256), revision },
   'team.project.message.react': { message_id: boundedText(256), revision },
+  'team.project.message.ask_jenny': { revision, turn_id: optional(wordId), queued: optional(flag), queue_id: optional(QUEUE_ID),
+    position: optional(positive), removed: optional(flag) },
   'team.project.typing': {},
   'team.project.queue.edit': { queue_id: QUEUE_ID, size: count, revision },
   'team.project.queue.remove': { queue_id: QUEUE_ID, size: count, revision },

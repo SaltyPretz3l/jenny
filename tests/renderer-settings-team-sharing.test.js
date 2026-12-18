@@ -60,14 +60,14 @@ test('turning it on the first time shows the sharer notice; Start sharing confir
   h.click('#teamShareGpu');
   await flush();
   assert.deepEqual(h.sent('shareSet').map((c) => c.payload), [{ team_id: OTHER, on: true, confirmed: false }]);
-  const confirm = h.q('.team-set-confirm');
-  assert.equal(text(confirm.querySelector('p')), SHARER_NOTICE);
-  assert.deepEqual(buttons(confirm), ['Start sharing', 'Cancel']);
-  assert.equal(h.q('#teamShareGpu').getAttribute('aria-checked'), 'true', 'the switch reads on while asking');
-  h.click('[data-team-action="share-start"]');
+  const confirm = h.modal('[role="dialog"]');
+  assert.equal(text(confirm.querySelector('.inv-step-modal-summary')), SHARER_NOTICE);
+  assert.deepEqual(buttons(confirm), ['Cancel', 'Start sharing']);
+  assert.equal(h.q('#teamShareGpu').getAttribute('aria-checked'), 'false', 'switch keeps saved off state while asking');
+  h.modal('[data-step-modal-action="share-start"]').click();
   await flush();
   assert.deepEqual(h.sent('shareSet').map((c) => c.payload).at(-1), { team_id: OTHER, on: true, confirmed: true });
-  assert.equal(h.q('.team-set-confirm'), null);
+  assert.equal(h.modal(), null);
   assert.equal(h.window.document.activeElement, h.q('#teamShareGpu'));
 });
 
@@ -76,9 +76,9 @@ test('Cancel closes the notice without sharing and gives the focus back to the s
   await flush();
   h.click('#teamShareGpu');
   await flush();
-  h.click('[data-team-action="share-cancel"]');
+  h.modal('[data-step-modal-action="cancel"]').click();
   await flush();
-  assert.equal(h.q('.team-set-confirm'), null);
+  assert.equal(h.modal(), null);
   assert.equal(h.sent('shareSet').length, 1, 'Cancel sends nothing');
   assert.equal(h.q('#teamShareGpu').getAttribute('aria-checked'), 'false');
   assert.equal(h.window.document.activeElement, h.q('#teamShareGpu'));
@@ -209,14 +209,14 @@ test('switching off mid-request asks once with three buttons; idle switches off 
   await push(h, { teams: [member()], sharing: sharing('serving', { serving_since: Date.now() }), pools: {} });
   h.click('#teamShareGpu');
   await flush();
-  const confirm = h.q('.team-set-confirm');
-  assert.equal(text(confirm.querySelector('p')), OFF_QUESTION);
-  assert.deepEqual(buttons(confirm), ['Stop after it', 'Stop now', 'Cancel']);
-  assert.match(confirm.querySelector('[data-team-action="share-after"]').className, /primary/);
-  assert.match(confirm.querySelector('[data-team-action="share-stop"]').className, /danger/);
-  assert.deepEqual(buttons(h.q('.team-share-state')), [], 'Pause and Stop now step aside while asking');
+  const confirm = h.modal('[role="dialog"]');
+  assert.equal(text(confirm.querySelector('.inv-step-modal-summary')), OFF_QUESTION);
+  assert.deepEqual(buttons(confirm), ['Cancel', 'Stop now', 'Stop after it']);
+  assert.match(confirm.querySelector('[data-step-modal-action="share-after"]').className, /primary/);
+  assert.match(confirm.querySelector('[data-step-modal-action="share-stop"]').className, /danger/);
+  assert.deepEqual(buttons(h.q('.team-share-state')), ['Pause', 'Stop now'], 'Pause and Stop now stay mounted while asking');
   assert.equal(h.sent('shareSet').length, 0, 'asking sends nothing');
-  h.click('[data-team-action="share-after"]');
+  h.modal('[data-step-modal-action="share-after"]').click();
   await flush();
   assert.deepEqual(h.sent('shareSet').map((c) => c.payload), [{ team_id: OTHER, on: false }]);
   assert.equal(h.window.document.activeElement, h.q('#teamShareGpu'));
@@ -224,14 +224,14 @@ test('switching off mid-request asks once with three buttons; idle switches off 
   await push(h, { teams: [member()], sharing: sharing('serving', { serving_since: Date.now() }), pools: {} });
   h.click('#teamShareGpu');
   await flush();
-  h.click('[data-team-action="share-stop"]');
+  h.modal('[data-step-modal-action="share-stop"]').click();
   await flush();
   assert.deepEqual(h.sent('shareStop').map((c) => c.payload), [{ team_id: OTHER }]);
 
   await push(h, { teams: [member()], sharing: sharing('idle'), pools: {} });
   h.click('#teamShareGpu');
   await flush();
-  assert.equal(h.q('.team-set-confirm'), null, 'idle does not ask');
+  assert.equal(h.modal(), null, 'idle does not ask');
   assert.deepEqual(h.sent('shareSet').map((c) => c.payload).at(-1), { team_id: OTHER, on: false });
 });
 

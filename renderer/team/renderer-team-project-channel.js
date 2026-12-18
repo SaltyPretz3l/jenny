@@ -139,49 +139,84 @@
     }
     // What the first waiting approval asks, in the host's own summary ("Write README.md"), else its tool.
     const waitsFor = () => { const a = pending()[0]; return a ? column.clean(String(a.summary || '').replace(/[.\s]+$/, ''), 120) || tl.toolWhat(a.tool_name) : ''; };
-    const stepsOpen = (item, v) => (s.steps.has(item.id) ? s.steps.get(item.id) === true : item === v.live && item.status === 'running');
+    const stepsOpen = (item) => s.steps.get(item.id) === true;
     const domId = (kind, id) => (o.idPrefix || '') + kind + String(id).replace(/[^\w-]/g, '_');
+    const hasRunningTool = (item, v) => {
+      const stream = item === v.live ? s.stream : null;
+      return Boolean(stream && !stream.ended && Array.isArray(stream.tools) && stream.tools.some((t) => t && t.state === 'running'));
+    };
 
-    // Row 221 D2 C, top to bottom: the heading of her steps (or a finished turn's words) with "Details", the step lines,
-    // then the one line of a turn that runs, waits, failed or was stopped (its Stop and Send again on it), and the reason.
-    function workLine(item, { st, model, notes, open, pane, canStop, canRetry, waits, gpu, keep }) {
+    // Chronological turn assembly (D1 A, D2 A, D3 B): `before` holds pre-tool lead-in (while working before final text)
+    // and the work block above the answer; `after` holds the quiet Writing/Waiting/End status line, reason, compaction,
+    // unattached receipts, and pending cards below the answer.
+    function workParts(item, { st, model, notes, open, pane, canStop, canRetry, waits, gpu, keep, leadInHtml, leadInCount, hasFinal, runningTools }) {
       const details = steps.detailsHtml({ turnId: item.id, pane, popId: (o.idPrefix || '') + 'teamTurnPop' });
-      const work = steps.workHtml(model, { turnId: item.id, open, notes, bodyId: domId('teamSteps-', item.id), keep });
-      const settled = st.state === 'done';
-      const top = work.html || settled ? tl.turnLineHtml({ head: work.html, label: st.label, tail: details }) : '';
       const label = gpu || (waits ? jt('team.turn.tool', '{tool} · {subject}', { tool: st.label, subject: waits }) : st.label);
-      const status = settled ? '' : steps.liveLineHtml({ state: st.state, label, elapsed: st.elapsed, canStop, command: Boolean(st.exec), out: st.exec ? exec.lastLine(st.exec.callId) : '',
-        tail: (top ? '' : details) + (canRetry ? tl.sendAgainHtml(item.id) : '') });
-      return top + work.body + status + tl.reasonHtml(st.reason);
+      const out = st.exec ? exec.lastLine(st.exec.callId) : '';
+      const isToolWorking = model.count > 0 && st.state === 'live' && (runningTools || !hasFinal);
+      const isWriting = st.state === 'live' && !isToolWorking && hasFinal;
+      if (model.count > 0) {
+        const showLeadBefore = Boolean(leadInHtml && !hasFinal);
+        const tuckLead = Boolean(leadInHtml && hasFinal);
+        const work = steps.workHtml(model, { turnId: item.id, open, notes, bodyId: domId('teamSteps-', item.id), keep,
+          leadInHtml: tuckLead ? leadInHtml : '', leadInCount: tuckLead ? leadInCount : 0, liveLabel: isToolWorking ? label : '' });
+        const headLine = isToolWorking
+          ? steps.liveWorkLineHtml({ head: work.html, elapsed: st.elapsed, canStop, tail: details, command: Boolean(st.exec), out })
+          : tl.turnLineHtml({ head: work.html, label: st.label, tail: details });
+        const before = (showLeadBefore ? '<div class="team-msg__lead-in team-msg__lead-in--before chat-bubble-markdown" dir="auto">' + leadInHtml + '</div>' : '')
+          + '<div class="team-work-block team-work-block--above">' + headLine + work.body + '</div>';
+        const status = st.state === 'done' || isToolWorking ? ''
+          : steps.liveLineHtml({ state: st.state, label, elapsed: st.elapsed, canStop, command: Boolean(st.exec), out: '',
+            tail: canRetry ? tl.sendAgainHtml(item.id) : '', className: isWriting ? 'team-live-line--writing' : '' });
+        return { before, after: status + tl.reasonHtml(st.reason) };
+      }
+      const settled = st.state === 'done';
+      const after = settled
+        ? tl.turnLineHtml({ head: '', label: st.label, tail: details })
+        : steps.liveLineHtml({ state: st.state, label, elapsed: st.elapsed, canStop, command: Boolean(st.exec), out,
+          tail: details + (canRetry ? tl.sendAgainHtml(item.id) : ''), className: isWriting ? 'team-live-line--writing' : '' }) + tl.reasonHtml(st.reason);
+      return { before: '', after };
     }
-    function leadOf(item, v) {
-      if (item.kind !== 'turn') return '';
+    function turnSlots(item, v, speech, includeAfter = true) {
+      if (item.kind !== 'turn') return { before: '', after: '' };
       const prompter = item.prompt && item.prompt.author ? item.prompt.author.member_id : '';
       const st = chipOf(item, v);
       const pane = s.popTurn === item.id;
       const model = stepsOf(item, v);
       const notes = model.count ? notesOf(item) : NO_NOTES;
-      const open = model.count > 0 && stepsOpen(item, v);
+      const open = model.count > 0 && stepsOpen(item);
       const canStop = item.status === 'running' && o.canStop() && Boolean(o.streamId());
-      const canRetry = item.status === 'failed' && prompter === o.me() && o.mayWrite() && Boolean(item.prompt.content);
+      const canRetry = item.status === 'failed' && prompter === o.me() && o.mayWrite() && Boolean(item.prompt && item.prompt.content);
       // Row 223: a running turn that waits for a shared GPU says where, in that line.
       const gpu = item === v.live && item.status === 'running' && st.state !== 'asks' && o.gpuWait ? o.gpuWait() : '';
       const compacted = Math.max(item.compactions || 0, item === v.live && s.stream ? s.stream.compacted || 0 : 0);
       const waits = item === v.live && st.state === 'asks' && pending().length ? waitsFor() : '';
-      const sig = [st.state, st.label, st.elapsed, pane, open, canStop, canRetry, st.reason || '', compacted, waits, gpu, st.exec ? st.exec.callId + '\u0001' + exec.lastLine(st.exec.callId) : ''].join('\u0000');
+      const hasFinal = speech ? Boolean(speech.finalText) : Boolean(item.finalText || (item === v.live && s.stream && s.stream.text && !hasRunningTool(item, v)));
+      const runningTools = hasRunningTool(item, v);
+      const leadInHtml = speech && speech.leadInHtml ? speech.leadInHtml : '';
+      const leadInCount = speech && speech.leadInCount ? speech.leadInCount : 0;
+      const tucked = hasFinal ? leadInHtml : '';
+      const sig = [st.state, st.label, st.elapsed, pane, open, canStop, canRetry, st.reason || '', compacted, waits, gpu,
+        hasFinal ? 1 : 0, runningTools ? 1 : 0, leadInHtml, leadInCount, st.exec ? st.exec.callId + '\u0001' + exec.lastLine(st.exec.callId) : ''].join('\u0000');
       const hit = leads.get(item.id);
       const same = Boolean(hit) && hit.sig === sig && hit.model === model && hit.notes === notes;
-      const keep = hit && hit.model === model && hit.notes === notes && hit.open === open ? hit.keep : (stepVer += 1);
-      const line = same ? hit.html : workLine(item, { st, model, notes, open, pane, canStop, canRetry, waits, gpu, keep }) + tl.compactionLinesHtml(compacted);
-      if (!same) leads.set(item.id, { sig, model, notes, open, keep, html: line });
-      // Row 221 C3, the order things happened: her work, then what has no step to stand on (item 11,
-      // renderer-team-project-actions.js `under`: an answered question, an answer whose step is not drawn), then what the
-      // running turn waits on. The rows draw all of it under her words.
+      const keep = hit && hit.model === model && hit.notes === notes && hit.open === open && hit.tucked === tucked ? hit.keep : (stepVer += 1);
+      const built = same ? { before: hit.before, after: hit.after }
+        : (() => {
+          const w = workParts(item, { st, model, notes, open, pane, canStop, canRetry, waits, gpu, keep, leadInHtml, leadInCount, hasFinal, runningTools });
+          return { before: w.before, after: w.after + tl.compactionLinesHtml(compacted) };
+        })();
+      if (!same) leads.set(item.id, { sig, model, notes, open, keep, tucked, before: built.before, after: built.after });
+      if (!includeAfter) return { before: built.before, after: '' };
       const noted = notes.size ? new Set(model.rows.map((row) => row.id).filter((id) => notes.has(id))) : null;
-      return line + (o.under ? o.under(item, noted) : '') + (item === v.live ? cardsHtml() : '');
+      return { before: built.before, after: built.after + (o.under ? o.under(item, noted) : '') + (item === v.live ? cardsHtml() : '') };
     }
+    const beforeOf = (item, v, speech) => turnSlots(item, v, speech, false).before;
+    const afterOf = (item, v, speech) => turnSlots(item, v, speech).after;
+    const leadOf = (item, v, speech) => { const p = turnSlots(item, v, speech); return p.before + p.after; };
     // The running turn's words: what it has saved, then what streams (a turn that worked between two answers keeps the first).
     const liveBody = (item) => (s.stream && s.stream.text && item.id === s.liveTurn ? tl.liveWords(item.text, o.liveText(), item.messages) : null);
+    const liveStreamKey = (item) => (o.liveStreamKey && item.id === s.liveTurn ? o.liveStreamKey(item) : '');
     const lastOf = (v) => v.items[v.items.length - 1];
 
     // A row's time as the rows draw it (a turn's first message, else its start).
@@ -210,12 +245,13 @@
       else if (!s.snapshot) logMemo.html = '';
       else if (!v.items.length && !v.live && !o.history.more() && !s.stream && !pending().length && !o.asking().length) {
         logMemo.html = s.closed ? '' : tl.heroHtml({ projectName: o.projectName(), canWrite: o.role() !== 'reader' });
-      } else logMemo.html = top + o.rows.html(withNotes(v.items, notes), { leadOf: (i) => leadOf(i, v), footOf: plan.footHtml });
+      } else logMemo.html = top + o.rows.html(withNotes(v.items, notes), { beforeOf: (i, sp) => beforeOf(i, v, sp), afterOf: (i, sp) => afterOf(i, v, sp), leadOf: (i, sp) => leadOf(i, v, sp), footOf: plan.footHtml });
       return logMemo.html;
     }
     function liveHtml(v) {
       if (s.error || !s.snapshot) return '';
-      const row = v.live ? o.rows.html([v.live], { leadOf: (i) => leadOf(i, v), footOf: plan.footHtml, bodyOf: liveBody, after: lastOf(v) }) : cardsHtml();
+      const row = v.live ? o.rows.html([v.live], { beforeOf: (i, sp) => beforeOf(i, v, sp), afterOf: (i, sp) => afterOf(i, v, sp), leadOf: (i, sp) => leadOf(i, v, sp),
+        footOf: plan.footHtml, bodyOf: liveBody, toolsRunningOf: (i) => hasRunningTool(i, v), streamKeyOf: liveStreamKey, after: lastOf(v) }) : cardsHtml();
       const receipts = o.approvals.receiptsHtml(o.placed);
       return row + o.approvals.rowsHtml() + (receipts ? '<div class="team-conv__receipts">' + receipts + '</div>' : '') + parts.noteLine(s.closed);
     }

@@ -62,7 +62,10 @@ test('time, dot, unread dot, chevron, count chip and menu are absolutely placed 
   // The dot column sits just past a time slot sized in caption widths, so it scales with the text size,
   // and the time is clipped to that slot: a long localized date never runs under the dot.
   assert.equal(declared('.session-row', '--session-row-time-slot'), 'calc(var(--font-size-caption) * 4.6)');
-  assert.equal(declared('.session-row', '--session-row-dot-col-end'), 'calc(var(--space-5) + var(--session-row-time-slot) + var(--space-3))');
+  assert.equal(
+    declared('.session-row', '--session-row-dot-col-end'),
+    'max(calc(var(--space-5) + var(--session-row-time-slot) + var(--space-3)), calc(var(--space-2) + 64px + var(--space-3)))'
+  );
   assert.equal(declared('.session-row__time', 'max-inline-size'), 'var(--session-row-time-slot)');
   assert.equal(declared('.session-row__time', 'text-overflow'), 'ellipsis');
 });
@@ -177,11 +180,15 @@ test('hover and focus swap the time for the controls with opacity only, on every
   }
 
   // The swap rules, checked as declarations because jsdom does not evaluate :hover.
-  const swap = css.rulesMatching((rule) => /:is\(:hover, :focus-within\)/.test(rule.selector) && /session-row__(?:time|menu|chevron)/.test(rule.selector));
+  const swap = css.rulesMatching((rule) => /:is\(:hover, :focus-within/.test(rule.selector) && /session-row__(?:time|menu|chevron)/.test(rule.selector));
   const timeHide = swap.find(rule => /session-row__time/.test(rule.selector));
   const controlsShow = swap.find(rule => /session-row__menu/.test(rule.selector));
   assert.ok(timeHide && hasDecl(timeHide, 'opacity', /^0$/), 'hover hides the time');
-  assert.equal(timeHide.selector, '.session-row:is(:hover, :focus-within) .session-row__time', 'selection never changes the swap');
+  assert.equal(
+    timeHide.selector,
+    '.session-row:is(:hover, :focus-within, :has(.session-row__menu[aria-expanded="true"])) .session-row__time',
+    'selection never changes the swap'
+  );
   assert.ok(controlsShow && hasDecl(controlsShow, 'opacity', /^1$/) && /session-row__chevron/.test(controlsShow.selector), 'hover shows the chevron and menu');
 });
 

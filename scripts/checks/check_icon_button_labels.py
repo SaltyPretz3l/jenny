@@ -109,8 +109,6 @@ def strip_interpolations(content: str) -> tuple[str, list[str]]:
 
 
 def is_icon_only(content: str) -> bool:
-    if re.search(r"<selectedcontent\b", content, flags=re.IGNORECASE):
-        return False
     content, expressions = strip_interpolations(content)
     content = re.sub(r"<!--.*?-->", "", content, flags=re.DOTALL)
     content = re.sub(r"<svg\b[^>]*>.*?</svg\s*>", "", content, flags=re.IGNORECASE | re.DOTALL)
@@ -145,6 +143,10 @@ def collect_occurrences() -> tuple[dict[str, list[str]], int]:
         candidates: list[tuple[int, list[str], str]] = []
         for match in BUTTON_RE.finditer(source):
             checked += 1
+            if (relative == "renderer/inventory/select-field.js"
+                    and match.group() == '<button class="inv-select-field-trigger">'
+                    '<selectedcontent></selectedcontent></button>'):
+                continue
             if is_icon_only(match["content"]):
                 attrs = {attr[1].lower() for attr in ATTRIBUTE_RE.finditer(match["attrs"])}
                 # The inventory tooltip (data-tooltip) replaces the native title.

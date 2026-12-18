@@ -243,11 +243,12 @@
     return { text: parts.join('') + ' ' + fresher, html: escapeHtml(parts.join('')) + ' ' + words };
   }
 
-  // The row's inner markup. `row` is { message, first, body, after, files, edit, foot, acts, inThread, fresh }: `files` (slice 2c,
-  // renderer-team-files.js) goes between the text and the foot, never for a deleted message; `edit` replaces the
-  // text while the message is edited; `foot` (outbox words, the delete confirm) and `acts` (the action row) are
-  // trusted markup. A root shown inside its own thread (`inThread`) has no replies button; `fresh` is its followed
-  // thread's unseen replies (E59).
+  // The row's inner markup. `row` is { message, first, before, body, after, files, edit, foot, acts, inThread, fresh }: `before`
+  // (trusted markup, optional) sits right after the meta header and before `body` (Team Project Chat puts Jenny's work block
+  // and pre-tool lead-in there; channels/teammates pass none); `files` (slice 2c, renderer-team-files.js) goes between the text
+  // and the foot, never for a deleted message; `edit` replaces the text while the message is edited; `foot` (outbox words, the
+  // delete confirm) and `acts` (the action row) are trusted markup. A root shown inside its own thread (`inThread`) has no
+  // replies button; `fresh` is its followed thread's unseen replies (E59).
   function rowInnerHtml(row, ctx) {
     const message = row.message;
     const author = ctx.author(message.author);
@@ -281,9 +282,9 @@
         title: words.text, trustedHtml: words.html });
     }
     foot += (row.facts || '') + (row.foot || '');
-    // `after` (rows 171 and 221 C3, trusted markup): a line under the text, as Jenny's line in a Team project
-    // conversation. The channel passes none.
-    return gutter + '<div class="team-msg__body">' + (row.first ? metaHtml(author, message, row.author) : '') + body + (row.after || '')
+    // `before` / `after` (trusted markup): Jenny's work block above and live status/cards below in a Team project
+    // conversation. Channels and teammates pass no `before`.
+    return gutter + '<div class="team-msg__body">' + (row.first ? metaHtml(author, message, row.author) : '') + (row.before || '') + body + (row.after || '')
       + (!message.deleted && ctx.teamId && refsApi() ? refsApi().sentHtml(ctx.teamId, message) : '') + (row.files && !message.deleted ? row.files : '')
       + (foot ? '<div class="team-msg__foot">' + foot + '</div>' : '') + '</div>' + (row.acts || '');
   }

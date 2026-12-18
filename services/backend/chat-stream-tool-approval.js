@@ -35,7 +35,7 @@ const { MID_TOOL_CONSENT_TOOLS } = require('../tools/mid-tool-consent');
 const {
   EXACT_APPROVAL_FIELDS, buildExactApprovalPresentation, commandAlwaysAllowScope, exactInputStillShown,
 } = require('./chat-stream-exact-approval');
-const { hideSensitiveWriteInput } = require('../tools/sensitive-write-input');
+const { buildSensitiveWriteMeta, hideSensitiveWriteInput } = require('../tools/sensitive-write-input');
 const { getTrustedExecutionBinding } = require('./session-execution-authority');
 const APPROVAL_TIMEOUT_MS = 10 * 60 * 1000;
 const UNATTENDED_PAUSE_APPROVAL_TIMEOUT_MS = 4 * 60 * 60 * 1000;
@@ -160,7 +160,8 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
   // Row 214 Q7: a write of a credential file (a link to one inside the project included) shows and stores no contents.
   const sensitiveOptions = { rootPath: getTrustedExecutionBinding(executionAuthority)?.authority?.root_path || null };
   const exactApproval = buildExactApprovalPresentation(toolName, input, sensitiveOptions);
-  const persistedInputSnapshot = buildPersistedToolInputSnapshot(exactApproval?.sensitive ? hideSensitiveWriteInput(input) : input);
+  const sensitiveWrite = buildSensitiveWriteMeta(input, exactApproval, visibleInputDigest);
+  const persistedInputSnapshot = buildPersistedToolInputSnapshot(exactApproval?.sensitive ? hideSensitiveWriteInput(input) : input, sensitiveOptions);
   const exactApprovalSha256 = exactApproval?.sha256 || '';
   // D10: read once for every request of the stream, so a request that is not the next call of an allowed round
   // ends that round. The answer is used only after every refusal below has had its say.
@@ -253,6 +254,7 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
     status: 'pending_approval',
     approvalState: 'pending',
     streamId,
+    sensitiveWrite,
   });
   if (existingToolUseId) {
     service.sessionStore.updateMessage(sessionId, existingToolUseId, { tool_call: pendingToolCall });
@@ -418,7 +420,7 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
           tool_call: buildToolCallPayload({
             callId, approvalId, policyDecisionId, reason, policyScope, policyConsequence, oneOffOnly, toolName, input,
             inputSnapshot: persistedInputSnapshot, summary,
-            status: resolvedState, approvalState: resolvedState, streamId,
+            status: resolvedState, approvalState: resolvedState, streamId, sensitiveWrite,
           }),
         });
         service.emit('chat-stream', {
@@ -573,7 +575,8 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
         const waiter = service.pendingToolApprovals.get(approvalId);
         const ownCard = hasCardStep(toolName) || Object.keys(messageFields).length > 0 || Object.keys(stopFields).length > 0;
         if (waiter?.resolve === finish && cardMayPark(service, {
-          sessionId, toolName, input, storedInput: persistedInputSnapshot.input, requireExactRef: waiter.requireExactRef, ownCard })) {
+          sessionId, toolName, input, storedInput: persistedInputSnapshot.input, requireExactRef: waiter.requireExactRef,
+          ownCard, sensitiveWrite: Boolean(sensitiveWrite) })) {
           waiter.park = { decisionId: String(params.runtime_decision.decision_id || ''),
             visibleInputSha256: visibleInputDigest(input), preview: summary };
           waiter.parkNow = trigger => parkOr(trigger, () => {});

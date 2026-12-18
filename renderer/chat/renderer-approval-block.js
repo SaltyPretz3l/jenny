@@ -456,7 +456,8 @@
     const alwaysAllowMarkup = alwaysWithheld ? ''
       : actionBtn({
         id: 'approve',
-        plain: true,
+        variant: 'secondary',
+        size: 'sm',
         className: 'tool-approve-btn tool-approve-always-btn',
         title: alwaysTitle,
         ariaLabel: alwaysAria,
@@ -469,7 +470,7 @@
     // Row 87 C1: a Jenny-chat message to a chat it started offers a standing rule; the backend made the offer.
     const rememberButton = sessionMessage && source.rememberOffer === 'linked_children' ? resolveActionButton() : null;
     const rememberMarkup = rememberButton ? rememberButton({
-      id: 'approve', plain: true, className: 'tool-approve-btn tool-approve-always-btn',
+      id: 'approve', variant: 'secondary', size: 'sm', className: 'tool-approve-btn tool-approve-always-btn',
       label: jt('approval.block.rememberLinked', 'Always allow for chats Jenny started'),
       dataset: { 'approval-scope': 'once', 'approval-remember': 'linked_children', 'tool-call-id': toolCallId, 'call-id': toolCallId,
         ...(approvalId ? { 'approval-id': approvalId } : {}) },
@@ -479,7 +480,7 @@
     const roundTotal = round ? round.length + 1 : 0;
     const roundButton = round ? resolveActionButton() : null;
     const roundMarkup = roundButton ? roundButton({
-      id: 'approve', plain: true, className: 'tool-approve-btn',
+      id: 'approve', variant: 'primary', size: 'sm', className: 'tool-approve-btn',
       label: jt('approval.block.allowRound', 'Allow all {count}', { count: roundTotal }),
       title: jt('approval.block.allowRoundTitle', 'Allow this one and every one listed above'),
       ariaLabel: jt('approval.block.allowRoundAriaLabel', 'Allow all {count} {tool} calls', { count: roundTotal, tool: displayToolName }),
@@ -510,14 +511,14 @@
     const parkedNote = cardState === 'parked' ? parkedNoteText({ askedAt: source.parkedAskedAt, expiresAt: source.parkedExpiresAt, origin: source.parkedOrigin }, source.now) : '';
     const parkedActionsMarkup = cardState !== 'parked' ? '' : `<div class="tool-approval-actions">`
       + (parkedButton && parkedId && !withholdsAllow ? parkedButton({
-        id: 'approve-parked', plain: true, className: 'tool-approve-btn', disabled: parkedAnswered,
+        id: 'approve-parked', variant: 'primary', size: 'sm', className: 'tool-approve-btn', disabled: parkedAnswered,
         label: jt('approval.block.allowOnce', 'Allow once'),
         title: jt('approval.block.waitingAllowTitle', 'Allow this tool call. The turn carries on from here.'),
         ariaLabel: jt('approval.block.allowOnceAriaLabel', 'Allow {tool} once', { tool: displayToolName }),
         dataset: { 'parked-id': parkedId },
       }) : '')
       + (parkedButton && parkedId ? parkedButton({
-        id: 'deny-parked', plain: true, className: 'tool-deny-btn', disabled: parkedAnswered,
+        id: 'deny-parked', variant: 'secondary', size: 'sm', className: 'tool-deny-btn', disabled: parkedAnswered,
         label: jt('approval.block.deny', 'Deny'),
         title: jt('approval.block.waitingDenyTitle', 'Deny this tool call. The turn ends.'),
         ariaLabel: jt('approval.block.denyAriaLabel', 'Deny {tool}', { tool: displayToolName }),
@@ -530,7 +531,8 @@
       + roundMarkup
       + (withholdsAllow ? '' : actionBtn({
         id: 'approve',
-        plain: true,
+        variant: roundMarkup ? 'secondary' : 'primary',
+        size: 'sm',
         className: `tool-approve-btn${roundMarkup ? ' tool-approve-btn--quiet' : ''}`,
         title: ownCopy?.allow || jt('approval.block.allowTitle', 'Allow this tool call'),
         ariaLabel: ownCopy?.allow || jt('approval.block.allowOnceAriaLabel', 'Allow {tool} once', { tool: displayToolName }),
@@ -540,7 +542,8 @@
       + alwaysAllowMarkup + rememberMarkup
       + actionBtn({
         id: 'deny',
-        plain: true,
+        variant: 'secondary',
+        size: 'sm',
         className: 'tool-deny-btn',
         title: jt('approval.block.denyTitle', 'Deny this tool call'),
         ariaLabel: jt('approval.block.denyAriaLabel', 'Deny {tool}', { tool: displayToolName }),

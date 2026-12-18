@@ -28,8 +28,12 @@ from sidecar.ai.tools.builtins.git_process import (
 )
 from sidecar.ai.tools.builtins.git_tool_args import (
     build_git_log_arguments,
+    filter_sensitive_untracked_names,
     parse_line_window,
     parse_max_count,
+    redact_sensitive_git_patch,
+    refuse_sensitive_git_path,
+    refuse_sensitive_git_ref_path,
 )
 from sidecar.ai.tools.builtins.git_tool_args import (
     extract_boolean as _extract_boolean,
@@ -626,6 +630,9 @@ def _no_changes_text(cwd: Path, workspace: WorkspaceGuard, path_filter: str | No
     ]
     if listing.incomplete and names:
         names.pop()  # the capture cut the last name short
+    names = filter_sensitive_untracked_names(
+        names, cwd=cwd, workspace_root=workspace.require_root().resolve()
+    )
     if not names:
         return "(no changes found)"
     shown = ", ".join(names[:_UNTRACKED_NAMES_SHOWN])
@@ -642,17 +649,26 @@ def git_diff_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> st
     ref = _extract_git_ref(arguments, "ref")
     raw_path_filter = _extract_optional_string(arguments, "path")
     cwd = _resolve_cwd(arguments, workspace)
+    workspace_root = workspace.require_root().resolve()
+    repo_root = _find_git_root(cwd, workspace_root)
     path_filter = None
     if raw_path_filter is not None:
         path_filter = _resolve_git_path_filter(raw_path_filter, cwd=cwd, workspace=workspace)
+        refuse_sensitive_git_path(
+            path_filter, base=cwd, workspace_root=workspace_root, requested=raw_path_filter
+        )
 
     patch = _run_git_output(
         _build_git_diff_arguments(staged=staged, ref=ref, path_filter=path_filter),
         cwd=cwd, workspace=workspace,
     )
-    if not _patch_was_cut(patch):
-        if patch.stdout.strip() or staged or ref is not None:
-            return patch.stdout.strip() or "(no changes found)"
+    redacted_stdout = redact_sensitive_git_patch(
+        patch.stdout, repo_root=repo_root, workspace_root=workspace_root
+    )
+    redacted_patch = _GitOutput(stdout=redacted_stdout, incomplete=patch.incomplete)
+    if not _patch_was_cut(redacted_patch):
+        if redacted_patch.stdout.strip() or staged or ref is not None:
+            return redacted_patch.stdout.strip() or "(no changes found)"
         return _no_changes_text(cwd, workspace, path_filter)
     # Only a patch too large to return pays for the summary.
     shortstat_output = _run_git(
@@ -664,12 +680,14 @@ def git_diff_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> st
     stats = _parse_shortstat(shortstat_output)
     if stats is not None and _diff_is_oversized(stats):
         return _format_oversized_diff_response(shortstat_output, subject="diff")
-    return _truncated_patch_response(patch, shortstat_output, subject="diff")
+    return _truncated_patch_response(redacted_patch, shortstat_output, subject="diff")
 
 
 def git_show_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> str:
     ref = _extract_git_ref(arguments, "ref") or "HEAD"
     cwd = _resolve_cwd(arguments, workspace)
+    workspace_root = workspace.require_root().resolve()
+    repo_root = _find_git_root(cwd, workspace_root)
     raw_path = _extract_optional_string(arguments, "path")
     window = parse_line_window(arguments)
     if raw_path is None and window != (None, None):
@@ -680,7 +698,6 @@ def git_show_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> st
         )
     if raw_path is not None:
         validate_git_blob_ref(ref)
-        repo_root = _find_git_root(cwd, workspace.require_root().resolve())
         if repo_root is None:
             raise ToolExecutionFailure(
                 code=CMP_TOOL_INVALID_PATH,
@@ -690,15 +707,23 @@ def git_show_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> st
         blob_path = resolve_git_blob_path(
             raw_path, cwd=cwd, repo_root=repo_root, workspace=workspace
         )
+        refuse_sensitive_git_path(
+            blob_path, base=repo_root, workspace_root=workspace_root, requested=raw_path
+        )
         return _run_git_blob(ref, blob_path, cwd=cwd, workspace=workspace, window=window)
 
+    refuse_sensitive_git_ref_path(ref, cwd=cwd, repo_root=repo_root, workspace_root=workspace_root)
     show = ["show", "--no-show-signature", "--no-ext-diff", "--no-textconv"]
     patch = _run_git_output(
         [*show, "--stat", "--patch", "--end-of-options", ref],
         cwd=cwd, workspace=workspace,
     )
-    if not _patch_was_cut(patch):
-        return patch.stdout.strip() or "(no commit details found)"
+    redacted_stdout = redact_sensitive_git_patch(
+        patch.stdout, repo_root=repo_root, workspace_root=workspace_root
+    )
+    redacted_patch = _GitOutput(stdout=redacted_stdout, incomplete=patch.incomplete)
+    if not _patch_was_cut(redacted_patch):
+        return redacted_patch.stdout.strip() or "(no commit details found)"
     shortstat_output = _run_git(
         [*show, "--format=", "--shortstat", "--end-of-options", ref],
         cwd=cwd, workspace=workspace, env_overrides=_C_LOCALE,
@@ -714,4 +739,4 @@ def git_show_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> st
             part for part in (metadata_output.strip(), shortstat_output.strip()) if part
         )
         return _format_oversized_diff_response(summary_output, subject="commit")
-    return _truncated_patch_response(patch, shortstat_output, subject="commit")
+    return _truncated_patch_response(redacted_patch, shortstat_output, subject="commit")

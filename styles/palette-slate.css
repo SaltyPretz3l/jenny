@@ -198,12 +198,7 @@
   --widget-tool-code-bg: #14171b;
   --widget-tool-code-color: #c0c6ce;
   --widget-approve-bg: rgba(127, 182, 221, 0.84);
-  --widget-approve-border: rgba(156, 203, 236, 0.34);
   --widget-approve-color: #04141b;
-  --widget-approve-hover-border: rgba(156, 203, 236, 0.48);
-  --widget-deny-bg: rgba(22, 22, 26, 0.74);
-  --widget-deny-border: rgba(168, 176, 188, 0.22);
-  --widget-deny-color: rgba(233, 233, 236, 0.84);
 
   /* Composer — send uses the reserved ice-blue accent */
   --widget-placeholder-color: #868d98;

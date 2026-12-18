@@ -40,6 +40,10 @@ test('every status maps to a warn dot and its fixed failure summary', () => {
   for (const [status, summary] of Object.entries(table)) {
     assert.deepEqual(display.computerStepDisplay(meta(status)), { tone: 'warn', failureSummary: summary }, status);
   }
+  assert.deepEqual(
+    display.computerStepDisplay(meta('budget', { step_limit: 3 })),
+    { tone: 'warn', failureSummary: 'Stopped at the computer step limit (3 steps)' }
+  );
 });
 
 test('a refused step names a short reason, and an unknown or missing reason reads blocked', () => {

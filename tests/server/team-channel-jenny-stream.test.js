@@ -300,3 +300,29 @@ test('reading off: no file tool is offered, the files port is never asked for an
   assert.deepEqual(calls.reads, []);
   assert.equal(reply.scope_note.project_files, false);
 });
+
+test('chat-collab chatAskJenny sends team.chat.ask_jenny, rebuilds checked fields, and rejects mismatched replies', async () => {
+  const { createChatCollab } = require('../../services/team/chat-collab');
+  const sent = [];
+  let reply = null;
+  const collab = createChatCollab({
+    cache: { channel: () => null },
+    ready: async () => null,
+    direct: async (op, params, check) => { sent.push([op, params]); return check(reply); },
+    resync: { ask() {}, pending: () => false, next: async () => {} },
+  });
+  const msgId = 'msg_01ARZ3NDEKTSV4RRFFQ69G5FAV';
+  const rootId = 'msg_01ARZ3NDEKTSV4RRFFQ69G5FAW';
+  reply = { ok: true, message_id: msgId, root_id: rootId, extra: 'dropped' };
+  const ok = await collab.methods.chatAskJenny({ channel_id: 'chan_team', message_id: msgId });
+  assert.deepEqual(sent[0], ['team.chat.ask_jenny', { channel_id: 'chan_team', message_id: msgId }]);
+  assert.deepEqual(ok, { ok: true, message_id: msgId, root_id: rootId });
+  reply = { ok: true, message_id: rootId, root_id: rootId };
+  const wrongId = await collab.methods.chatAskJenny({ channel_id: 'chan_team', message_id: msgId });
+  assert.equal(wrongId.ok, false);
+  assert.equal(wrongId.error.reason, 'team_chat_answer_invalid');
+  reply = { ok: false, error: { code: 'CMP-HOST-0003', reason: 'team_jenny_not_in_dm', retryable: false } };
+  const refused = await collab.methods.chatAskJenny({ channel_id: 'chan_team', message_id: msgId });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error.reason, 'team_jenny_not_in_dm');
+});

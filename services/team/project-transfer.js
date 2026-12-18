@@ -44,6 +44,15 @@ function createProjectTransfers({
   const waiters = createReconnectWaiters();
   const single = createSingleUpload({ manager, teamId, log });
   // Row 256: the quick check of a linked folder (project-link-status.js); it reads with the import's own leave-out seams.
+  // Capture the history head before comparing or uploading, so concurrent edits still count.
+  async function historyHead(projectId) {
+    try {
+      const page = await manager.command('team.project.changes.list', { project_id: projectId, scope: 'project' });
+      if (page?.ok && Array.isArray(page.changes)) return page.changes.length ? page.changes[0]?.snapshot_id : '';
+    } catch { /* A missing mark leaves team status unknown until the next sync. */ }
+    return null;
+  }
+
   const status = createLinkStatus({ manager, teamId, links, busy: () => Boolean(running.upload || running.download), online,
     say: (level, event, fields) => { try { log(level, event, { team_id: teamId, ...fields }); } catch { /* best effort */ } }, ...(importOptions.git ? { git: importOptions.git } : {}),
     ...(importOptions.walk ? { walk: importOptions.walk } : {}) });
@@ -187,7 +196,8 @@ function createProjectTransfers({
     const { folderName, leftOut, links: linkCount, unreadable } = kept.plan;
     start('upload', entry, async ({ signal, progress }) => {
       // Wave 2: the folder is remembered on this PC, with the hashes of what was sent, for "Update from my folder".
-      const remember = (base, notes = {}) => Boolean(links?.set(teamId, projectId, { folderPath: kept.root, folder: folderName, leaveOut: leaveOut === true, ...notes }, base));
+      const hostMark = links ? await historyHead(projectId) : null;
+      const remember = (base, notes = {}) => Boolean(links?.set(teamId, projectId, { folderPath: kept.root, folder: folderName, leaveOut: leaveOut === true, hostMark, ...notes }, base));
       let result;
       try {
         result = await runImport({ ...deps(signal, progress), projectId, folderName,
@@ -232,6 +242,7 @@ function createProjectTransfers({
     const entry = claim('upload', projectId);
     try {
       const settings = await manager.command('team.project.settings.get', { project_id: projectId }).catch(() => null);
+      const hostMark = await historyHead(projectId);
       const planned = await planUpdate({ ...updateOptions, manager, projectId, link, base: links.readBase(teamId, projectId),
         signal: entry.controller.signal, protectedPaths: settings?.ok === true ? settings.settings?.protected_paths : [], carried: carriedOf(projectId),
         caps: importCaps(projectId) })
@@ -242,9 +253,10 @@ function createProjectTransfers({
       const sends = planned.add.length + planned.replace.length;
       // Nothing to send: what is equal on both sides is the base now, and the folder was just confirmed to match (the time moves).
       if (sends === 0 && links.get(teamId, projectId)) {
-        links.set(teamId, projectId, { folderPath: link.path, folder: link.folder, leaveOut: link.leave_out }, new Map([...links.readBase(teamId, projectId), ...planned.base]));
+        links.set(teamId, projectId, { folderPath: link.path, folder: link.folder, leaveOut: link.leave_out,
+          hostMark: hostMark ?? link.host_mark }, new Map([...links.readBase(teamId, projectId), ...planned.base]));
       }
-      held = sends === 0 ? null : { token: randomToken(), projectId, update: planned, link, expires: clock() + IMPORT_PLAN_MS };
+      held = sends === 0 ? null : { token: randomToken(), projectId, update: planned, link, hostMark, expires: clock() + IMPORT_PLAN_MS };
       return { ok: true, started: false, ...(held ? { token: held.token } : {}), folder: link.folder, path: link.path,
         add: planned.add.length, replace: planned.replace.length, later: planned.later, team_changed: planned.teamChanged,
         conflict: planned.conflict, gone: planned.gone, same: planned.same, protected_files: planned.protectedFiles,
@@ -280,6 +292,7 @@ function createProjectTransfers({
       // Finished: the time moves, with what this update sent and where Git stands. Unlinked while this ran: it stays unlinked.
       if (links.get(teamId, projectId)) {
         links.set(teamId, projectId, { folderPath: link.path, folder: link.folder, leaveOut: link.leave_out,
+          hostMark: kept.hostMark ?? link.host_mark,
           last: { added: result.added, replaced: result.replaced }, git: await readGitNote(link.path) }, update.base);
       }
       return result;

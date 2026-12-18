@@ -2,8 +2,7 @@
  * rendered directly into #homeInfoStrip by the dashboard manager, plus the
  * local date helpers the calendar family imports. The strip reads existing
  * renderer state slices (state.calendar, state.companion, state.scheduler)
- * — no new IPC. Markup builds on the inventory primitives (actionButton HTML
- * strings); no raw form controls.
+ * — no new IPC.
  */
 
 (function (root, factory) {
@@ -15,15 +14,6 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
-  const windowRef = typeof globalThis !== 'undefined' ? globalThis : {};
-
-  // The ask line's keyboard hint. It is built ONCE and never removed: CSS alone
-  // decides whether it is visible, so a screen reader keeps reading it through
-  // aria-describedby at every visual state.
-  const ASK_HINT_DOM_ID = 'homeAskPillHint';
-  const ASK_SEND_DOM_ID = 'homeAskSend';
-  // Enter sends, Shift+Enter inserts a newline, and Ctrl/Cmd+Enter drafts without sending, matching the chat composer.
-  const ASK_HINT_TEXT = jt('dashboard.widgets.ask.hint', 'Enter to send · Shift+Enter for a new line');
 
   function asObject(value) {
     return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
@@ -172,86 +162,6 @@
     const nowProvider = typeof deps.nowProvider === 'function'
       ? deps.nowProvider
       : function defaultNowProvider() { return new Date(); };
-    const textField = typeof deps.textField === 'function'
-      ? deps.textField
-      : (typeof windowRef.inventoryTextField === 'function' ? windowRef.inventoryTextField : null);
-    const actionButton = typeof deps.actionButton === 'function'
-      ? deps.actionButton
-      : (typeof windowRef.inventoryActionButton === 'function' ? windowRef.inventoryActionButton : null);
-
-    // The hero ask line is built ONCE and then left alone. The manager's 30s
-    // clock timer rewrites the strip's chrome via innerHTML; a field living
-    // inside that markup would be destroyed mid-typing (value AND focus lost)
-    // on every tick, so it gets its own sibling region the repaint never
-    // touches.
-    //
-    // Anatomy: a two-row stack, not a capsule. The field row draws ONE
-    // hairline rule under the text; the meta row below it carries the
-    // keyboard hint and the send button. The meta row's height
-    // is reserved at every state so nothing on Home shifts as it reveals
-    // itself.
-    function ensureAskRegion(stripEl) {
-      const documentRef = stripEl.ownerDocument;
-      let ask = stripEl.querySelector('.home-info-strip__ask');
-      if (ask || !documentRef || !textField) {
-        return ask;
-      }
-      ask = documentRef.createElement('div');
-      ask.className = 'home-info-strip__ask';
-      ask.innerHTML = '<div class="home-ask__shell">'
-        + '<div class="home-ask__field-row">'
-        + textField({
-          id: 'homeAskPill',
-          // The field FIRES A MESSAGE, so the accessible name has to state the
-          // whole keyboard contract - a control that sends must not read as a
-          // plain text box.
-          ariaLabel: jt('dashboard.widgets.ask.accessibleLabel', 'Ask Jenny. Enter starts a new chat and sends; Shift plus Enter adds a new line; Control or Command plus Enter drafts without sending.'),
-          placeholder: jt('dashboard.widgets.ask.placeholder', 'Ask Jenny…'),
-          hint: ASK_HINT_TEXT,
-          multiline: true,
-          // The autosize FLOOR. No maxLength: the composer this feeds has no
-          // cap either, and a silent truncation at paste time is worse than a
-          // long prompt.
-          rows: 1,
-          // Parity with #chatInput, which leaves Chromium's spellchecker on.
-          spellcheck: true,
-          className: 'home-ask-pill',
-          dataset: { 'home-ask-input': '1' },
-        })
-        + '</div>'
-        // Meta row: the hint and the send button.
-        + '<div class="home-ask__meta"></div>'
-        + '</div>';
-      stripEl.append(ask);
-      const meta = ask.querySelector('.home-ask__meta');
-      // The primitive emits no id on its hint and renders it inside the field
-      // label; the hint belongs on the meta row, so it is MOVED (never rebuilt)
-      // and the describedby wiring is done here. Visual state is CSS-only.
-      const hintEl = ask.querySelector('.inv-text-field-hint');
-      const controlEl = ask.querySelector('.inv-text-field-control');
-      if (hintEl && meta) {
-        hintEl.id = ASK_HINT_DOM_ID;
-        hintEl.classList.add('home-ask__hint');
-        meta.append(hintEl);
-      }
-      if (hintEl && controlEl) {
-        controlEl.setAttribute('aria-describedby', ASK_HINT_DOM_ID);
-      }
-      // The only mouse path to submit. The daybook controller owns the
-      // click, routing it through the SAME onAsk path Enter uses.
-      if (meta && actionButton) {
-        meta.insertAdjacentHTML('beforeend', actionButton({
-          plain: true,
-          domId: ASK_SEND_DOM_ID,
-          className: 'home-ask__send',
-          trustedHtml: '&#8593;',
-          ariaLabel: jt('common.send', 'Send'),
-          title: jt('dashboard.widgets.ask.startNewChat', 'Start a new chat with this question'),
-          dataset: { 'home-ask-send': '1' },
-        }));
-      }
-      return ask;
-    }
 
     function ensureChrome(stripEl) {
       const documentRef = stripEl.ownerDocument;
@@ -279,7 +189,7 @@
       const now = nowProvider();
       const digest = formatTodayDigest(ctx.state, now);
       // Lead = clock numeral + a stacked greeting/date heading (the
-      // focus/edit controls live in the built-once ask region's page menu);
+      // focus/edit controls live in the built-once page menu sibling);
       // digest wraps onto its own full-width line below. Leaf class names are
       // unchanged so the strip's selector-based tests keep matching.
       const html = ''
@@ -299,7 +209,6 @@
         chromeEl.innerHTML = html;
         renderedHtml.set(chromeEl, html);
       }
-      ensureAskRegion(stripEl);
       stripEl.hidden = false;
     }
 
@@ -308,8 +217,6 @@
 
   return {
     createInfoStripRenderer,
-    ASK_HINT_DOM_ID,
-    ASK_HINT_TEXT,
     formatTodayDigest,
     pickGreeting,
     formatClockTime,

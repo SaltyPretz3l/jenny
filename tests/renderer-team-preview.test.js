@@ -343,3 +343,38 @@ test('a project-files ask with a path and a line opens that file with the line m
   assert.ok(row, 'the file shows as source lines');
   assert.equal(row.classList.contains('is-cited'), true);
 });
+
+test('C11: channel preview mounts rendererPanelCodeActions and rendererPanelCodeFind, Esc closes find before preview, and close disposes', async (t) => {
+  const h = await opened(t, { chatAttachmentText: text('const foo = 1;\nconst bar = 2;\nconst foo2 = 3;\n') });
+  ask(h, file(1, 'notes.js'));
+  await flush();
+  assert.ok(column(h).querySelector('.panel-code-ask'), 'code actions chip attached outside body');
+  body(h).dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 6, clientY: 6 }));
+  const items = () => [...h.window.document.querySelectorAll('.inv-context-menu [role="menuitem"]')];
+  assert.deepEqual(items().map((el) => el.textContent.trim()), ['Copy', 'Copy with line numbers', 'Copy path', 'Ask Jenny about this file']);
+  items()[2].click();
+  await flush();
+  assert.deepEqual(h.copied, ['notes.js']);
+
+  // Ask Jenny inserts into the channel composer.
+  body(h).dispatchEvent(new h.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 6, clientY: 6 }));
+  items()[3].click();
+  await flush();
+  const composer = h.view.q('textarea.team-composer__input');
+  assert.match(composer.value, /`notes\.js`/);
+
+  // Ctrl+F opens find bar; first Escape closes find only, second closes preview and disposes.
+  key(h, body(h), 'f', { ctrlKey: true });
+  const findInput = column(h).querySelector('.panel-code-find-input');
+  assert.ok(findInput, 'Ctrl+F opens panel-code-find');
+  findInput.value = 'foo';
+  findInput.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  key(h, findInput, 'Enter');
+  assert.equal(column(h).querySelector('.panel-code-find-count').textContent, '1 of 2');
+  key(h, findInput, 'Escape');
+  assert.equal(column(h).querySelector('.panel-code-find'), null, 'first Escape closes find');
+  assert.equal(column(h).hidden, false, 'preview stays open after closing find');
+  key(h, body(h), 'Escape');
+  assert.equal(column(h).hidden, true, 'second Escape closes preview');
+  assert.equal(column(h).querySelector('.panel-code-ask'), null, 'code actions disposed on close');
+});

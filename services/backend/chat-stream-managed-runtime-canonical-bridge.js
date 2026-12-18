@@ -33,6 +33,7 @@ const {
 } = require('./error-codes');
 const {
   noteBackgroundJobFromToolResult,
+  noteForegroundCommandStart,
 } = require('./chat-stream-background-jobs');
 
 function canonicalToolNotification(ctx, event) {
@@ -296,6 +297,7 @@ function applyCanonicalBridgeEvent(ctx, event, {
     if (toolNotification.method === 'tool.executing') {
       ctx.canonicalToolStartedCallIds.add(callId);
       ctx.unfinishedToolsSettled = false;
+      noteForegroundCommandStart(service, ctx, toolNotification.params);
     }
     persistCurrentTextSegment({ allowReasoningOnly: true, atToolBoundary: true });
     noteDiagnosticToolEvent({
@@ -310,6 +312,9 @@ function applyCanonicalBridgeEvent(ctx, event, {
       toolUseMessageId: buildStreamToolUseMessageId(streamId, callId),
     });
   } else if (toolNotification.method === 'tool.result') {
+    if (toolNotification.params?.metadata && typeof toolNotification.params.metadata === 'object') {
+      service?.subagentControl?.enrichToolResultMetadata?.(ctx, toolNotification.params.metadata);
+    }
     // W2-2: a backgrounded run_command's result carries its job id — hand it
     // to the tracker (idempotent, so the legacy notification arriving for the
     // same call is harmless).

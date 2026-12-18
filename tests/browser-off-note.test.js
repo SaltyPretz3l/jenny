@@ -4,11 +4,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   BROWSER_OFF_NOTE,
+  REMOTE_BROWSER_OFF_NOTE,
   COMPUTER_OFF_NOTE,
+  REMOTE_COMPUTER_OFF_NOTE,
   browserOffNote,
   computerOffNote,
   chatToolOffNotes,
 } = require('../services/backend/browser-off-note');
+const { prepareLocalEngineChatRequest } = require('../services/backend/local-engine-requests');
 const {
   assembleContextForChat,
   blockOfKind,
@@ -108,4 +111,44 @@ test('assembleContextForChat places Browser/Computer off-notes in leading chat_t
   const second = await assembleContextForChat(svc, makeOptions({ activeFileContext: null }));
   assert.equal(blockOfKind(second, 'chat_tool_notes'), COMPUTER_OFF_NOTE);
   assert.equal(blockOfKind(second, 'workspace_presentation'), 'Opened preview.');
+});
+
+test('Remote Control turns explain Browser/Computer are desktop-only even when toggled on in Desktop', async () => {
+  // Browser off or on in Desktop: Remote Control always gets REMOTE_BROWSER_OFF_NOTE (never "turn on Browser").
+  assert.equal(browserOffNote(service({ overrides: {} }), 's1', { remoteControl: true }), REMOTE_BROWSER_OFF_NOTE);
+  assert.equal(browserOffNote(service({ overrides: { browser_use: true } }), 's1', { remoteControl: true }), REMOTE_BROWSER_OFF_NOTE);
+  assert.doesNotMatch(REMOTE_BROWSER_OFF_NOTE, /turn on Browser/iu);
+  assert.match(REMOTE_BROWSER_OFF_NOTE, /Desktop/u);
+  assert.equal(browserOffNote(service({ flag: false }), 's1', { remoteControl: true }), '', 'kill switch still suppresses note');
+  assert.equal(browserOffNote(service(), 's1', { planMode: true, remoteControl: true }), '', 'plan mode still suppresses note');
+
+  // Computer off or on in Desktop: Remote Control always gets REMOTE_COMPUTER_OFF_NOTE.
+  assert.equal(computerOffNote(computerService({ overrides: {} }), 's1', { remoteControl: true }), REMOTE_COMPUTER_OFF_NOTE);
+  assert.equal(computerOffNote(computerService({ overrides: { computer_use: true } }), 's1', { remoteControl: true }), REMOTE_COMPUTER_OFF_NOTE);
+  assert.doesNotMatch(REMOTE_COMPUTER_OFF_NOTE, /turn on Computer/iu);
+  assert.match(REMOTE_COMPUTER_OFF_NOTE, /separate from the browser tool/iu);
+
+  // Full context assembly carries REMOTE_* notes in leading chat_tool_notes even when both switches are true on Desktop.
+  const base = makeService(false);
+  const svc = {
+    ...base,
+    platform: 'win32',
+    computerHelperInstalled: () => true,
+    featureFlags: { ...base.featureFlags, tools_browser_use_enabled: true, tools_computer_use_enabled: true },
+    toolExecutor: { browserUse: {}, computerUse: {} },
+    configService: { getChatUiState: () => ({ safetyMode: 'normal' }), getState: () => ({ commandSandbox: { enabled: false } }) },
+    sessionStore: { peekSession: () => ({ tool_category_overrides: { browser_use: true, computer_use: true } }) },
+    workspacePresentationService: { consumeOutcomeNote: () => '' },
+    appView: { consumeOutcomeNote: () => '' },
+  };
+  const remote = await assembleContextForChat(svc, makeOptions({ activeFileContext: null, remoteControl: true }));
+  assert.equal(blockOfKind(remote, 'chat_tool_notes'), `${REMOTE_BROWSER_OFF_NOTE}\n\n${REMOTE_COMPUTER_OFF_NOTE}`);
+});
+
+test('prepareLocalEngineChatRequest accepts remoteControl only from trusted host options, never request payload', async () => {
+  const svc = { sessionStore: { getSessionSummary: () => ({}) }, currentModel: 'mock' };
+  const fromHost = await prepareLocalEngineChatRequest(svc, { sessionId: 's1', prompt: 'hi', preferredModel: 'mock' }, { remoteControl: true });
+  assert.equal(fromHost.remoteControl, true);
+  const forged = await prepareLocalEngineChatRequest(svc, { sessionId: 's1', prompt: 'hi', preferredModel: 'mock', remoteControl: true });
+  assert.equal(Object.hasOwn(forged, 'remoteControl'), false);
 });

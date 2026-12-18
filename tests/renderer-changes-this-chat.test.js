@@ -371,3 +371,31 @@ test('large timeline reveals paint the requested header first and supersede unfi
   assert.equal(frames.size, 0);
   win.close();
 });
+
+test('inline panel rows apply plain-code mode for created files and omit Open in Workspace for deleted files', () => {
+  const dom = new JSDOM('<!doctype html><body><div id="mount"></div></body>');
+  const mountEl = dom.window.document.getElementById('mount');
+  const created = makeChange({
+    changeId: 'c-new', path: 'src/fresh.js', fileKey: 'ws:src/fresh.js', status: 'created',
+    hunks: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 2, lines: ['+export const x = 1;', '+export const y = 2;'] }],
+  });
+  const deleted = makeChange({
+    changeId: 'c-del', path: 'src/removed.js', fileKey: 'ws:src/removed.js', status: 'deleted',
+    additions: 0, deletions: 1, hunks: [{ oldStart: 1, oldLines: 1, newStart: 0, newLines: 0, lines: ['-old();'] }],
+  });
+  const view = createChangesView({
+    host: 'panel',
+    getTurnViewModels: () => [{ id: 't1', userText: 'Add and remove' }],
+    buildLedger: () => ({ changes: [created, deleted], notices: [] }),
+    renderDiffBody: (item) => fileDiffView.buildFileDiffBodyMarkup({ hunks: item.hunks, path: item.path, status: item.status, lineNumbers: 'both' }),
+    openInWorkspace: () => {},
+  });
+  view.mount(mountEl);
+  view.toggleExpandAll();
+  const createdRow = mountEl.querySelector('.file-diff[data-diff-id="tc:t1::ws:src/fresh.js"]');
+  assert.ok(createdRow.querySelector('.file-diff-body--new-file'), 'confirmed created file uses plain-code body');
+  assert.ok(createdRow.querySelector('[data-changes-open-workspace]'), 'created file still offers Open in Workspace');
+  const deletedRow = mountEl.querySelector('.file-diff[data-diff-id="tc:t1::ws:src/removed.js"]');
+  assert.equal(deletedRow.querySelector('[data-changes-open-workspace]'), null, 'deleted file omits invalid Open in Workspace even with changeId');
+  view.dispose();
+});

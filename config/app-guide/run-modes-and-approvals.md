@@ -11,17 +11,23 @@ The run-mode chip in the composer shows the current mode. Click it for a menu, o
 - Plan: read-only. Jenny plans first and presents the plan before acting.
 - Propose: Jenny suggests exact changes for you to review. Nothing in your files changes until you accept.
 
-New chats start in the mode set at Settings > Tools > Permissions > Default run mode. Each chat can then change its own mode.
+New chats start in the mode set at Settings > Jenny > Permissions > Default run mode, which can be Ask, Auto or Plan only. Each chat can then change its own mode.
 
 Auto is not permission to leave the app unattended. Supervise the results. The first time you use it, Jenny asks you to acknowledge a warning, and remembers that acknowledgement in the app profile.
 
+### Full auto (Jenny chat only)
+
+In the pinned Jenny chat while its run mode is Auto, the run-mode chip offers Full auto. While Full auto is armed (and Safety mode is Normal or Strict), Jenny approves every tool call without showing an approval card, except exit_plan_mode and computer, which always ask a person. Scheduled checks and digests in the Jenny chat still ask. Paranoid safety mode overrides Full auto and asks on every call.
+
+Full auto is kept in memory only and never saved to disk: switching away from Auto or restarting Jenny disarms it back to plain Auto.
+
 ## Safety guards around Auto
 
-All of these live in Settings > Tools > Permissions:
+All of these live in Settings > Jenny > Permissions:
 
-- Safety mode: Normal, Strict or Paranoid. Normal lets the run mode decide which tools ask. Strict also removes web search and browsing. Paranoid asks on every tool call, even in Auto. It applies from the next turn.
-- Pause Auto when you are away: off by default. When on (choices run from 1 minute up to 1 or 2 hours, or Never), after that long with no keyboard or mouse activity the next action asks first. A paused turn stays in Ask until you change its run mode or resume it. An approval nobody answers there is kept waiting for you where it can be (see Approvals that wait for you below); otherwise it eventually stops the turn without running the tool.
-- Auto-approval limit: in Auto, Jenny asks once after this many approvals in a single reply (the default is 50; empty or 0 means no limit).
+- Safety mode: Normal, Strict or Paranoid. Normal lets the run mode decide which tools ask. Strict also removes web search and browsing. Paranoid asks on every tool call, even in Auto and Full auto. It applies from the next turn.
+- Pause Auto when you are away: off (Never) by default. Choices are 5 min, 10 min, 15 min, 30 min, 1 hour, 2 hours, or Never. After that long with no keyboard or mouse activity the next action asks first. A paused turn stays in Ask until you change its run mode or resume it. An approval nobody answers there is kept waiting for you where it can be (see Approvals that wait for you below); otherwise it eventually stops the turn without running the tool.
+- Auto-approval limit: in Auto, Jenny asks once after this many approvals in a single reply (the default is 250, maximum 500; empty or 0 means No limit).
 
 Ordinary approvals wait about ten minutes for an answer. Most are then kept waiting for you instead of timing out; see Approvals that wait for you below.
 
@@ -33,7 +39,7 @@ When a tool needs permission, an approval card appears in the timeline, and the 
 - Always allow: run this call and stop asking for this tool.
 - Deny: refuse the call.
 
-When several approvals wait in the same turn, a banner offers Allow all once, Always allow all and Deny all.
+When several approvals wait in the same turn, a banner offers Allow all once (enabled once each waiting card has been shown) and Deny all.
 
 Approval is bound to the exact request. If the tool call, its arguments, the model or the surrounding context changes between the request and your answer, Jenny shows what changed and asks again. Truncated tool arguments are never repaired into a side-effecting call.
 
@@ -47,11 +53,15 @@ An approval you do not answer is not lost. After about ten minutes, or at once w
 - After 7 days nothing runs, and the chat says so: No answer in 7 days, so nothing ran.
 - Nothing is written over your work. If a file changed while an edit to it waited, the edit is refused and the file is left as it is; Jenny may read it again and ask on a new card.
 
-Some requests cannot wait and still time out: plan approvals, messages to another chat, stopping a chat, settings and scheduled-check changes, new projects, browser and computer steps, and a request whose input is too long, or has hidden parts, to show in full. Requests do not wait on a team or hosted server or in the command line.
+Some requests cannot wait and still time out: plan approvals, messages to another chat, stopping a chat, settings and scheduled-check changes, new projects, browser and computer steps, and a request whose input is too long, or has hidden parts, to show in full. Requests do not wait on a single-user hosted server or in the command line; team hosts have their own parked approvals (see the team-collaboration page).
 
-### Approval rules
+### Saved rules
 
-Always allow saves a rule. For a call that targets a path, the rule covers that tool and that path; for a call with no path (running a command, fetching a URL) it can cover the whole tool, so read the scope on the card. Every saved rule is listed under Settings > Tools > Approval rules with a Remove button; after removal Jenny asks again. A tool that "used to run" and now asks is usually a new target, or a destructive command, which always asks.
+Always allow saves a rule. For a call that targets a path, the rule covers that tool and that path. For a shell command (run_command), Always allow saves either a prefix match (program and subcommand) or an exact command match, scoped to that project and tied to where commands run (host, Isolated copy or Synced workspace). A chained, redirected or substituted command can only be allowed once and is never saved as a rule. Every saved rule is listed under Settings > Jenny > Permissions > Saved rules with a Remove button; after removal Jenny asks again. A tool that "used to run" and now asks is usually a new target, a different sandbox mode, or a destructive command, which always asks.
+
+### File access rules
+
+Settings > Jenny > Permissions > File access lets you allow Jenny to read specific files or folders outside a project's folder in that project's chats. Rules are read-only (no editing), added only from desktop Settings using the file or folder picker with a confirmation step, and bound to that project and its current folder. If the project's folder changes, existing rules stop applying and show Needs review until re-added. Symlinks, junctions, drive roots, Jenny's data folder and credential files or folders are refused. Up to 200 rules can be saved; Remove stops future reads and offers Undo.
 
 ## Plan mode
 
@@ -83,4 +93,4 @@ History in the same view lists changes Jenny has already made to your files, inc
 
 ## Commands and the Docker sandbox
 
-Terminal commands are off by default (Settings > Tools > Terminal commands). An optional sandbox runs foreground commands in a disposable Linux Docker copy with no network; see tools-overview.
+Terminal commands are on by default whenever a chat has a project folder (turn them off in Settings > Jenny > Tools > Code and commands, or per chat in Tools for this chat). An optional Docker sandbox runs foreground commands with no network in either Isolated copy or Synced workspace mode; see tools-overview.

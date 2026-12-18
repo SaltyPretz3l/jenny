@@ -52,13 +52,20 @@ def _resume_event_writer(
 ) -> Callable[[Any], None]:
     """Return the streaming emit that writes each loop event, plus its canonical turn event."""
 
+    scoped_root = getattr(
+        getattr(plan.request_context, "execution_context", None), "root_path", None
+    )
+    payload_externalizer = IpcPayloadExternalizer.from_config(
+        stack.config, workspace_root=scoped_root
+    )
+
     def _serialize_and_write(event: Any) -> None:
         msg = _serialize_loop_event(
             event,
             plan.request_id,
             trace_id=plan.trace_id,
             session_id=plan.session_id,
-            payload_externalizer=IpcPayloadExternalizer.from_config(stack.config),
+            payload_externalizer=payload_externalizer,
         )
         if msg is not None:
             notification_writer(msg)

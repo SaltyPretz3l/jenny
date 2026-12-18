@@ -203,6 +203,7 @@ function createLinkedChildSession(service, spec = {}) {
     });
     if (created && store.flushSession(childSessionId) === true) {
       expandParentOf(store, spawnedFrom.parent_session_id);
+      service.emitSessionsChanged?.({ session_ids: [childSessionId, spawnedFrom.parent_session_id] });
       return { ok: true, session_id: childSessionId };
     }
   } catch {

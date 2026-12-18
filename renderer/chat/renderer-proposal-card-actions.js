@@ -233,7 +233,7 @@
       let response = null;
       if (bridge && typeof bridge.grantLaunch === 'function') {
         try {
-          response = await bridge.grantLaunch({ schema_version: SCHEMA_VERSION, project_id: projectId });
+          response = await bridge.grantLaunch({ schema_version: SCHEMA_VERSION, project_id: projectId, max_children_per_turn: 4 });
         } catch (error) {
           log('WARN', 'proposal_card.always_allow_failed', { reason: (error && (error.code || error.name)) || 'error' });
         }

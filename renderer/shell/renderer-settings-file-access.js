@@ -239,7 +239,7 @@
     state.note = '';
     const projectId = state.projectId;
     let picked;
-    try { picked = await api.pickFileAccessTarget({ kind }); } catch (error) { picked = { ok: false, error }; }
+    try { picked = await api.pickFileAccessTarget({ projectId, kind }); } catch (error) { picked = { ok: false, error }; }
     state.busy = false;
     if (projectId !== state.projectId) return;
     if (picked && picked.ok === true && typeof picked.path === 'string' && picked.path) {
@@ -298,7 +298,7 @@
       return;
     }
     state.note = code === 'too_broad'
-      ? jt('settings.fileAccess.tooBroad', 'A whole drive can\'t be allowed. Choose a folder inside it.')
+      ? jt('settings.fileAccess.tooBroad', 'Choose a narrower location outside protected profile and credential paths.')
       : jt('settings.fileAccess.saveFailed', 'Couldn\'t save: {message}', { message: errorText(result?.error) });
     paint();
   }

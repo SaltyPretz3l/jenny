@@ -41,6 +41,7 @@
   const CHANNEL_ID = /^(chan_team|chan_project_[A-Za-z0-9_-]{1,128}|chan_dm_[a-f0-9]{64}|chan_c_[a-z2-7]{16})$/;
   const CHANNEL_TOKEN = /jenny-team:(team_[A-Za-z0-9_-]{1,64})\/(chan_[A-Za-z0-9_-]{1,140})(?![A-Za-z0-9_/-])/g;
   const CONV_TOKEN = /jenny-team:(team_[A-Za-z0-9_-]{1,64})\/conv\/(sess_[A-Za-z0-9_-]{1,123})\/([A-Za-z0-9_-]{1,128})(?![A-Za-z0-9_/-])/g;
+  const CONV_ONLY_TOKEN = /jenny-team:(team_[A-Za-z0-9_-]{1,64})\/conv\/(sess_[A-Za-z0-9_-]{1,123})(?![A-Za-z0-9_/-])/g;
   const TEAM_ID = /^team_[A-Za-z0-9_-]{1,64}$/;
   const SESSION_ID = /^sess_[A-Za-z0-9_-]{1,123}$/;
   const CONV_MESSAGE_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -78,6 +79,10 @@
   function build({ teamId, channelId, seq, messageId, rootId = null, sessionId = '' }, ctx = null) {
     if (!sessionId && !messageId) return TEAM_ID.test(teamId) && CHANNEL_ID.test(channelId) ? 'jenny-team:' + teamId + '/' + channelId : '';
     if (sessionId) {
+      if (!messageId) {
+        const valid = TEAM_ID.test(teamId) && SESSION_ID.test(sessionId);
+        return valid && conversationListed(ctx, teamId, sessionId) ? 'jenny-team:' + teamId + '/conv/' + sessionId : '';
+      }
       const valid = TEAM_ID.test(teamId) && SESSION_ID.test(sessionId) && CONV_MESSAGE_ID.test(String(messageId));
       return valid && conversationListed(ctx, teamId, sessionId) ? 'jenny-team:' + teamId + '/conv/' + sessionId + '/' + messageId : '';
     }
@@ -109,6 +114,11 @@
       if (!scope || !scope.conversation(m[2])) continue;
       found.push({ teamId: m[1], sessionId: m[2], messageId: m[3], index: m.index, length: m[0].length, other: other(m[1]) });
     }
+    for (const m of String(text).matchAll(CONV_ONLY_TOKEN)) {
+      const scope = scopeOf(ctx, m[1]);
+      if (!scope || !scope.conversation(m[2])) continue;
+      found.push({ teamId: m[1], sessionId: m[2], conversationOnly: true, index: m.index, length: m[0].length, other: other(m[1]) });
+    }
     return found.sort((a, b) => a.index - b.index).slice(0, MAX_CHIPS);
   }
 
@@ -117,7 +127,8 @@
     const row = storedConversation(link.teamId, link.sessionId);
     const chars = Array.from(String((row && row.title) || '').replace(/\s+/g, ' ').trim());
     const title = chars.length > TITLE_MAX ? chars.slice(0, TITLE_MAX - 1).join('') + '…' : chars.join('');
-    return { where: (title || jt('team.link.conversation', 'Project conversation')) + ' · ' + jt('team.link.message', 'message'), text: '' };
+    const base = title || jt('team.link.conversation', 'Project conversation');
+    return { where: link.conversationOnly ? base : base + ' · ' + jt('team.link.message', 'message'), text: '' };
   }
   // A link's chip words. The caller's `label` reads the shown team's channels; a link into another team (named first), and a
   // channel's own token, are worded here.
@@ -139,10 +150,11 @@
 
   function chipHtml(link, { where, text }) {
     let dataset = { 'link-channel': link.channelId, 'link-seq': String(link.seq), 'link-message': link.messageId, 'link-root': link.rootId || '' };
-    if (link.sessionId) dataset = { 'link-session': link.sessionId, 'link-message': link.messageId };
+    if (link.sessionId) dataset = link.messageId ? { 'link-session': link.sessionId, 'link-message': link.messageId } : { 'link-session': link.sessionId };
     else if (link.channelOnly) dataset = { 'link-channel': link.channelId, 'link-only': 'true' };
     if (link.other) dataset['link-team'] = link.teamId;
-    return inv().actionButton({ plain: true, className: 'team-msglink', title: link.channelOnly ? jt('team.link.goChannel', 'Go to this channel') : jt('team.link.go', 'Go to this message'),
+    const title = link.channelOnly ? jt('team.link.goChannel', 'Go to this channel') : link.conversationOnly ? jt('team.link.goConversation', 'Go to this conversation') : jt('team.link.go', 'Go to this message');
+    return inv().actionButton({ plain: true, className: 'team-msglink', title,
       dataset,
       trustedHtml: '<span class="team-msglink__where">' + escapeHtml(where) + '</span>'
         + (text ? '<span class="team-msglink__text" dir="auto">' + escapeHtml(text) + '</span>' : '') });

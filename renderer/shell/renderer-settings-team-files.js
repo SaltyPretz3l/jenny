@@ -78,12 +78,6 @@
     let body = inv().settingsField({ id: 'teamFileToolsRow', variant: 'row', titleId: 'teamFileToolsTitle', helpId: 'teamFileToolsHelp', controlHtml: toggle,
       label: jt('settings.team.files.label', 'Let Jenny work with project files'), help });
     body += stateLine(vm, host, tools);
-    if (!on && vm.confirm === CONFIRM) {
-      const sentence = host.state === 'running'
-        ? jt('settings.team.files.confirmRunning', 'Turn on project files? The server restarts and members reconnect by themselves. From then on a member’s prompt, or text inside a file, can lead Jenny to change files in team project folders; each change still asks a person first.')
-        : jt('settings.team.files.confirmStopped', 'Turn on project files? From then on a member’s prompt, or text inside a file, can lead Jenny to change files in team project folders; each change still asks a person first. It takes effect when you start the server.');
-      body += view.confirmBlock(vm, sentence, 'files-confirm-on', jt('settings.team.files.turnOn', 'Turn on'), { variant: 'primary', busyKey: BUSY });
-    }
     return view.group('files', jt('settings.team.files.heading', 'Project files'), {
       copy: jt('settings.team.files.copy', 'When a member asks in a project’s conversation, Jenny can read, search, write and edit files in that project’s folder on this PC.'),
       body: body + view.note(vm.errors.files) }) + storageGroup(vm, host);
@@ -133,12 +127,35 @@
     ctx.setConfirm(ctx.confirm() === CONFIRM ? '' : CONFIRM);
   }
 
+  function modalSpec(vm, data, ctx, m) {
+    if (vm.confirm !== CONFIRM || vm.forceLocal === true) return null;
+    const host = data.host;
+    const tools = host && host.file_tools;
+    const lost = Boolean(host && (host.key === 'missing' || host.key === 'set_aside'));
+    const owner = Boolean((vm.hosted && vm.hosted.owner) || (vm.stoppedHere && !lost && !vm.revokedHostedId && host && host.owner === true));
+    if (!owner || !tools || tools.on === true || tools.state === 'unavailable') return null;
+    const summary = host.state === 'running'
+      ? jt('settings.team.files.confirmRunning', 'Turn on project files? The server restarts and members reconnect by themselves. From then on a member’s prompt, or text inside a file, can lead Jenny to change files in team project folders; each change still asks a person first.')
+      : jt('settings.team.files.confirmStopped', 'Turn on project files? From then on a member’s prompt, or text inside a file, can lead Jenny to change files in team project folders; each change still asks a person first. It takes effect when you start the server.');
+    return {
+      key: CONFIRM,
+      tone: 'default',
+      title: jt('settings.team.files.onTitle', 'Turn on project files?'),
+      summary,
+      actions: [m.cancel(), m.action('files-confirm-on', jt('settings.team.files.turnOn', 'Turn on'), { variant: 'primary', busyKey: BUSY })],
+      initialFocus: 'cancel',
+      onAction: (id) => { if (id === 'files-confirm-on') { setFiles(ctx, true); return true; } },
+      restoreFocus: m.focusAny(['#teamFileTools', '#teamGroup-files']),
+    };
+  }
+
   // A click on the page. True when it was one of this group's.
   function onClick(event, ctx) {
     const target = event.target;
     const track = target && target.closest && target.closest('[data-inv-toggle="teamFileTools"]');
     if (track) {
       if (!track.disabled) switchClicked(ctx);
+      if (typeof event.stopPropagation === 'function') event.stopPropagation();
       ctx.render(true); // the shared toggle handler flips the switch it was given; the page draws the state
       return true;
     }
@@ -158,5 +175,5 @@
 
   function reset() { /* no module state to forget */ }
 
-  return { hostGroup, onClick, reset };
+  return { hostGroup, modalSpec, onClick, reset };
 });

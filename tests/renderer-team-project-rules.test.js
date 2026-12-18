@@ -128,3 +128,61 @@ test('the paused watch reads Second Eyes as paused, like the file tools, and not
   assert.equal(watch.paused(), false);
   assert.equal(redraws, 1, 'one redraw: paused to not paused');
 });
+
+test('C5: Add a rule, Change and Decline open in inv-step-modal, toggle Folder, submit on Enter, and auto-close when paused or request disappears', async (t) => {
+  let paused = null;
+  let requests = [request({ request_seq: 4 })];
+  const { h, push } = await openPage(P2, { answers: { projectRules: () => rulesAnswer({ project_id: P2, paused, requests }), projectRuleAdd: { ok: true } } });
+  t.after(h.restore);
+  const sec = () => pageSection(h, 'rules');
+  const choose = (el, v) => { el.value = v; el.dispatchEvent(new h.window.Event('change', { bubbles: true })); };
+  const type = (el, v) => { el.value = v; el.dispatchEvent(new h.window.Event('input', { bubbles: true })); };
+
+  // Add a rule: opens modal, keeps button mounted, toggles Folder, submits on Enter.
+  act(h, 'rule-add').click();
+  assert.ok(h.modal('[role="dialog"][aria-modal="true"]'));
+  assert.equal(sec().querySelector('.team-set-confirm'), null);
+  assert.ok(act(h, 'rule-add'), 'Add a rule button remains in place');
+  assert.equal(h.modal('#teamRuleFolder'), null);
+  choose(h.modal('#teamRuleWhere'), 'folder');
+  const folder = h.modal('#teamRuleFolder');
+  assert.ok(folder, 'Folder input appears inside modal');
+  type(folder, 'docs/guides');
+  folder.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  await flush();
+  assert.equal(h.modal(), null);
+  assert.deepEqual(h.sent('projectRuleAdd').map((c) => c.payload), [{ team_id: OTHER, project_id: P2, tool_name: 'edit_file', folder: 'docs/guides' }]);
+
+  // Change…: Cancel returns focus to Change… button; auto-closes when request disappears.
+  act(h, 'rule-change', '[data-request-seq="4"]').click();
+  assert.ok(h.modal('[role="dialog"]'));
+  assert.ok(act(h, 'rule-change', '[data-request-seq="4"]'), 'request row stays in place');
+  h.modal('[data-step-modal-action="cancel"]').click();
+  assert.equal(h.modal(), null);
+  assert.equal(h.window.document.activeElement, act(h, 'rule-change', '[data-request-seq="4"]'));
+  act(h, 'rule-decline', '[data-request-seq="4"]').click();
+  assert.ok(h.modal('[role="dialog"].inv-step-modal--danger'));
+  assert.equal(h.window.document.activeElement, h.modal('#teamRuleReason'));
+  requests = [];
+  push({ kind: 'rule_requests', project_id: P2 });
+  await flush();
+  assert.equal(h.modal(), null, 'auto-closes when request_seq disappears');
+
+  // Auto-closes when paused turns true.
+  act(h, 'rule-add').click();
+  assert.ok(h.modal('[role="dialog"]'));
+  paused = 'second_eyes';
+  push({ kind: 'rules_changed', project_id: P2, revision: 10 });
+  await flush();
+  assert.equal(h.modal(), null, 'auto-closes when paused turns true');
+
+  // Project switch / dispose closes an open modal.
+  paused = null;
+  push({ kind: 'rules_changed', project_id: P2, revision: 11 });
+  await flush();
+  act(h, 'rule-add').click();
+  assert.ok(h.modal('[role="dialog"]'));
+  projectRow(h, P1).click();
+  await flush();
+  assert.equal(h.modal(), null, 'dispose closes open modal');
+});

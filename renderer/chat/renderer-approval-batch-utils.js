@@ -71,13 +71,15 @@
       + '</div>'
       + '<div class="approval-batch-banner-actions">'
       + actionBtn({
-        plain: true,
+        variant: 'primary',
+        size: 'sm',
         className: 'approval-batch-action approval-batch-action--allow-once',
         label: jt('approval.batch.allowAllOnce', 'Allow all once'),
         dataset: { 'approval-batch-action': 'approve-all-once', 'turn-id': turnId },
       })
       + actionBtn({
-        plain: true,
+        variant: 'secondary',
+        size: 'sm',
         className: 'approval-batch-action approval-batch-action--deny',
         label: jt('approval.batch.denyAll', 'Deny all'),
         dataset: { 'approval-batch-action': 'deny-all', 'turn-id': turnId },

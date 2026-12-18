@@ -67,7 +67,7 @@ def coerce_tool_arguments(value: Any) -> Tuple[Dict[str, Any], Optional[str]]:
     if isinstance(value, str) and value:
         try:
             parsed = json.loads(value)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             return {}, value
         if not isinstance(parsed, Mapping):
             return {}, value
@@ -189,6 +189,10 @@ class GenerationResult:
     # The cap that rejected the dropped call ("argument_bytes" or
     # "tool_call_count"); empty when nothing was rejected.
     tool_call_rejected_reason: str = ""
+    # Row 258: distinct thinking-guard abort reason ("repetition" vs "char_limit") and
+    # character offset where sustained repetition began so checkpoint recovery can omit the tail.
+    thinking_guard_reason: str = ""
+    thinking_repetition_onset_chars: Optional[int] = None
 
 
 # ---------------------------------------------------------------------------

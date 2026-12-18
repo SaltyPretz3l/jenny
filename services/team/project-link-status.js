@@ -10,8 +10,8 @@
 //   an old base entry (no size or time) -> hashed, at most HASH_FILES files and HASH_BYTES bytes a check; when the hash is the
 //   base's it is the same and its size and time are kept for next time, otherwise changed here. What the check does not reach
 //   reads as unchanged and is reached by a later check. A file in the base but gone from the folder is not counted.
-// Team side (online only): `team.project.changes.list` (scope project, newest first) is read until a change that is not after
-// the link's time, at most PAGES_MAX pages (then `capped`); a change counts when its path is under `<folder>/`, unless it
+// Team side (online only): `team.project.changes.list` (scope project, newest first) is read until the host snapshot recorded
+// before sync, at most PAGES_MAX pages (then `capped`); a change counts when its path is under `<folder>/`, unless it
 // is this member's own upload. Its actor is a member id, or `jenny` for Jenny's tool edits. A history that cannot be read says
 // `team_known: false`; the local part is still answered.
 // One check runs per project; a second call shares it. Nothing here logs a path or a name.
@@ -106,9 +106,10 @@ function createLinkStatus({ manager, teamId, links, busy = () => false, online =
   // { known, paths: Set of names under the folder, by: [actor], capped }.
   async function teamSide({ link, projectId, signal }) {
     const none = { known: false, paths: new Set(), by: [], capped: false };
-    if (!online()) return none;
+    // Older links have no host boundary. Local timestamps cannot order remote edits.
+    if (!online() || typeof link.host_mark !== 'string') return none;
     const mine = memberId();
-    const prefix = `${link.folder}/`;
+    const folder = foldKey(link.folder);
     const paths = new Set();
     const by = [];
     let before = null;
@@ -123,16 +124,16 @@ function createLinkStatus({ manager, teamId, links, busy = () => false, online =
       pages += 1;
       let reached = false;
       for (const item of answer.changes) {
-        const at = typeof item?.at === 'string' ? Date.parse(item.at) : Number.NaN;
-        if (Number.isNaN(at) || typeof item.path !== 'string' || typeof item.source !== 'string') continue;
-        if (!(at > link.updated_at)) { reached = true; break; }
-        if (!item.path.startsWith(prefix) || item.path.length === prefix.length) continue;
+        if (item?.snapshot_id === link.host_mark) { reached = true; break; }
+        if (typeof item?.path !== 'string' || typeof item.source !== 'string') continue;
+        const slash = item.path.indexOf('/');
+        if (slash < 1 || slash === item.path.length - 1 || foldKey(item.path.slice(0, slash)) !== folder) continue;
         if (item.source === 'upload' && mine !== null && item.prompter_member_id === mine) continue;
-        paths.add(item.path.slice(prefix.length));
+        paths.add(foldKey(item.path.slice(slash + 1)));
         const actor = JENNY_SOURCES.has(item.source) ? 'jenny' : isId('member', item.prompter_member_id) ? item.prompter_member_id : null;
         if (actor !== null && by.length < ACTORS_MAX && !by.includes(actor)) by.push(actor);
       }
-      if (reached || answer.more !== true) return { known: true, paths, by, capped: false };
+      if (reached || answer.more !== true) return { known: true, paths, by, capped: !reached && Boolean(link.host_mark) };
       const next = answer.changes.at(-1)?.snapshot_id;
       if (typeof next !== 'string') return none; // a page that cannot be followed: not known, never a wrong count
       if (pages >= PAGES_MAX) return { known: true, paths, by, capped: true };

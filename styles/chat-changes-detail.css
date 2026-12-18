@@ -183,8 +183,8 @@
   text-overflow: ellipsis;
 }
 .changes-wt-add, .changes-wt-del { line-height: inherit; }
-.changes-wt-add { flex: none; color: var(--widget-tool-success-color); }
-.changes-wt-del { flex: none; color: var(--widget-tool-error-color); }
+.changes-wt-add { flex: none; color: var(--tl-status-ok); }
+.changes-wt-del { flex: none; color: var(--tl-status-error); }
 
 /* Wrap long lines (More, row 206) is the side panel's own diff wrap: `.artifact-panel-nowrap` on the panel, styled
    in artifact-panel-text.css. This page adds no wrap rule of its own. */
@@ -213,8 +213,6 @@
 .changes-detail-page .file-diff-language-dot { margin-block-start: calc((var(--changes-wt-name-line) - 7px) / 2); }
 .changes-detail-page .file-diff-counts,
 .changes-detail-page .file-diff-note { line-height: var(--changes-wt-name-line); }
-.changes-detail-page .file-diff-count-add { color: var(--widget-tool-success-color); }
-.changes-detail-page .file-diff-count-remove { color: var(--widget-tool-error-color); }
 .changes-detail-page .file-diff-note {
   flex: 0 0 auto;
   margin-inline-start: auto;

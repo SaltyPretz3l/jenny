@@ -133,6 +133,8 @@ module.exports = Object.freeze({
   // Row 223 Phase 4: Catch me up in a channel or thread (chat-collab.js); the project's is below.
   'team.chatCatchUp': invokeMethod('team:chat-catch-up'),
   'team.chatCatchUpCancel': invokeMethod('team:chat-catch-up-cancel'),
+  // Row 259 F13: Send an existing channel/thread message to Jenny without posting a duplicate (chat-collab.js).
+  'team.chatAskJenny': invokeMethod('team:chat-ask-jenny'),
   // Row 226: a channel's own Jenny settings (chat-collab.js).
   'team.chatJennyPrefs': invokeMethod('team:chat-jenny-prefs'),
   // Row 226: a channel's daily brief (chat-collab.js).
@@ -222,6 +224,7 @@ module.exports = Object.freeze({
   'team.conversationMessageEdit': invokeMethod('team:conversation-message-edit'),
   'team.conversationMessageDelete': invokeMethod('team:conversation-message-delete'),
   'team.conversationMessageReact': invokeMethod('team:conversation-message-react'),
+  'team.conversationMessageAskJenny': invokeMethod('team:conversation-message-ask-jenny'),
   'team.conversationTyping': invokeMethod('team:conversation-typing'),
   'team.conversationQueueEdit': invokeMethod('team:conversation-queue-edit'),
   'team.conversationQueueRemove': invokeMethod('team:conversation-queue-remove'),

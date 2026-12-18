@@ -9,7 +9,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { OTHER, CHAN, CHAT_MEMBERS, MAYA, flush, msgId, message, chatMember, heldAnswers, ROOT, rootMsg, reply, threadAnswer, openThreadChat,
+const { OTHER, CHAN, CHAT_MEMBERS, MAYA, DOT, flush, msgId, message, chatMember, heldAnswers, key, ROOT, rootMsg, reply, threadAnswer, openThreadChat,
   threadOf, threadIds, openThreadFrom, chatPush, pushMessages } = require('./helpers/team-settings-harness');
 
 const page = (from, n = 100) => Array.from({ length: n }, (_v, i) => reply(10 + from + i));
@@ -191,7 +191,7 @@ test('your reply settling reads once more, also one queued and settled within on
   assert.equal(h.sent('chatThread').at(-1).payload.after_seq, 4);
 });
 
-test('her words arriving in a thread change one text node: N writing frames draw the thread once, and the scroll stays pinned at the bottom', async (t) => {
+test('her words arriving in a thread patch incrementally in place as Markdown: N writing frames draw the thread once, and scroll stays pinned at bottom', async (t) => {
   const { h } = await openThreadChat();
   t.after(h.restore);
   await openThreadFrom(h);
@@ -203,6 +203,13 @@ test('her words arriving in a thread change one text node: N writing frames draw
     return real.call(this, entries, list, ...rest);
   };
   t.after(() => { rows.pendingPosts = real; });
+  const waitFor = async (pred, limitMs = 500) => {
+    const start = Date.now();
+    while (!pred()) {
+      if (Date.now() - start > limitMs) break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
   const stream = (over) => ({ type: 'jenny_stream', channel_id: CHAN, root_id: ROOT, ask_id: 'ask_1', state: 'waiting', text: null, position: null, served_by: null, reason: null, message_id: null, ...over });
   const textNode = () => threadOf(h).querySelector('.team-jenny-live__text');
   chatPush(h, stream({ state: 'reading' }));
@@ -212,19 +219,30 @@ test('her words arriving in a thread change one text node: N writing frames draw
   Object.defineProperties(scroll, { clientHeight: { value: 100, configurable: true }, scrollHeight: { value: 500, configurable: true },
     scrollTop: { get: () => top, set: (v) => { top = v; }, configurable: true } });
   passes = 0;
-  const words = ['Hel', 'Hello', 'Hello there', 'Hello there, I', 'Hello there, I read it'];
+  const words = ['Hel', 'Hello', 'Hello there', 'Hello there, **I**', 'Hello there, **I** read `app.js`'];
   let first = null;
   for (const [i, text] of words.entries()) {
     top = 400; // at the bottom: 500 - 400 - 100
     chatPush(h, stream({ state: 'writing', text }));
-    assert.equal(textNode().textContent, text, 'frame ' + i + ': her words so far');
-    if (i === 0) first = textNode(); else assert.equal(textNode(), first, 'frame ' + i + ': the same node, not a new row');
+    if (i === 0) {
+      first = textNode();
+      assert.equal(first.classList.contains('chat-bubble-markdown'), true, 'live channel text uses chat-bubble-markdown');
+      assert.equal(first.textContent, text, 'first writing frame renders immediately');
+    } else {
+      assert.equal(textNode(), first, 'frame ' + i + ': the same node, not a new row');
+    }
   }
-  assert.equal(passes, 1, 'the thread was drawn once, for the state change; the other frames changed the text only');
+  await waitFor(() => textNode() && textNode().textContent === 'Hello there, I read app.js');
+  assert.equal(textNode(), first, 'same container node kept across coalesced frames');
+  assert.equal(textNode().textContent, 'Hello there, I read app.js');
+  assert.equal(textNode().querySelector('strong').textContent, 'I', 'live Markdown renders bold incrementally');
+  assert.equal(textNode().querySelector('code').textContent, 'app.js', 'live Markdown renders inline code incrementally');
+  assert.equal(passes, 1, 'the thread was drawn once, for the state change; subsequent frames patched incrementally');
   assert.equal(top, 500, 'the log follows the words while it is at the bottom');
   top = 100; // scrolled up
   chatPush(h, stream({ state: 'writing', text: words.at(-1) + ' twice' }));
-  assert.equal(textNode().textContent, 'Hello there, I read it twice');
+  await waitFor(() => textNode() && textNode().textContent === 'Hello there, I read app.js twice');
+  assert.equal(textNode().textContent, 'Hello there, I read app.js twice');
   assert.equal(top, 100, 'scrolled up it holds its place');
   assert.equal(passes, 1, 'still the one draw');
   chatPush(h, stream({ state: 'failed', reason: 'team_jenny_failed' }));
@@ -234,4 +252,44 @@ test('her words arriving in a thread change one text node: N writing frames draw
   chatPush(h, stream({ ask_id: 'ask_2', state: 'writing', text: 'Again' }));
   assert.equal(textNode().textContent, 'Again', 'a new ask is a new row, drawn in full');
   assert.equal(passes, 3);
+});
+
+test('delete confirm modal in channel and thread: Escape keeps thread open, stale delete auto-closes, edit stays inline, and dispose removes it', async (t) => {
+  const { h } = await openThreadChat();
+  t.after(h.restore);
+  await openThreadFrom(h);
+  const doc = h.window.document;
+  const thRow = (seq) => h.view.q(`aside.team-thread .team-msg[data-message-id="${msgId(seq)}"]`);
+  thRow(3).focus();
+  key(h, thRow(3), 'Delete');
+  const dialog = h.modal('[role="dialog"][aria-modal="true"]');
+  assert.ok(dialog && doc.body.contains(dialog) && !h.view.q('.team-confirm'));
+  assert.equal(doc.activeElement, h.modal('[data-step-modal-action="cancel"]'));
+  key(h, dialog, 'Escape');
+  assert.equal(h.modal(), null, 'Escape closes the delete modal');
+  assert.ok(threadOf(h), 'thread column stays open');
+  assert.equal(doc.activeElement, thRow(3), 'focus returns to the reply row');
+  thRow(3).focus();
+  key(h, thRow(3), 'Delete');
+  assert.ok(h.modal());
+  pushMessages(h, [reply(3, { rev: 9, text: '', deleted: { by: DOT, at: new Date().toISOString() } })]);
+  await flush();
+  assert.equal(h.modal(), null, 'stale delete modal auto-closes when the reply is deleted remotely');
+  thRow(4).focus();
+  key(h, thRow(4), 'e');
+  assert.ok(thRow(4).querySelector('.team-edit__input') && !h.modal(), 'reply edit remains inline');
+  key(h, thRow(4).querySelector('.team-edit__input'), 'Escape');
+  thRow(4).focus();
+  key(h, thRow(4), 'Delete');
+  assert.ok(h.modal());
+  h.view.q('[data-team-thread-action="close"]').click();
+  await flush();
+  assert.equal(h.modal(), null, 'closing the thread disposes its open modal');
+  const chRow = h.view.q(`[data-team-region="timeline"] .team-msg[data-message-id="${msgId(1)}"]`);
+  chRow.focus();
+  key(h, chRow, 'Delete');
+  assert.ok(h.modal());
+  pushMessages(h, [], true);
+  await flush();
+  assert.equal(h.modal(), null, 'channel reset removing the message auto-closes its delete modal');
 });

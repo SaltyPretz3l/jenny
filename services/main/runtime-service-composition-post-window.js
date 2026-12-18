@@ -203,19 +203,24 @@ function createPostWindowRuntimeServices({
     logger: log,
   });
   // Repairs a Linux archive publish a previous run was killed in the middle of.
-  try {
-    ollamaInstallService.reconcileArchiveInstall();
-  } catch (error) {
-    log('WARN', 'ollama_install.reconcile_failed', { reason: String(error?.message || error) });
-  }
+  // Installs start from a user action, so this runs after the window commits.
+  setImmediate(() => {
+    try {
+      ollamaInstallService.reconcileArchiveInstall();
+    } catch (error) {
+      log('WARN', 'ollama_install.reconcile_failed', { reason: String(error?.message || error) });
+    }
+  });
   ollamaInstallService.on('install-progress', (payload) => {
     sendBridgeEvent('setup.onOllamaInstallProgress', payload);
   });
   // DEV-ONLY: manual onboarding walkthrough with faked download/install/pull.
   // No-op unless JENNY_ONBOARDING_DEMO=1 (scripts/dev/run-onboarding-demo.js).
-  const onboardingDemo = require('../dev/onboarding-demo-fixtures');
-  if (onboardingDemo.isOnboardingDemo(processRef.env)) {
-    onboardingDemo.applyOnboardingDemo({ setupService, ollamaInstallService });
+  if (processRef.env?.JENNY_ONBOARDING_DEMO) {
+    const onboardingDemo = require('../dev/onboarding-demo-fixtures');
+    if (onboardingDemo.isOnboardingDemo(processRef.env)) {
+      onboardingDemo.applyOnboardingDemo({ setupService, ollamaInstallService });
+    }
   }
   const attachmentAssetStore = new AttachmentAssetStore({
     rootDir: path.join(userDataPath, 'attachments'),
@@ -272,8 +277,13 @@ function createPostWindowRuntimeServices({
     getActionCues: () => shellConfigService.getChatUiState()?.browserUseActionCues !== false,
     persistActionCues: (enabled) => shellConfigService.updateChatUiSettings({ browserUseActionCues: enabled === true }),
   });
-  // Row 196: the computer tool; its modules load on first use and it shares the Live tab's helper.
-  const computerUse = require('./computer-use-composition').createLazyComputerUse({ getRunView: () => getBackendService()?.runView, userDataPath, log });
+  // Row 196 / Row 258: the computer tool; its modules load on first use and it shares the Live tab's helper.
+  const computerUse = require('./computer-use-composition').createLazyComputerUse({
+    getRunView: () => getBackendService()?.runView,
+    getMaxStepsPerTurn: () => shellConfigService.getState()?.computerUseMaxStepsPerTurn ?? null,
+    userDataPath,
+    log,
+  });
   // NOTE: worktreeService is injected into BackendService at construction time
   // (see backend-service-wiring.js) rather than wired here -- the backend service
   // does not exist yet during this composition pass, so a post-hoc assignment guard
@@ -364,7 +374,10 @@ function createPostWindowRuntimeServices({
   );
   // Row 252: desktop only. Files outside a project's folder that Settings allowed that project to read.
   const { FileAccessRuleStore } = require('../tools/file-access-rules');
-  toolPermissionStore.fileAccessRules = new FileAccessRuleStore(path.join(userDataPath, 'file-access-rules.json'), { logger: log });
+  toolPermissionStore.fileAccessRules = new FileAccessRuleStore(path.join(userDataPath, 'file-access-rules.json'), {
+    logger: log, userDataPath, appDataPath: process.env.APPDATA || process.env.XDG_CONFIG_HOME,
+    localAppDataPath: process.env.LOCALAPPDATA,
+  });
   // Preserve a retired per-type inspect deny by disabling the folded capability.
   if (toolPermissionStore.consumeRetiredInspectDenyNotice()) {
     try {

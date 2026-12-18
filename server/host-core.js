@@ -191,7 +191,8 @@ function createHostCore({
       ...(teamApprovals ? { prompterOf: teamApprovals.prompterOf } : {}) });
     router = createCommandRouter({ backend: composition.backend, clients, leases,
       receipts: new CommandReceipts({ filePath: receiptsPath, logger }),
-      bootEpoch, eventStream: events, resolveAttachments: assets.resolveAttachments, canAdmit, canAdmitDeletion,
+      bootEpoch, eventStream: events, resolveAttachments: assets.resolveAttachments,
+      resolveStoredAttachments: assets.resolveStoredAttachments, canAdmit, canAdmitDeletion,
       ...(authorize === undefined ? {} : { authorize }), ...(teamCommands ? { teamCommands } : {}),
       ...(teamApprovals ? { approvals: teamApprovals } : {}), ...(teamCollab ? { teamCollab } : {}),
       // Row 223 Phase 2: a team host's side-threads, `<profile>/team-conv-threads`.

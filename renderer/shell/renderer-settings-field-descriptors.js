@@ -286,7 +286,7 @@
     imageRead: [jt('settings.tools.imageRead.label', 'Image and PDF page reads'), jt('settings.tools.imageRead.description', 'Let the model look at images and PDF pages.')],
     fileTools: [jt('settings.tools.fileTools.label', 'File tools'), jt('settings.tools.fileTools.description', 'Read, write, edit and search files in the workspace.')],
     richFiles: [jt('settings.tools.richFiles.label', 'Rich file reading'), jt('settings.tools.richFiles.description', 'Open PDFs, spreadsheets, documents, slides and notebooks as structured content.')],
-    dataset: [jt('settings.tools.dataset.label', 'Data file queries'), jt('settings.tools.dataset.description', 'Let the model inspect and query large CSV, Parquet and JSON files in the project with read-only SQL.'), jt('settings.tools.dataset.detail', 'Windows only. The first query sets up Jenny\'s Python runtime: about 94 MB, up to ten minutes. Python execution does not need to be on.')],
+    dataset: [jt('settings.tools.dataset.label', 'Data file queries'), jt('settings.tools.dataset.description', 'Let the model inspect and query large CSV, Parquet, JSON, Excel and SQLite files in the project with read-only SQL.'), jt('settings.tools.dataset.detail', 'Windows only. The first query sets up Jenny\'s Python runtime: about 94 MB, up to ten minutes. Python execution does not need to be on.')],
     web: [jt('settings.tools.web.label', 'Web tools'), jt('settings.tools.web.description', 'Search the web and fetch pages.')],
     pythonRuntime: [jt('settings.tools.pythonRuntime.label', 'Python execution'), jt('settings.tools.pythonRuntime.description', 'Run Python with Jenny\'s file access. Asks first, except in Auto in a project.'), jt('settings.tools.pythonRuntime.detail', 'Resource-bounded, but not a filesystem or network sandbox.')],
     worktree: [jt('settings.tools.worktree.label', 'Worktree tools'), jt('settings.tools.worktree.description', 'Create and switch isolated Git worktrees.')],
@@ -298,6 +298,9 @@
   [['imageRead', true], ['fileTools', true], ['richFiles', true], ['dataset', true], ['web', false], ['pythonRuntime', false], ['worktree', false], ['subagents', true], ['bash', true], ['computer', true], ['lsp', true]].forEach(([key, dflt]) => {
     bool('settings-tool-config-' + key, 'tools', 'features', 'toolConfig.' + key, dflt, { lockWhileSaving: false, copy: { label: TOOL_COPY[key][0], description: TOOL_COPY[key][1], detail: TOOL_COPY[key][2] } });
   });
+  def({ id: 'computerUseMaxStepsPerTurnInput', sectionId: 'tools', kind: 'optionalInteger', offValue: null, default: null, control: 'number', controlReason: 'row-258:explicit-toggle-owns-off', adapterId: 'features', key: 'computerUseMaxStepsPerTurn',
+    defaultLabel: jt('settings.tools.computer.stepLimit.offSummary', 'No computer step limit'), validation: { min: 1, max: 1000, step: 1 }, presentation: { offLabel: jt('settings.tools.computer.stepLimit.offSummary', 'No computer step limit') },
+    copy: { label: jt('settings.tools.computer.stepLimit.label', 'Limit computer steps per turn'), description: jt('settings.tools.computer.stepLimit.help', 'Each computer action, including looking at a window or waiting, counts as one step. Other chat limits still apply. You can pause or stop at any time.'), keywords: ['computer', 'step', 'steps', 'limit', 'turn', 'maximum'] } });
   def({ id: 'webSearchProviderSelect', sectionId: 'tools', kind: 'enum', default: 'duckduckgo', adapterId: 'features', key: 'webSearch.provider', options: 'source:webSearchProviders',
     copy: { label: jt('settings.tools.webSearch.providerLabel', 'Search provider'), description: jt('settings.tools.webSearch.providerHelp', 'DuckDuckGo needs no setup.') } });
   def({ id: 'webSearchSearxngUrlField', sectionId: 'tools', kind: 'text', default: '', adapterId: 'features', key: 'webSearch.searxngUrl',
@@ -582,19 +585,8 @@
       copy: { label: group === 'resources' ? label : label + ', ' + side, description: help, keywords: [group, jt('runtime.limits.title', 'Runtime limits')] } });
   });
   return {
-    KINDS,
-    LIMITS_PAGE_GROUPS,
-    defineSettingDescriptor,
-    getSettingDescriptor,
-    getSettingDescriptorByControlId,
-    listSettingDescriptors,
-    listDescriptorCopyEntries,
-    resolveControlKind,
-    registerOptionSource,
-    resolveSettingOptions,
-    normalizeSettingValue,
-    validateSettingValue,
-    isSettingModified,
-    describeSettingDefaultValue,
+    KINDS, LIMITS_PAGE_GROUPS, defineSettingDescriptor, getSettingDescriptor, getSettingDescriptorByControlId,
+    listSettingDescriptors, listDescriptorCopyEntries, resolveControlKind, registerOptionSource, resolveSettingOptions,
+    normalizeSettingValue, validateSettingValue, isSettingModified, describeSettingDefaultValue,
   };
 });

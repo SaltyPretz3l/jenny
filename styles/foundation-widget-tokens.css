@@ -80,14 +80,7 @@
   --widget-tool-code-bg: rgba(0, 0, 0, 0.18);
   --widget-tool-code-color: rgba(210, 218, 245, 0.88);
   --widget-approve-bg: linear-gradient(180deg, rgba(99, 132, 226, 0.78), rgba(76, 103, 186, 0.82));
-  --widget-approve-border: rgba(145, 185, 255, 0.24);
   --widget-approve-color: #fdfefe;
-  --widget-approve-hover-border: rgba(149, 181, 255, 0.38);
-  --widget-deny-bg: rgba(40, 46, 66, 0.6);
-  --widget-deny-border: rgba(126, 136, 176, 0.18);
-  --widget-deny-color: rgba(200, 208, 236, 0.82);
-  --widget-deny-hover-bg: color-mix(in srgb, var(--widget-deny-bg) 82%, var(--bg-surface-2));
-  --widget-deny-hover-border: color-mix(in srgb, var(--widget-deny-border) 82%, var(--border-strong));
 
   /* Interactive Mode */
   --widget-interactive-card-border: rgba(108, 124, 190, 0.22);

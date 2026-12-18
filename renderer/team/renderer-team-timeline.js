@@ -83,9 +83,12 @@
     const doc = root.ownerDocument;
     const win = doc.defaultView;
     helpSeq += 1;
-    // Audit M3: the keys of a log, said once for the log (not on every message).
+    // Audit M3: the keys of a log, said once for the log (not on every message); DMs have no Copy link (L).
+    const helpText = (c) => (c && c.direct
+      ? jt('team.dm.logKeys', 'Arrow keys move between messages. R replies, Shift+F10 opens more actions.')
+      : jt('team.chat.logKeys', 'Arrow keys move between messages. R replies, L copies a link, Shift+F10 opens more actions.'));
     root.innerHTML = '<div class="team-scroll" role="log" aria-live="off" tabindex="-1"></div>'
-      + '<p class="sr-only" data-team-log-help>' + escapeHtml(jt('team.chat.logKeys', 'Arrow keys move between messages. R replies, L copies a link, Shift+F10 opens more actions.')) + '</p>'
+      + '<p class="sr-only" data-team-log-help>' + escapeHtml(helpText(ctx())) + '</p>'
       + inv().actionButton({ label: jt('team.chat.jump', 'Jump to latest'), size: 'sm', className: 'team-jump', dataset: { 'team-timeline': 'jump' } });
     const scroll = root.querySelector('.team-scroll');
     const help = root.querySelector('[data-team-log-help]');
@@ -206,7 +209,7 @@
         const fresh = threadNew.get(message.id) || 0;
         const jennyAfter = jenny().afterFor(message, c, { frame: jenny().liveFrame(chat, teamId, channelId, message.id) });
         const block = files.row(message, c); // built again only when its signature changed
-        items.push({ key: 'msg:' + message.id, kind: 'msg', message, first, body: html, files: block.html, pending: '', edit: part.edit, chips: part.chips, facts: part.facts, foot: part.foot, acts: part.acts, fresh, after: jennyAfter.html,
+        items.push({ key: 'msg:' + message.id, kind: 'msg', message, first, body: html, files: block.html, pending: '', edit: part.edit, chips: part.chips, facts: part.facts, foot: part.foot, acts: part.acts, fresh, after: (part.after || '') + (jennyAfter.html || ''), versionsOpen: part.versionsOpen,
           sig: part.sig === 'edit' ? 'edit' : [message.rev, first, author.name, author.former, deletedBy, message.edited_at, message.reply_count, message.last_reply_at, fresh, names, part.sig, block.sig, jennyAfter.sig].join('|') });
         prev = message;
         const after = placed.after.get(message.seq);
@@ -244,14 +247,19 @@
         el.removeAttribute('data-pending');
       }
       el.innerHTML = rows.rowInnerHtml(item, ctx());
+      const editedBtn = el.querySelector('.team-msg__edited');
+      if (editedBtn) { editedBtn.removeAttribute('aria-haspopup'); editedBtn.setAttribute('aria-expanded', String(Boolean(item.versionsOpen))); }
       rows.hydrateRichBlocks(el);
     }
 
     // Brings the page to `items` (renderer-team-message-row.js `patchRows`).
     // Every pass: the log's name follows the channel's title (a name resolved later, a rename).
     function patch() {
-      const label = jt('team.chat.logLabel', 'Messages in {channel}', { channel: ctx().channelTitle });
+      const c = ctx();
+      const label = jt('team.chat.logLabel', 'Messages in {channel}', { channel: c.channelTitle });
       if (scroll.getAttribute('aria-label') !== label) scroll.setAttribute('aria-label', label);
+      const helpWords = helpText(c);
+      if (help.textContent !== helpWords) help.textContent = helpWords;
       const items = wanted();
       rows.patchRows(scroll, nodes, items, fill, (key) => bodies.delete(key.startsWith('msg:') ? key.slice(4) : key));
       return items;

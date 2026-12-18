@@ -559,3 +559,17 @@ test('hostile message text in a real chat room is text, and the page keeps no ch
   assert.match(room.textContent, /<script>alert\(1\)<\/script> & <b>me<\/b>/);
   assert.deepEqual([...new Set(w.storage.writes)].filter((key) => ![PREF_OPEN_ON, PREF_LAST_STOP].includes(key)), []);
 });
+
+test('composer shows a quiet desktop-only notice when Browser or Computer is enabled on Desktop', async () => {
+  const none = await rig({ snap: snapshot({ session: { ...ROW, desktop_only_tools: [] } }) }).mount();
+  assert.equal(none.q('[data-role="desktop-only-tools"]').textContent, '');
+
+  const browser = await rig({ snap: snapshot({ session: { ...ROW, desktop_only_tools: ['browser_use'] } }) }).mount();
+  assert.equal(browser.q('[data-role="desktop-only-tools"]').textContent, 'Browser runs on Desktop only. Send from your PC to use it.');
+
+  const computer = await rig({ snap: snapshot({ session: { ...ROW, desktop_only_tools: ['computer_use'] } }) }).mount();
+  assert.equal(computer.q('[data-role="desktop-only-tools"]').textContent, 'Computer runs on Desktop only. Send from your PC to use it.');
+
+  const both = await rig({ snap: snapshot({ session: { ...ROW, desktop_only_tools: ['computer_use', 'browser_use'] } }) }).mount();
+  assert.equal(both.q('[data-role="desktop-only-tools"]').textContent, 'Browser and Computer run on Desktop only. Send from your PC to use them.');
+});

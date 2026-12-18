@@ -1,10 +1,11 @@
-/* A message's earlier versions and "Seen by" (row 123, slice 2b-2), for one shown channel's timeline or thread
+/* A message's earlier versions and "Seen by" (row 123, slice 2b-2; row 259 D3 B), for one shown channel's timeline or thread
  * column; made by the message actions (renderer-team-message-actions.js).
  *
- * - "edited" opens the earlier versions from `chatEdits` (online only): oldest first, each with its time and its
- *   text drawn through the same sanitized Markdown path as a message body. The first reads "Original, {time}" only
- *   when the list was not cut for size and its time is the message's `created_at`; ten versions without the
- *   original say the host keeps the last ten; a list cut for size says so. Asked again at each open.
+ * - "edited" toggles an inline collapsible Markdown history block (`.team-inline-hist`) directly under the message body
+ *   using `chatEdits` (online only, cached per message and edit time): oldest first, each with its time and its text
+ *   drawn through the same sanitized Markdown path as a message body. The first reads "Original, {time}" only when the
+ *   list was not cut for size and its time is the message's `created_at`; ten versions without the original say the host
+ *   keeps the last ten; a list cut for size says so.
  * - "Seen by" sits under your own latest live message in the channel's timeline, never in a thread, from the
  *   channel row's `reads` (other members' read positions): seen = a position at or above the message's seq. Where
  *   the audience is known (the team channel: every listed member but you; a direct conversation: its other
@@ -33,72 +34,131 @@
 
   function inv() { return globalThis.inventory || {}; }
 
-  // `ctx()`: the tab's context. `writes.call`: the bounded bridge call. `pop`: the popover. `rowOf(id)`: a message's row.
-  function createReceipts({ chat, teamId, channelId, ctx, writes, pop, rowOf }) {
+  // `ctx()`: the tab's context. `writes.call`: the bounded bridge call. `pop`: the popover (for Seen by). `rowOf(id)`: a message's row. `onChange()`: redraws rows.
+  function createReceipts({ chat, teamId, channelId, ctx, writes, pop, rowOf, onChange = null }) {
     let turn = 0;
     let disposed = false;
+    const openIds = new Set();
+    const cache = new Map(); // messageId -> { loading, edits, trimmed, error, editedAt, turn }
 
     function focusOf(id, selector) {
       return () => { const row = rowOf(id); const el = row && (row.querySelector(selector) || row); if (el) el.focus(); };
     }
 
-    // ------------------------------------------------------------ earlier versions
+    // ------------------------------------------------------------ earlier versions (inline disclosure, D3 B)
+
+    const isVersionsOpen = (id) => Boolean(id && openIds.has(id));
+    function versionsSig(message) {
+      if (!message || message.deleted || !openIds.has(message.id)) return '';
+      const st = cache.get(message.id);
+      if (!st || st.loading) return 'loading';
+      if (st.error) return 'err:' + String(st.error.code || '') + ':' + String(st.error.reason || '');
+      return 'ok:' + st.edits.length + ':' + (st.trimmed ? 1 : 0) + ':' + String(st.editedAt || '');
+    }
 
     function versionsBody(message, state, c, doc) {
-      if (state.loading) return '<p class="team-pop__note">' + escapeHtml(jt('team.hist.loading', 'Loading earlier versions…')) + '</p>';
+      if (state.loading) return '<p class="team-inline-hist__note">' + escapeHtml(jt('team.hist.loading', 'Loading earlier versions…')) + '</p>';
       if (state.error) {
-        return '<p class="team-pop__note" data-tone="danger">' + escapeHtml(jt('team.hist.failed', 'The earlier versions could not be loaded. {reason}', { reason: words.errorText(state.error) })) + '</p>'
-          + '<p class="team-pop__note">' + inv().actionButton({ label: jt('team.chat.tryAgain', 'Try again'), size: 'sm', dataset: { 'team-hist-action': 'retry' } }) + '</p>';
+        return '<p class="team-inline-hist__note" data-tone="danger">' + escapeHtml(jt('team.hist.failed', 'The earlier versions could not be loaded. {reason}', { reason: words.errorText(state.error) })) + '</p>'
+          + '<p class="team-inline-hist__note">' + inv().actionButton({ label: jt('team.chat.tryAgain', 'Try again'), size: 'sm', dataset: { 'team-hist-action': 'retry' } }) + '</p>';
       }
       const original = !state.trimmed && state.edits.length > 0 && rows.toMs(state.edits[0].edited_at) === rows.toMs(message.created_at);
       const list = state.edits.map((entry, i) => {
         const time = words.formatTime(rows.toMs(entry.edited_at));
         const label = original && i === 0 ? jt('team.hist.original', 'Original, {time}', { time }) : jt('team.hist.edited', 'Edited {time}', { time });
-        return '<div class="team-ver"><div class="team-ver__when">' + escapeHtml(label) + '</div><div class="team-ver__text" dir="auto">'
+        return '<div class="team-ver"><div class="team-ver__when">' + escapeHtml(label) + '</div><div class="team-ver__text chat-bubble-markdown" dir="auto">'
           + rows.bodyHtml(entry.text, message.mentions, c, doc) + '</div></div>';
       }).join('');
       const note = state.trimmed ? jt('team.hist.trimmed', 'Older versions are too long to show here.')
         : (!original && state.edits.length >= VERSIONS_KEPT ? jt('team.hist.kept', 'A message keeps its last 10 versions. Older ones are gone.') : '');
-      return list + (note ? '<p class="team-pop__note team-pop__note--end">' + escapeHtml(note) + '</p>' : '');
+      return list + (note ? '<p class="team-inline-hist__note team-inline-hist__note--end">' + escapeHtml(note) + '</p>' : '');
     }
 
-    function versionsHtml(message, state, c, doc) {
+    function inlineVersionsHtml(message, c, doc) {
+      if (!message || message.deleted || !openIds.has(message.id)) return '';
+      const state = cache.get(message.id) || { loading: true, edits: [], trimmed: false, error: null };
       const close = jt('team.dm.close', 'Close (Esc)');
-      return '<h3 class="team-pop__head">' + escapeHtml(jt('team.hist.heading', 'Earlier versions'))
-        + inv().actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: close, title: close, dataset: { 'team-hist-action': 'close' }, trustedHtml: CLOSE }) + '</h3>'
-        + '<p class="team-pop__note">' + escapeHtml(jt('team.hist.audience', 'Everyone who can read this conversation can see these.')) + '</p>'
-        + versionsBody(message, state, c, doc);
+      const heading = !state.loading && !state.error
+        ? jt('team.hist.headingCount', 'Earlier versions ({count})', { count: state.edits.length })
+        : jt('team.hist.heading', 'Earlier versions');
+      return '<div class="team-inline-hist" role="region" aria-label="' + escapeHtml(jt('team.hist.heading', 'Earlier versions')) + '">'
+        + '<div class="team-inline-hist__head"><span class="team-inline-hist__title">' + escapeHtml(heading) + '</span>'
+        + inv().actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: close, title: close, dataset: { 'team-hist-action': 'close' }, trustedHtml: CLOSE }) + '</div>'
+        + '<p class="team-inline-hist__note">' + escapeHtml(jt('team.hist.audience', 'Everyone who can read this conversation can see these.')) + '</p>'
+        + versionsBody(message, state, c, doc || globalThis.document) + '</div>';
     }
 
-    async function loadVersions(message, key) {
+    async function loadVersions(message) {
+      const id = message.id;
       const mine = ++turn;
-      const c = ctx();
-      const doc = (rowOf(message.id) || { ownerDocument: globalThis.document }).ownerDocument;
-      const answer = await writes.call('chatEdits', { channel_id: channelId, message_id: message.id });
-      if (disposed || mine !== turn || !pop.isOpen(key)) return;
-      const ok = answer && answer.ok && Array.isArray(answer.edits);
-      pop.set(versionsHtml(message, ok ? { edits: answer.edits.filter((e) => e && typeof e.text === 'string'), trimmed: answer.trimmed === true }
-        : { error: (answer && answer.error) || NO_ANSWER }, c, doc));
+      cache.set(id, { loading: true, edits: [], trimmed: false, error: null, editedAt: message.edited_at, turn: mine });
+      if (onChange) onChange();
+      const answer = await writes.call('chatEdits', { channel_id: channelId, message_id: id });
+      if (disposed) return;
+      const cur = cache.get(id);
+      if (!cur || cur.turn !== mine) return;
+      const ok = Boolean(answer && answer.ok && Array.isArray(answer.edits));
+      cache.set(id, ok
+        ? { loading: false, edits: answer.edits.filter((e) => e && typeof e.text === 'string'), trimmed: answer.trimmed === true, error: null, editedAt: message.edited_at, turn: mine }
+        : { loading: false, edits: [], trimmed: false, error: (answer && answer.error) || NO_ANSWER, editedAt: message.edited_at, turn: mine });
+      if (openIds.has(id) && onChange) onChange();
     }
 
-    function openVersions(message, anchor) {
+    function toggleVersions(message) {
+      if (!message || message.deleted) return false;
+      const id = message.id;
+      const refocus = focusOf(id, '.team-msg__edited');
+      if (openIds.has(id)) {
+        openIds.delete(id);
+        if (onChange) onChange();
+        refocus();
+        return false;
+      }
+      if (!ctx().online) return false;
+      openIds.add(id);
+      const cached = cache.get(id);
+      if (!cached || cached.error || cached.editedAt !== message.edited_at) {
+        if (!cached || !cached.loading || cached.editedAt !== message.edited_at) void loadVersions(message);
+        else if (onChange) onChange();
+      } else if (onChange) onChange();
+      refocus();
+      return true;
+    }
+
+    function retryVersions(message) {
       if (!message || message.deleted || !ctx().online) return;
-      const key = 'hist:' + message.id;
-      if (pop.isOpen(key)) { pop.close(); return; }
-      const c = ctx();
-      const doc = anchor.ownerDocument;
-      const el = pop.open({ key, className: 'team-pop--hist', label: jt('team.hist.heading', 'Earlier versions'), html: versionsHtml(message, { loading: true }, c, doc),
-        anchor, keep: rows.openerOf(rowOf, message.id, '[data-team-msg-action="versions"]'), restore: focusOf(message.id, '[data-team-msg-action="versions"]') });
-      if (!el) return;
-      el.addEventListener('click', (event) => {
-        const control = event.target.closest && event.target.closest('[data-team-hist-action]');
-        if (!control) return;
-        if (control.dataset.teamHistAction === 'close') pop.close();
-        else { pop.set(versionsHtml(message, { loading: true }, ctx(), doc)); void loadVersions(message, key); }
-      });
-      const close = el.querySelector('[data-team-hist-action="close"]');
-      if (close) close.focus();
-      void loadVersions(message, key);
+      openIds.add(message.id);
+      void loadVersions(message);
+    }
+
+    function closeVersions(id, restoreFocus = false) {
+      if (!id || !openIds.has(id)) return false;
+      openIds.delete(id);
+      if (onChange) onChange();
+      if (restoreFocus) focusOf(id, '.team-msg__edited')();
+      return true;
+    }
+
+    function onHistClick(event, root, messageOf) {
+      const hist = event.target && event.target.closest ? event.target.closest('[data-team-hist-action]') : null;
+      if (!hist || hist.disabled || !root.contains(hist)) return false;
+      const row = hist.closest('.team-msg');
+      const id = row && row.dataset.messageId;
+      if (!id) return true;
+      if (hist.dataset.teamHistAction === 'close') closeVersions(id, true);
+      else if (hist.dataset.teamHistAction === 'retry') retryVersions(messageOf(id));
+      return true;
+    }
+
+    function onHistEscape(event) {
+      const target = event.target;
+      const row = target && target.closest ? target.closest('.team-msg[data-message-id]') : null;
+      const id = row && row.dataset.messageId;
+      if (!id || !openIds.has(id)) return false;
+      if (!target.closest('.team-inline-hist') && !target.classList.contains('team-msg__edited')) return false;
+      event.preventDefault();
+      closeVersions(id, true);
+      return true;
     }
 
     // ------------------------------------------------------------ seen by
@@ -159,8 +219,8 @@
     }
 
     return {
-      seenHtml, openVersions, openSeen,
-      dispose() { disposed = true; turn += 1; },
+      seenHtml, toggleVersions, openVersions: toggleVersions, retryVersions, closeVersions, isVersionsOpen, versionsSig, inlineVersionsHtml, onHistClick, onHistEscape, openSeen,
+      dispose() { disposed = true; turn += 1; openIds.clear(); cache.clear(); },
     };
   }
 

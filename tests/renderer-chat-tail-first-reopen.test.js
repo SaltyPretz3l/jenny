@@ -265,3 +265,35 @@ test('reopening a chat whose timeline was emptied since its last full render mou
   assert.equal(chat.mounted().length, TAIL_ARTICLE_COUNT, 'the tail window is mounted again');
   assert.equal(chat.shells().length, 240 - TAIL_ARTICLE_COUNT, 'the older articles are shells again');
 });
+
+test('direct deferred shell building skips full markup for older settled articles while keeping pinned turns and tail full', (t) => {
+  const { createTailFirstPass } = require('../renderer/chat/renderer-render-pipeline-tail-first-reopen');
+  const { messages, projectionContext } = buildConversation(60, { pinnedTurns: [5] });
+  const threadTree = { roots: messages.map((message) => ({ id: message.id, message })), nodeById: new Map() };
+  const pass = createTailFirstPass({ projectionContext, threadTree });
+  const fullBuilt = [];
+  const shellBuilt = [];
+  const wrapped = pass.wrap((message, renderOptions) => {
+    if (renderOptions?.tailFirstShell) {
+      shellBuilt.push(message.id);
+      const placeholder = renderOptions.tailFirstShell.buildPlaceholder(message.role, 'complete', message.content);
+      renderOptions.tailFirstShell.shell = {
+        rowIds: [`turn:${message.turn_id}:row:${message.role}`],
+        toolCallIds: message.role === 'assistant' ? [`call-${message.turn_id}`] : [],
+        semanticPreview: placeholder.semanticPreview,
+      };
+      return `<article class="chat-entry ${message.role}" data-message-id="${escapeHtml(message.id)}" data-predicted-height="120" style="min-height: 120px" data-virtualized="true">${placeholder.innerHtml}</article>`;
+    }
+    fullBuilt.push(message.id);
+    return buildArticleMarkup(message);
+  });
+  const html = threadTree.roots.map((node) => wrapped(node.message)).join('');
+  const result = pass.finish(html);
+
+  // 120 articles total: 32 tail + 2 pinned (user-5, assistant-5) built in full; 86 built directly as shells.
+  assert.equal(fullBuilt.length, TAIL_ARTICLE_COUNT + 2);
+  assert.ok(fullBuilt.includes('user-5') && fullBuilt.includes('assistant-5'), 'pinned turn built in full');
+  assert.equal(shellBuilt.length, 120 - TAIL_ARTICLE_COUNT - 2);
+  assert.equal(result.shells.size, shellBuilt.length);
+  assert.deepEqual(result.shells.get('assistant-3').toolCallIds, ['call-turn-3']);
+});

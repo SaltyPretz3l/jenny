@@ -472,3 +472,50 @@ test('expired staged images remain owned by durable paused work across reconstru
   createAssetCommands({ backend, userDataPath: root }).pruneExpired();
   assert.equal(fs.existsSync(resolved.attachments[0].assetPath), false, 'terminal unreferenced media returns to normal expiry');
 });
+
+// Row 249 D6: Team redo resolves canonical stored image and text attachments even after staged TTL expires.
+test('resolveStoredAttachments hydrates canonical image and text entries after staged expiry and fails closed on gaps', async (t) => {
+  const { normalizeAttachmentMetadataList } = require('../../services/attachment-metadata');
+  const root = makeTemp(t);
+  const messages = { session_1: [] };
+  const backend = makeBackend(root, messages);
+  let commands = createAssetCommands({ backend, userDataPath: root });
+  const imgUp = commands.upload({ deviceId: 'device_a', bytes: pngBytes(), displayName: 'shot.png', mimeType: 'image/png' });
+  const txtUp = commands.upload({ deviceId: 'device_a', bytes: Buffer.from('hello redo', 'utf8'), displayName: 'notes.txt', mimeType: 'text/plain' });
+  const initial = await commands.resolveAttachments([imgUp.attachment.id, txtUp.attachment.id], { deviceId: 'device_a', sessionId: 'session_1' });
+  assert.equal(initial.ok, true);
+  const stored = normalizeAttachmentMetadataList(initial.attachments);
+  messages.session_1.push({ id: 'm1', role: 'user', content: 'see files', attachments: stored });
+  // Expire staged metadata and prune; referenced canonical files survive.
+  const metadataPath = path.join(root, 'host-attachments.json');
+  const metadata = readJson(metadataPath);
+  for (const record of metadata.records) {
+    record.expires_at = Date.now() - 1; record.created_at = record.expires_at - STAGED_TTL_MS;
+  }
+  writeJson(metadataPath, metadata);
+  commands = createAssetCommands({ backend, userDataPath: root });
+  commands.pruneExpired();
+  const hydrated = await commands.resolveStoredAttachments(stored, { sessionId: 'session_1', messageId: 'm1' });
+  assert.equal(hydrated.ok, true, JSON.stringify(hydrated));
+  assert.equal(hydrated.attachments.length, 2);
+  assert.equal(hydrated.attachments[0].kind, 'image');
+  assert.equal(hydrated.attachments[0].id, imgUp.attachment.id);
+  assert.equal(fs.existsSync(hydrated.attachments[0].assetPath), true);
+  assert.equal(hydrated.attachments[1].kind, 'text');
+  assert.equal(hydrated.attachments[1].id, txtUp.attachment.id);
+  assert.equal(hydrated.attachments[1].text, 'hello redo');
+  // Cross-session or wrong-message reference fails closed (canonical reference required).
+  assert.equal((await commands.resolveStoredAttachments(stored, { sessionId: 'session_other' })).error.reason, 'attachment_reference_not_found');
+  assert.equal((await commands.resolveStoredAttachments(stored, { sessionId: 'session_1', messageId: 'm_other' })).error.reason, 'attachment_reference_not_found');
+  // Unsupported kind, invalid sizeBytes, or missing content fails closed.
+  messages.session_1.push({ id: 'm_bad', role: 'user', content: 'bad', attachments: [
+    { id: 'aud_1', kind: 'audio', displayName: 'clip.wav', mimeType: 'audio/wav', sizeBytes: 12, assetPath: stored[0].assetPath },
+    { id: txtUp.attachment.id, kind: 'text', displayName: 'notes.txt', sizeBytes: 0 },
+  ] });
+  assert.equal((await commands.resolveStoredAttachments([messages.session_1[1].attachments[0]], { sessionId: 'session_1', messageId: 'm_bad' })).ok, false);
+  assert.equal((await commands.resolveStoredAttachments([messages.session_1[1].attachments[1]], { sessionId: 'session_1', messageId: 'm_bad' })).error.reason, 'attachment_file_invalid');
+  fs.unlinkSync(stored[0].assetPath);
+  assert.equal((await commands.resolveStoredAttachments(stored, { sessionId: 'session_1', messageId: 'm1' })).ok, false, 'missing image fails closed');
+  fs.unlinkSync(path.join(root, 'attachments', 'host-text', `${txtUp.attachment.id}.json`));
+  assert.equal((await commands.resolveStoredAttachments([stored[1]], { sessionId: 'session_1', messageId: 'm1' })).ok, false, 'missing text fails closed');
+});

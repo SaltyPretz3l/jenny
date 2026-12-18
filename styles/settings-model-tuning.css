@@ -92,7 +92,9 @@
 }
 
 .model-tuning-row--wide,
-.model-tuning-row[data-model-tuning-row="engine"] {
+.model-tuning-row[data-model-tuning-row="engine"],
+.model-tuning-row[data-model-tuning-row="slots"],
+.model-tuning-row[data-model-tuning-row="kvCacheType"] {
   grid-template-columns: minmax(0, 1fr) auto;
 }
 

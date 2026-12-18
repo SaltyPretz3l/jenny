@@ -219,7 +219,7 @@ def _looks_like_envelope(text: str) -> bool:
         return False
     try:
         decoded = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return text.startswith("{") and _ENVELOPE_KEY_RE.search(text) is not None
     candidates = decoded if isinstance(decoded, list) else [decoded]
     return any(
@@ -242,7 +242,7 @@ def _malformed_structured_result(
     if text is None:
         return None
     message = ""
-    with suppress(ValueError):
+    with suppress(ValueError, RecursionError):
         decoded = json.loads(text)
         if isinstance(decoded, dict) and isinstance(decoded.get("message"), str):
             message = decoded["message"].strip()
@@ -415,7 +415,7 @@ def _replayed_call_arguments(raw: Any) -> dict[str, Any]:
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             return {}
     if not isinstance(raw, dict):
         return {}
@@ -453,7 +453,7 @@ def _jsonl_event_counts(stdout: str) -> dict[str, int]:
     for line in stdout.split("\n"):
         try:
             event = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if not isinstance(event, dict):
             continue
@@ -478,7 +478,7 @@ def _agent_message_parts(
             continue
         try:
             event = json.loads(line)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):
             continue
         saw_json = True
         if not isinstance(event, dict):

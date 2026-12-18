@@ -189,7 +189,7 @@
         languageId,
         languageDot: codeHighlight.getLanguageDot ? codeHighlight.getLanguageDot(languageId) : undefined,
         bodyHtml: file.expanded === true ? buildRowBody(file, languageId, review) : undefined,
-        openDataset: { 'changes-wt-open': file.path },
+        openDataset: String(file.change || '') === 'deleted' ? undefined : { 'changes-wt-open': file.path },
         openLabel: jt('chat.changesDetail.openInWorkspace', 'Open {path} in Workspace', { path: String(file.path).slice(0, 240) }),
         escapeHtml: escape,
         actionButton,

@@ -43,6 +43,7 @@
 
   const COPY_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3.5 10.5v-7a1 1 0 0 1 1-1h7"/></svg>';
   const WORK_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="9" rx="1.5"/><path d="M9.5 3.5v9"/></svg>';
+  const DOTS_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="12.5" cy="8" r="1.2"/></svg>';
   const SEP = '\u0000';
   const SEGMENT_GAP = '\n\n';
   const rowKey = (el) => (el.dataset.turnId ? 't:' + el.dataset.turnId : 'm:' + (el.dataset.messageId || ''));
@@ -58,9 +59,10 @@
   const NO_THREADS = { rootOfItem: () => null, threadOf: () => null, mayReply: () => false, replyButton: () => '' };
   // `refChips`: { rowHtml(message) } (renderer-team-project-refs.js), the chips under a sent teammate message, or null.
   // `files`: { html(ownerKey, attachments) } (renderer-team-project-attachments.js), the files of a sent ask, under its text, or null.
-  function createRows({ nameOf, markdown, liveMarkdown = markdown, timeText, dayLabel, roleOf = () => '', marks = () => null, online = () => true, threads = () => NO_THREADS, refChips = null, files = null }) {
+  function createRows({ nameOf, markdown, liveMarkdown = markdown, timeText, dayLabel, roleOf = () => '', marks = () => null, online = () => true, threads = () => NO_THREADS, refChips = null, files = null, versionsOpen = () => false }) {
     const cache = new Map(); // 'm:' or 't:' + id -> { key, html }
     const bodies = new Map(); // the same key -> { text, html }
+    const leadBodies = new Map(); // turn key -> { text, html }
     let active = ''; // the key of the row that holds the tab stop
     const nameFor = (id) => tl.clean(nameOf(id), 64);
 
@@ -73,7 +75,7 @@
     const ctx = { author, nameOf: nameFor, get online() { return online(); } };
 
     // An item as the row `rowInnerHtml` draws: the host message's `content` and `timestamp` as `text` and `created_at`.
-    function shape(item, bodyOf) {
+    function shape(item, bodyOf, toolsRunningOf) {
       const side = threads() || NO_THREADS;
       const root = side.rootOfItem(item);
       const count = root ? side.threadOf(root.id) : null;
@@ -83,15 +85,25 @@
         const messages = Array.isArray(item.messages) ? item.messages : [];
         const live = typeof bodyOf === 'function' ? bodyOf(item) : null;
         const isLive = typeof live === 'string';
+        const runningTools = typeof toolsRunningOf === 'function' && Boolean(toolsRunningOf(item));
         const text = isLive ? live : str(item.text);
         let leadIn = '';
         let finalText = text;
-        if (!isLive) {
-          const segs = typeof item.leadIn === 'string' && typeof item.finalText === 'string' ? item : tl.spokenSegments(messages);
-          if (segs.leadIn && segs.finalText) { leadIn = segs.leadIn; finalText = segs.finalText; }
+        if (runningTools && text) {
+          leadIn = text;
+          finalText = '';
+        } else if (!isLive) {
+          const segs = typeof item.leadIn === 'string' && typeof item.finalText === 'string' ? item : tl.spokenSegments(messages, { running: item.status === 'running' });
+          if (segs.leadIn) { leadIn = segs.leadIn; finalText = segs.finalText; }
+        } else if (item.leadIn && text === item.leadIn) {
+          leadIn = item.leadIn;
+          finalText = '';
         } else if (item.leadIn && text.startsWith(item.leadIn + SEGMENT_GAP)) {
           leadIn = item.leadIn;
           finalText = text.slice(item.leadIn.length + SEGMENT_GAP.length);
+        } else if (item.tools > 0 && item.text && text === item.text && item.status === 'running') {
+          leadIn = item.text;
+          finalText = '';
         } else if (item.tools > 0 && item.text && text.startsWith(item.text + SEGMENT_GAP)) {
           leadIn = item.text;
           finalText = text.slice(item.text.length + SEGMENT_GAP.length);
@@ -112,14 +124,25 @@
           ...(team && !deleted && m.edited_at ? { edited_at: when(m.edited_at) } : {}), ...(deleted ? { deleted } : {}) } };
     }
 
-    function body(key, text, live, mentions = [], leadIn = '', finalText = '') {
-      if (!text) return { html: '', rev: 0 };
-      const split = Boolean(leadIn && finalText);
-      const seen = (split ? leadIn + '\u0001' + finalText : text) + (mentions.length ? SEP + mentions.join(',') : '');
+    function leadBody(key, leadIn, live) {
+      if (!leadIn) return '';
+      const hit = leadBodies.get(key);
+      if (hit && hit.text === leadIn) return hit.html;
+      const html = String((live ? liveMarkdown(leadIn) : markdown(leadIn, [])) || '');
+      leadBodies.set(key, { text: leadIn, html });
+      return html;
+    }
+    const leadCountOf = (leadIn) => (leadIn ? leadIn.split(/\n{2,}/).filter((p) => p.trim()).length : 0);
+
+    function body(key, text, live, mentions = [], leadIn = '', finalText = '', separateLead = false) {
+      const target = separateLead ? finalText : text;
+      if (!target) return { html: '', rev: 0 };
+      const split = !separateLead && Boolean(leadIn && finalText);
+      const seen = (split ? leadIn + '\u0001' + finalText : target) + (mentions.length ? SEP + mentions.join(',') : '');
       const hit = bodies.get(key);
       if (hit && hit.text === seen) return hit;
       const render = (src) => String((live ? liveMarkdown(src) : markdown(src, mentions)) || '');
-      const html = split ? '<div class="team-msg__lead-in">' + render(leadIn) + '</div>' + render(finalText) : render(text);
+      const html = split ? '<div class="team-msg__lead-in">' + render(leadIn) + '</div>' + render(finalText) : render(target);
       const entry = { text: seen, html, rev: (hit ? hit.rev : 0) + 1 };
       bodies.set(key, entry);
       return entry;
@@ -133,27 +156,51 @@
     function actsHtml(s, mark) {
       const copyLabel = jt('team.conv.copy', 'Copy message');
       const workLabel = jt('team.turn.showWorkTitle', 'Show Jenny’s work');
+      const moreLabel = jt('team.acts.more', 'More actions');
       const work = s.turn ? actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: workLabel, title: workLabel,
         dataset: { 'project-action': 'turn-open', 'turn-id': s.id }, trustedHtml: WORK_ICON }) : '';
       const copy = s.copyId ? actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: copyLabel, title: copyLabel,
         dataset: { 'project-action': 'copy', 'message-id': s.copyId }, trustedHtml: COPY_ICON }) : '';
       const smiley = mark && !s.message.deleted ? mark.smiley || '' : '';
       const reply = s.thread && s.thread.reply ? (threads() || NO_THREADS).replyButton(s.thread.root) : '';
-      if (!reply && !work && !copy && !smiley) return '';
-      return '<div class="team-acts" role="toolbar" aria-label="' + escapeHtml(jt('team.acts.label', 'Message actions')) + '">' + reply + smiley + work + copy + '</div>';
+      const more = !s.message.deleted ? actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: moreLabel, title: moreLabel,
+        ariaHaspopup: 'menu', ariaExpanded: false, dataset: s.turn ? { 'project-action': 'row-menu', 'turn-id': s.id } : { 'project-action': 'row-menu', 'message-id': s.id },
+        trustedHtml: DOTS_ICON }) : '';
+      if (!reply && !work && !copy && !smiley && !more) return '';
+      return '<div class="team-acts" role="toolbar" aria-label="' + escapeHtml(jt('team.acts.label', 'Message actions')) + '">' + reply + smiley + work + copy + more + '</div>';
+    }
+
+    // Row 259 D3 B: inline Markdown edit history under the message body, toggled by clicking `(edited)`.
+    function histHtml(s, open) {
+      if (!open || !s.team || s.message.deleted) return '';
+      const edits = Array.isArray(s.raw && s.raw.edits) ? s.raw.edits.filter((e) => e && typeof e.text === 'string').slice(-20).reverse() : [];
+      if (!edits.length) return '';
+      const heading = jt('team.hist.count', 'Earlier versions ({count})', { count: edits.length });
+      const items = edits.map((e) => '<div class="team-ver"><div class="team-ver__when">' + escapeHtml(timeText(e.edited_at))
+        + '</div><div class="team-ver__text chat-bubble-markdown" dir="auto">' + String(markdown(e.text, s.mentions) || '') + '</div></div>').join('');
+      return '<div class="team-inline-hist" role="region" aria-label="' + escapeHtml(heading) + '"><div class="team-inline-hist__head">'
+        + escapeHtml(heading) + '</div><p class="team-inline-hist__note">'
+        + escapeHtml(jt('team.hist.audience', 'Everyone who can read this conversation can see these.')) + '</p>' + items + '</div>';
+    }
+    function withEditedExpanded(html, open) {
+      return html.replace(/<button\b[^>]*class="team-msg__edited"[^>]*>/, (tag) => tag.replace(/ aria-haspopup="dialog"/, '')
+        .replace(/ aria-expanded="(?:true|false)"/, '').replace(/>$/, ' aria-expanded="' + Boolean(open) + '">'));
     }
 
     return {
-      // The whole log: `items` from groupTurns (and the controller's own member items); `leadOf(item)`, `footOf(item)`:
-      // trusted markup or ''; `bodyOf(item)`: a turn's text to show instead of its saved one (the live stream's), or null;
+      // The whole log: `items` from groupTurns (and the controller's own member items); `beforeOf(item, speech)` /
+      // `afterOf(item, speech)` (or legacy `leadOf(item)`), `footOf(item)`: trusted markup or ''; `bodyOf(item)`: a
+      // turn's text to show instead of its saved one (the live stream's), or null; `toolsRunningOf(item)`: true while a
+      // tool is actively running; `streamKeyOf(item)`: stable token while incremental live streaming owns `.team-msg__text`;
       // `after`: the item drawn just before these in another region (its day and run carry on, no divider repeats).
-      html(items, { leadOf, footOf, bodyOf, after } = {}) {
+      html(items, { beforeOf, afterOf, leadOf, footOf, bodyOf, toolsRunningOf, streamKeyOf, after } = {}) {
+        const splitSlots = typeof beforeOf === 'function' || typeof afterOf === 'function';
         let out = '';
         let prev = null;
         let prevAsked = false;
         let day = '';
         if (after && (after.kind === 'turn' || (after.kind === 'member' && after.message))) {
-          const was = shape(after, null);
+          const was = shape(after, null, null);
           prev = was.message;
           prevAsked = was.asked;
           day = row.dayKey(prev.created_at);
@@ -168,13 +215,16 @@
             continue;
           }
           if (!item || !(item.kind === 'turn' || (item.kind === 'member' && item.message && typeof item.message === 'object'))) continue;
-          const s = shape(item, bodyOf);
+          const s = shape(item, bodyOf, toolsRunningOf);
           const dayKey = row.dayKey(s.message.created_at);
           if (dayKey && dayKey !== day) { out += '<div class="team-day" role="separator">' + escapeHtml(dayLabel(dayKey)) + '</div>'; day = dayKey; prev = null; }
           // Jenny's row always starts a run; so does a prompt row after a teammate message (its "asked Jenny" tag stands by
           // the name) and a teammate message after a prompt.
           const first = s.turn || s.asked !== prevAsked || !row.sameRun(prev, s.message);
-          const lead = typeof leadOf === 'function' ? String(leadOf(item) || '') : '';
+          const separateLead = splitSlots && s.turn;
+          const speech = separateLead ? { leadIn: s.leadIn, finalText: s.finalText, leadInHtml: leadBody(s.key, s.leadIn, s.live), leadInCount: leadCountOf(s.leadIn), live: s.live } : null;
+          const beforeHtml = splitSlots ? (typeof beforeOf === 'function' ? String(beforeOf(item, speech) || '') : '') : '';
+          const afterHtml = splitSlots ? (typeof afterOf === 'function' ? String(afterOf(item, speech) || '') : '') : (typeof leadOf === 'function' ? String(leadOf(item) || '') : '');
           const mark = s.team ? marks(s.raw) : null;
           const foot = (typeof footOf === 'function' ? String(footOf(item) || '') : '') + (mark ? mark.note || '' : '');
           const who = author(s.message.author);
@@ -183,17 +233,22 @@
           const links = s.team && refChips && !s.message.deleted ? String(refChips.rowHtml(s.raw) || '') : '';
           // Row 223 L74.2: a sent ask's files, under its text (the markup carries their ids, so it keys the row; the bytes never enter it).
           const sent = !s.turn && files && !s.message.deleted ? String(files.html('msg:' + s.id, s.raw.attachments) || '') : '';
-          const key = [first, who.name, who.former ? 1 : 0, role, s.message.created_at, timeText(s.message.created_at), s.message.text, s.leadIn || '', s.finalText || '', s.copyId, lead, foot, s.mentions.join(','),
-            s.message.edited_at || '', s.message.deleted ? s.message.deleted.by : '', mark ? mark.sig + '|' + (mark.smiley || '') : '', online(),
-            s.message.reply_count, s.message.last_reply_at || '', s.thread ? s.thread.reply : '', links, sent].join(SEP);
+          const histOpen = Boolean(s.team && !s.message.deleted && s.message.edited_at && versionsOpen(s.id));
+          const editsSig = histOpen && Array.isArray(s.raw && s.raw.edits) ? s.raw.edits.map((e) => (e ? e.edited_at : '')).join(',') : '';
+          const streamKey = s.turn && s.live && s.finalText && typeof streamKeyOf === 'function' ? str(streamKeyOf(item)) : '';
+          const key = [first, who.name, who.former ? 1 : 0, role, s.message.created_at, timeText(s.message.created_at), streamKey ? '' : s.message.text, s.leadIn || '', streamKey ? '' : (s.finalText || ''), s.copyId, beforeHtml, afterHtml, foot, s.mentions.join(','),
+            s.message.edited_at || '', histOpen ? 1 : 0, editsSig, s.message.deleted ? s.message.deleted.by : '', mark ? mark.sig + '|' + (mark.smiley || '') : '', online(),
+            s.message.reply_count, s.message.last_reply_at || '', s.thread ? s.thread.reply : '', links, sent, streamKey].join(SEP);
           const hit = cache.get(s.key);
           if (hit && hit.key === key) out += hit.html;
           else {
-            const rendered = body(s.key, s.message.text, s.live, s.mentions, s.leadIn, s.finalText);
-            const bodyKeep = rendered.rev ? s.key + ':' + rendered.rev + (s.message.edited_at ? ':e:' + s.message.edited_at + ':' + (online() ? 1 : 0) : '') : '';
-            const parts = { message: s.message, first, after: lead, body: rendered.html, bodyKeep, foot, acts: actsHtml(s, mark), author: tags(s, who, role),
+            const rendered = streamKey ? { html: '', rev: 0 } : body(s.key, s.message.text, s.live, s.mentions, s.leadIn, s.finalText, separateLead);
+            const bodyKeep = streamKey ? 'stream:' + streamKey : (rendered.rev ? s.key + ':' + rendered.rev + (s.message.edited_at ? ':e:' + s.message.edited_at + ':' + (online() ? 1 : 0) + ':' + (histOpen ? 1 : 0) : '') : '');
+            const hist = histHtml(s, histOpen);
+            const parts = { message: s.message, first, before: beforeHtml, after: afterHtml + hist, body: rendered.html, bodyKeep, foot, acts: actsHtml(s, mark), author: tags(s, who, role),
               ...(links || sent ? { files: sent + links } : {}), ...(mark ? { chips: mark.chips, facts: mark.facts } : {}) };
-            const inner = row.rowInnerHtml(parts, ctx);
+            const rawInner = row.rowInnerHtml(parts, ctx);
+            const inner = s.message.edited_at ? withEditedExpanded(rawInner, histOpen) : rawInner;
             const html = '<div class="team-msg" data-first="' + first + '" ' + s.attr + '="' + escapeHtml(s.id) + '"' + (s.team ? ' data-team-message="true"' : '') + (s.asked ? ' data-asked-jenny="true"' : '') + ' tabindex="-1">' + inner + '</div>';
             cache.set(s.key, { key, html });
             out += html;
@@ -206,10 +261,10 @@
       // Only the rows with these ids (message ids and turn ids) keep their markup.
       keep(ids) {
         const kept = new Set(Array.isArray(ids) ? ids : []);
-        for (const key of [...cache.keys()]) if (!kept.has(key.slice(2))) { cache.delete(key); bodies.delete(key); }
+        for (const key of [...cache.keys()]) if (!kept.has(key.slice(2))) { cache.delete(key); bodies.delete(key); leadBodies.delete(key); }
       },
       size: () => cache.size,
-      clear() { cache.clear(); bodies.clear(); },
+      clear() { cache.clear(); bodies.clear(); leadBodies.clear(); },
       // The roving tab stop over the rows in `scroll`: after each write of the log, the one row that holds it again.
       rove(scroll) {
         const list = Array.from(scroll.querySelectorAll('.team-msg'));

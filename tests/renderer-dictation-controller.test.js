@@ -355,3 +355,66 @@ test('a disabled generic mic does nothing, and with dictation off the shortcut i
   await flush();
   assert.equal(off.calls.start, 0);
 });
+
+test('multiple Team composers (channel, channel thread, project side-thread) isolate mic buttons and Ctrl+Space targets', async () => {
+  const h = setup();
+  await flush();
+  const teamView = h.doc.createElement('section');
+  teamView.id = 'teamView';
+  teamView.innerHTML = `
+    <div class="team-main">
+      <div class="team-msg" tabindex="-1" id="mainMsg"></div>
+      <div class="team-composer"><textarea id="chanIn" data-dictation-target="team-channel"></textarea><button id="chanMic" data-dictation-button="true"></button></div>
+    </div>
+    <div class="team-thread">
+      <div class="team-msg" tabindex="-1" id="threadMsg"></div>
+      <div class="team-composer"><textarea id="threadIn" data-dictation-target="team-thread"></textarea><button id="threadMic" data-dictation-button="true"></button></div>
+    </div>
+    <div class="team-col-thread">
+      <div class="team-composer"><textarea id="projThreadIn" data-dictation-target="team-project-thread"></textarea><button id="projThreadMic" data-dictation-button="true"></button></div>
+    </div>
+  `;
+  h.doc.body.appendChild(teamView);
+  for (const id of ['chanIn', 'threadIn', 'projThreadIn']) h.doc.getElementById(id).getClientRects = () => [{}];
+
+  // Mic click in thread targets ONLY threadIn and presses ONLY threadMic.
+  const threadMic = h.doc.getElementById('threadMic');
+  const chanMic = h.doc.getElementById('chanMic');
+  threadMic.dispatchEvent(new h.window.MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }));
+  await flush();
+  assert.equal(threadMic.getAttribute('aria-pressed'), 'true');
+  assert.equal(chanMic.getAttribute('aria-pressed'), null);
+  h.clock.t += 1500;
+  h.window.dispatchEvent(new h.window.MouseEvent('pointerup', { bubbles: true }));
+  await flush();
+  assert.equal(h.doc.getElementById('threadIn').value, 'hello there');
+  assert.equal(h.doc.getElementById('chanIn').value, '');
+
+  // Ctrl+Space inside project side-thread textarea records directly into it.
+  h.doc.getElementById('projThreadIn').focus();
+  h.key('keydown', { code: 'Space', key: ' ', ctrlKey: true });
+  await flush();
+  h.clock.t += 1500;
+  h.key('keyup', { code: 'Space', key: ' ' });
+  await flush();
+  assert.equal(h.doc.getElementById('projThreadIn').value, 'hello there');
+
+  // Ctrl+Space in Team view while focused on a thread message prefers the thread composer.
+  h.state.ui.activeView = 'team';
+  h.doc.getElementById('threadMsg').focus();
+  h.key('keydown', { code: 'Space', key: ' ', ctrlKey: true });
+  await flush();
+  h.clock.t += 1500;
+  h.key('keyup', { code: 'Space', key: ' ' });
+  await flush();
+  assert.equal(h.doc.getElementById('threadIn').value, 'hello there hello there');
+
+  // Ctrl+Space in Team view while focused on a main timeline message targets the channel composer.
+  h.doc.getElementById('mainMsg').focus();
+  h.key('keydown', { code: 'Space', key: ' ', ctrlKey: true });
+  await flush();
+  h.clock.t += 1500;
+  h.key('keyup', { code: 'Space', key: ' ' });
+  await flush();
+  assert.equal(h.doc.getElementById('chanIn').value, 'hello there');
+});

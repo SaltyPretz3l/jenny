@@ -5,15 +5,17 @@ from __future__ import annotations
 import sys
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 _MIN_APPROVAL_PLAN_TTL_SECONDS = 60.0
+APPROVAL_PLAN_TTL_GRACE_SECONDS = 30.0
 # A plan must outlive the wait it serves, or the person's Allow finds nothing to run. The longest
 # wait is the 4-hour window of a stream the idle guard paused
-# (request_dispatch_chat.UNATTENDED_PAUSE_APPROVAL_TIMEOUT_SECONDS). The count and byte ceilings
+# (request_dispatch_chat.UNATTENDED_PAUSE_APPROVAL_TIMEOUT_SECONDS), plus the grace buffer so a
+# full 4-hour unattended wait never clamps away its grace (JB-103). The count and byte ceilings
 # below, not this lifetime, bound what the cache retains.
-_MAX_APPROVAL_PLAN_TTL_SECONDS = 4 * 60 * 60.0
+_MAX_APPROVAL_PLAN_TTL_SECONDS = 4 * 60 * 60.0 + APPROVAL_PLAN_TTL_GRACE_SECONDS
 MAX_APPROVAL_PLAN_CACHE_ENTRIES = 128
 MAX_APPROVAL_PLAN_CACHE_ENTRIES_PER_SESSION = 16
 MAX_APPROVAL_PLAN_CACHE_BYTES = 8 * 1024 * 1024
@@ -135,6 +137,20 @@ class ApprovalPlanCache:
             self._total_bytes += size_bytes
             self._enforce_bounds_locked(session_id)
         return plan
+
+    def renew(self, request_id: str, call_id: str, *, ttl_seconds: float) -> bool:
+        """Extend an intact entry's lifetime without resurrecting an already-discarded plan."""
+        with self._lock:
+            key = self._key(request_id, call_id)
+            entry = self._entries.get(key)
+            if entry is None:
+                return False
+            self._entries[key] = replace(
+                entry,
+                expires_at_monotonic=self._now() + clamp_approval_plan_ttl(ttl_seconds),
+            )
+            self._purge_expired_locked()
+            return True
 
     def consume(self, request_id: str, call_id: str) -> Any | None:
         with self._lock:

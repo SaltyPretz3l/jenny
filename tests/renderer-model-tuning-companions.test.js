@@ -241,7 +241,7 @@ const clickAction = (host, key, id) => row(host, key).querySelector('[data-model
 test('the Engine section renders both rows hidden and empty, in place', () => {
   const { host } = createHost();
   const keys = [...host.querySelectorAll('[data-model-tuning-row]')].map((el) => el.dataset.modelTuningRow);
-  assert.deepEqual(keys, ['engine', 'mtp', 'drafter', 'modelPath', 'vision', 'extraArgs']);
+  assert.deepEqual(keys, ['engine', 'mtp', 'drafter', 'modelPath', 'vision', 'slots', 'kvCacheType', 'skipFitCap', 'extraArgs']);
   for (const key of ['drafter', 'vision']) {
     assert.equal(row(host, key).hidden, true);
     assert.equal(row(host, key).classList.contains('model-tuning-row--wide'), true);

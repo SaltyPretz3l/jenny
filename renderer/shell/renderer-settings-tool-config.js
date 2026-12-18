@@ -220,8 +220,108 @@
     return fields.map(cloneToolConfigField);
   }
 
+  const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
+  const COMPUTER_STEP_LIMIT_TOGGLE_ID = 'computerUseStepLimitToggle';
+  const COMPUTER_STEP_LIMIT_DESCRIPTOR_ID = 'computerUseMaxStepsPerTurnInput';
+  const COMPUTER_STEP_LIMIT_INITIAL = 60;
+
+  function buildComputerStepLimitMarkup(options) {
+    const opts = isPlainObject(options) ? options : {};
+    const maxSteps = Number.isInteger(opts.maxSteps) && opts.maxSteps >= 1 && opts.maxSteps <= 1000 ? opts.maxSteps : null;
+    const enabled = maxSteps !== null;
+    const disabled = opts.disabled === true;
+    const repaired = opts.repaired === true;
+    const fieldBinding = opts.fieldBinding || globalThis.rendererSettingsFieldBinding
+      || (typeof require === 'function' ? require('./renderer-settings-field-binding.js') : null);
+    const descriptors = opts.fieldDescriptors || toolDescriptors;
+    const descriptor = descriptors && typeof descriptors.getSettingDescriptor === 'function'
+      ? descriptors.getSettingDescriptor(COMPUTER_STEP_LIMIT_DESCRIPTOR_ID)
+      : null;
+    if (!fieldBinding || typeof fieldBinding.renderToggleRow !== 'function' || !descriptor) return '';
+    const escapeHtml = typeof opts.escapeHtml === 'function'
+      ? opts.escapeHtml
+      : ((globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : {})).escapeHtml || ((s) => String(s ?? '')));
+    const offSummary = jt('settings.tools.computer.stepLimit.offSummary', 'No computer step limit');
+    const summaryPrefix = !enabled
+      ? '<span class="settings-field-meta" data-cu-step-limit-summary>' + escapeHtml(offSummary) + '</span>'
+      : '';
+    const repairReason = repaired
+      ? jt('settings.tools.computer.stepLimit.repaired', 'The saved computer step limit was invalid and was reset to 60.')
+      : '';
+    const toggleRow = fieldBinding.renderToggleRow({
+      id: COMPUTER_STEP_LIMIT_TOGGLE_ID,
+      controlId: COMPUTER_STEP_LIMIT_TOGGLE_ID,
+      label: jt('settings.tools.computer.stepLimit.label', 'Limit computer steps per turn'),
+      help: jt('settings.tools.computer.stepLimit.help', 'Each computer action, including looking at a window or waiting, counts as one step. Other chat limits still apply. You can pause or stop at any time.'),
+      checked: enabled,
+      disabled,
+      reason: repairReason,
+      controlPrefixHtml: summaryPrefix,
+      inventory: opts.inventory,
+    });
+    const maxRow = enabled && typeof fieldBinding.renderSettingRow === 'function'
+      ? fieldBinding.renderSettingRow(descriptor, maxSteps, {
+          sub: true,
+          disabled,
+          label: jt('settings.tools.computer.stepLimit.maxLabel', 'Maximum steps per turn'),
+          help: '',
+          inventory: opts.inventory,
+        })
+      : '';
+    return '<div class="cu-step-limit-block" data-cu-step-limit-block'
+      + ' data-cu-max-steps="' + (enabled ? String(maxSteps) : '') + '"'
+      + ' data-cu-repaired="' + (repaired ? 'true' : 'false') + '"'
+      + ' data-cu-disabled="' + (disabled ? 'true' : 'false') + '">'
+      + toggleRow + maxRow + '</div>';
+  }
+
+  function syncComputerStepLimitBlock(host, options) {
+    if (!host || typeof host.querySelector !== 'function') return false;
+    const block = host.querySelector('[data-cu-step-limit-block]');
+    if (!block) return false;
+    const opts = isPlainObject(options) ? options : {};
+    const maxSteps = Number.isInteger(opts.maxSteps) && opts.maxSteps >= 1 && opts.maxSteps <= 1000 ? opts.maxSteps : null;
+    const enabled = maxSteps !== null;
+    const disabled = opts.disabled === true;
+    const repaired = opts.repaired === true;
+    const doc = host.ownerDocument || (typeof document !== 'undefined' ? document : null);
+    const active = doc && doc.activeElement;
+    const activeId = active && active.id ? String(active.id) : '';
+    // Keep live numeric draft intact while the owner is actively typing in the max-steps input.
+    if (activeId === COMPUTER_STEP_LIMIT_DESCRIPTOR_ID && enabled) return false;
+    const nextMax = enabled ? String(maxSteps) : '';
+    const nextRepaired = repaired ? 'true' : 'false';
+    const nextDisabled = disabled ? 'true' : 'false';
+    const toggleSwitch = block.querySelector('#' + COMPUTER_STEP_LIMIT_TOGGLE_ID + 'Switch');
+    const toggleMatches = !toggleSwitch || (toggleSwitch.getAttribute('aria-checked') === (enabled ? 'true' : 'false'));
+    if (block.getAttribute('data-cu-max-steps') === nextMax
+      && block.getAttribute('data-cu-repaired') === nextRepaired
+      && block.getAttribute('data-cu-disabled') === nextDisabled
+      && toggleMatches) {
+      return false;
+    }
+    const markup = buildComputerStepLimitMarkup(opts);
+    if (!markup) return false;
+    const wrapper = doc && typeof doc.createElement === 'function' ? doc.createElement('div') : null;
+    if (!wrapper) return false;
+    wrapper.innerHTML = markup;
+    const nextBlock = wrapper.firstElementChild;
+    if (!nextBlock || !block.parentNode) return false;
+    block.parentNode.replaceChild(nextBlock, block);
+    if (activeId === COMPUTER_STEP_LIMIT_TOGGLE_ID + 'Switch') {
+      const nextSwitch = nextBlock.querySelector('#' + COMPUTER_STEP_LIMIT_TOGGLE_ID + 'Switch');
+      if (nextSwitch && typeof nextSwitch.focus === 'function') nextSwitch.focus();
+    }
+    return true;
+  }
+
   return {
+    COMPUTER_STEP_LIMIT_DESCRIPTOR_ID,
+    COMPUTER_STEP_LIMIT_INITIAL,
+    COMPUTER_STEP_LIMIT_TOGGLE_ID,
     DEFAULT_TOOL_CONFIG_FIELDS,
+    buildComputerStepLimitMarkup,
+    syncComputerStepLimitBlock,
     normalizeToolConfig,
     normalizeToolConfigFields,
     getToolConfigFieldsForRender,

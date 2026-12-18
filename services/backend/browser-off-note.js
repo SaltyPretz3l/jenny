@@ -6,12 +6,20 @@
 const BROWSER_OFF_NOTE = 'The browser tool is off in this chat. If the user asks you to open, visit or act on a website, '
   + 'tell them they can turn on Browser in the tools menu by the message box, and do that before trying anything else.';
 
+// Row 229: turns sent from a paired Remote Control device never offer Browser or Computer, even when Desktop has
+// the chat switch on. Tell the model the exact reason so it never tells the user to flip a toggle that will not apply.
+const REMOTE_BROWSER_OFF_NOTE = 'This turn was sent from a paired Remote Control device, where the browser tool is desktop-only '
+  + 'and unavailable for this turn (even if Browser is turned on for this chat on Desktop). If the user asks you to open, visit '
+  + 'or act on a website, tell them Browser can only be used from Desktop Jenny and ask them to send the request from Desktop instead of toggling it again.';
+
 /** The note, or '' when turning Browser on would not help or it is already on. */
-function browserOffNote(service, sessionId, { planMode = false } = {}) {
+function browserOffNote(service, sessionId, { planMode = false, remoteControl = false } = {}) {
   if (planMode || service?.featureFlags?.tools_browser_use_enabled !== true || !service.toolExecutor?.browserUse) return '';
   if ((service.configService?.getChatUiState?.()?.safetyMode || 'normal') !== 'normal') return '';
   const session = service.sessionStore?.peekSession?.(sessionId);
-  return session && session.tool_category_overrides?.browser_use !== true ? BROWSER_OFF_NOTE : '';
+  if (!session) return '';
+  if (remoteControl === true) return REMOTE_BROWSER_OFF_NOTE;
+  return session.tool_category_overrides?.browser_use !== true ? BROWSER_OFF_NOTE : '';
 }
 
 // Row 196: the same line for the real mouse and keyboard. Kept distinct from Browser so models never
@@ -21,22 +29,38 @@ const COMPUTER_OFF_NOTE = 'The computer tool (for desktop programs outside the b
   + 'Only if the user asks you to use a desktop program with the mouse and keyboard, '
   + 'tell them they can turn on Computer in the tools menu by the message box, and do that before trying anything else.';
 
+const REMOTE_COMPUTER_OFF_NOTE = 'This turn was sent from a paired Remote Control device, where the computer tool '
+  + '(for desktop programs outside the browser) is desktop-only and unavailable for this turn (even if Computer is turned on '
+  + 'for this chat on Desktop). It is separate from the browser tool — do not treat browser or website tasks as blocked by this. '
+  + 'Only if the user asks you to use a desktop program with the mouse and keyboard, tell them Computer can only be used from Desktop Jenny '
+  + 'and ask them to send the request from Desktop.';
+
 /** The note, or '' when turning Computer on would not help (flag off, not Windows, not normal safety, sandbox on) or it is on. */
-function computerOffNote(service, sessionId, { planMode = false } = {}) {
+function computerOffNote(service, sessionId, { planMode = false, remoteControl = false } = {}) {
   if (planMode || service?.featureFlags?.tools_computer_use_enabled !== true || !service.toolExecutor?.computerUse) return '';
   if ((service.platform || process.platform) !== 'win32') return '';
   // The tool gate's own checks, failing closed the same way: a note never offers what the gate would hide.
   if (require('./computer-use-tool-gate').blockedBy(service, { engine: false }) !== null) return '';
   const session = service.sessionStore?.peekSession?.(sessionId);
-  return session && session.tool_category_overrides?.computer_use !== true ? COMPUTER_OFF_NOTE : '';
+  if (!session) return '';
+  if (remoteControl === true) return REMOTE_COMPUTER_OFF_NOTE;
+  return session.tool_category_overrides?.computer_use !== true ? COMPUTER_OFF_NOTE : '';
 }
 
 /** Combined session-level off-notes for leading system context (`chat_tool_notes`), or ''. */
-function chatToolOffNotes(service, sessionId, { planMode = false } = {}) {
+function chatToolOffNotes(service, sessionId, { planMode = false, remoteControl = false } = {}) {
   return [
-    browserOffNote(service, sessionId, { planMode }),
-    computerOffNote(service, sessionId, { planMode }),
+    browserOffNote(service, sessionId, { planMode, remoteControl }),
+    computerOffNote(service, sessionId, { planMode, remoteControl }),
   ].filter(Boolean).join('\n\n');
 }
 
-module.exports = { BROWSER_OFF_NOTE, COMPUTER_OFF_NOTE, browserOffNote, computerOffNote, chatToolOffNotes };
+module.exports = {
+  BROWSER_OFF_NOTE,
+  REMOTE_BROWSER_OFF_NOTE,
+  COMPUTER_OFF_NOTE,
+  REMOTE_COMPUTER_OFF_NOTE,
+  browserOffNote,
+  computerOffNote,
+  chatToolOffNotes,
+};

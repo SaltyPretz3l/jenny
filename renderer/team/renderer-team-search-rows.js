@@ -32,10 +32,15 @@
     || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const KINDS = Object.freeze(['all', 'messages', 'chats', 'decisions', 'files']);
   const SEGMENT_ID = 'teamSearchKinds';
+  const boundDocs = new WeakSet();
   let nodeButton;
   let nodeSegmented;
 
   function inv() { return globalThis.inventory || {}; }
+  function panelMenus() {
+    if (globalThis.rendererTeamPanelMenus) return globalThis.rendererTeamPanelMenus;
+    try { return typeof require === 'function' ? require('./renderer-team-panel-menus') : null; } catch (_e) { return null; }
+  }
   function actionButton(options) {
     if (typeof inv().actionButton === 'function') return inv().actionButton(options);
     if (!nodeButton) { const m = require('../inventory/action-button'); nodeButton = m.actionButton || m; }
@@ -126,13 +131,67 @@
     return { who: cut < 0 ? '' : d.path.slice(0, cut), when: null, where: jt('team.search.placeFile', 'File'), html: mark(d.path.slice(cut + 1)), title: jt('team.search.openFile', 'Open this file') };
   }
 
+  function openResultMenu(event, rowEl) {
+    const pm = panelMenus();
+    if (!pm || !rowEl) return false;
+    const doc = rowEl.ownerDocument || (event && event.target && event.target.ownerDocument) || (typeof document !== 'undefined' ? document : null);
+    const kind = (rowEl.dataset && rowEl.dataset.resultKind) || '';
+    const textNode = typeof rowEl.querySelector === 'function' ? rowEl.querySelector('.team-result__text') : null;
+    const textVal = String((textNode ? textNode.textContent : rowEl.textContent) || '').trim();
+    let pathVal = '';
+    if (kind === 'file') {
+      pathVal = (rowEl.dataset && rowEl.dataset.resultPath) || '';
+      if (!pathVal) {
+        const who = typeof rowEl.querySelector === 'function' ? rowEl.querySelector('.team-result__who') : null;
+        const dir = who ? String(who.textContent || '').trim() : '';
+        pathVal = dir && textVal ? dir + '/' + textVal : textVal;
+      }
+    }
+    const items = [
+      { value: 'open', label: jt('team.search.menu.open', 'Open'), action: () => { if (typeof rowEl.click === 'function') rowEl.click(); } },
+    ];
+    if (textVal) items.push({ value: 'copy-text', label: jt('team.search.menu.copyText', 'Copy text'), action: () => { void pm.copyText(textVal, doc); } });
+    if (pathVal) items.push({ value: 'copy-path', label: jt('team.search.menu.copyPath', 'Copy path'), action: () => { void pm.copyText(pathVal, doc); } });
+    return pm.openMenu(event, items, { ariaLabel: jt('team.search.menu.label', 'Search result actions'), restoreFocusTo: rowEl, stopPropagation: true });
+  }
+
+  function bindContextMenu(rootEl) {
+    if (!rootEl || typeof rootEl.addEventListener !== 'function') return () => {};
+    function onContextMenu(event) {
+      if (!event || event.defaultPrevented) return;
+      const target = event.target;
+      if (!target || typeof target.closest !== 'function' || !rootEl.contains(target)) return;
+      if (target.closest('.team-pop--pins')) return;
+      const row = target.closest('.team-result[data-result-key]');
+      if (!row || !rootEl.contains(row)) return;
+      openResultMenu(event, row);
+    }
+    rootEl.addEventListener('contextmenu', onContextMenu);
+    return function dispose() { rootEl.removeEventListener('contextmenu', onContextMenu); };
+  }
+
+  function ensureDocListener() {
+    const doc = typeof globalThis !== 'undefined' ? globalThis.document : null;
+    if (!doc || typeof doc.addEventListener !== 'function' || boundDocs.has(doc)) return;
+    boundDocs.add(doc);
+    doc.addEventListener('contextmenu', (event) => {
+      if (!event || event.defaultPrevented) return;
+      const target = event.target;
+      if (!target || typeof target.closest !== 'function') return;
+      const row = target.closest('.team-results__rows .team-result[data-result-key]');
+      if (row) openResultMenu(event, row);
+    });
+  }
+
   function rowHtml(it, o) {
+    ensureDocListener();
     const p = parts(it, o);
     const top = (p.who || p.always ? '<span class="team-result__who" dir="auto">' + escapeHtml(p.who) + '</span>' : '')
       + (p.when === null ? '' : '<time class="team-result__when">' + escapeHtml(p.when) + '</time>')
       + (p.where ? '<span class="team-result__where" dir="auto">' + escapeHtml(p.where) + '</span>' : '');
     const dataset = { 'result-key': it.key, 'result-kind': it.kind };
     if (it.kind === 'message' || it.kind === 'chat') dataset['message-id'] = it.data.message_id;
+    if (it.kind === 'file') dataset['result-path'] = it.data.path;
     return actionButton({ plain: true, className: 'team-row--link team-result', tabIndex: -1, title: p.title, dataset,
       trustedHtml: '<span class="team-result__top">' + top + '</span><span class="team-result__text" dir="auto">' + p.html + '</span>' });
   }
@@ -144,5 +203,5 @@
       options: KINDS.map((kind) => ({ value: kind, label: label[kind] })) });
   }
 
-  return { KINDS, SEGMENT_ID, fromResult, fromMatch, intentOf, rowHtml, kindsHtml };
+  return { KINDS, SEGMENT_ID, fromResult, fromMatch, intentOf, rowHtml, kindsHtml, bindContextMenu, openResultMenu };
 });

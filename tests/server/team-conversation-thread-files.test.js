@@ -33,7 +33,11 @@ const MISSING = `tfile_${'0'.repeat(32)}`;
 async function hosted(t) {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-thread-files-'));
   const assets = new AttachmentAssetStore({ rootDir, nativeImage: null });
-  Object.defineProperty(BackendHarness.prototype, 'attachmentAssetStore', { configurable: true, get: () => assets });
+  Object.defineProperty(BackendHarness.prototype, 'attachmentAssetStore', {
+    configurable: true,
+    get: () => assets,
+    set() {},
+  });
   t.after(() => { delete BackendHarness.prototype.attachmentAssetStore; fs.rmSync(rootDir, { recursive: true, force: true }); });
   return setup(t);
 }

@@ -375,7 +375,7 @@ test('Always allow: New session with the box ticked decides, then grants the des
   await flush();
   await flush();
   assert.equal(bridge.only('decide').length, 1);
-  assert.deepEqual(calls, [{ schema_version: 1, project_id: 'proj_1' }]);
+  assert.deepEqual(calls, [{ schema_version: 1, project_id: 'proj_1', max_children_per_turn: 4 }]);
   assert.equal(ctx.q(ALWAYS), null, 'the decided card no longer carries the row');
   assert.equal(ctx.q('.proposal-notice'), null);
   ctx.dispose();
@@ -437,7 +437,7 @@ test('Always allow: the tick survives a repaint between ticking and clicking', a
   assert.equal(ctx.q(ALWAYS).checked, true, 'the repainted card keeps the tick');
   ctx.q('[data-proposal-action="new_session"]').click();
   await flush(); await flush();
-  assert.deepEqual(calls, [{ schema_version: 1, project_id: 'proj_1' }]);
+  assert.deepEqual(calls, [{ schema_version: 1, project_id: 'proj_1', max_children_per_turn: 4 }]);
   ctx.dispose();
 });
 

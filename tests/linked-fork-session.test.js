@@ -66,8 +66,13 @@ test('lastBranchableMessageId and readForkSource: newest user or assistant row; 
 
 test('createLinkedForkSession: the reserved child is a fork with the proof, preferences and the source lockdown kept', async (t) => {
   const env = setup(t);
-  const created = await createLinkedForkSession({ sessionStore: env.store }, spec(env));
+  const emitted = [];
+  const created = await createLinkedForkSession({
+    sessionStore: env.store,
+    emitSessionsChanged: (event) => emitted.push(event),
+  }, spec(env));
   assert.deepEqual(created, { ok: true, session_id: CHILD });
+  assert.deepEqual(emitted, [{ session_ids: [CHILD, env.parentId] }]);
   const child = env.store.getSession(CHILD);
   assert.equal(child.title, 'Try the lexer');
   assert.equal(child.session_incarnation, INC);

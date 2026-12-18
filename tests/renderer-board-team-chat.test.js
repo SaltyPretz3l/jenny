@@ -518,10 +518,16 @@ test('proposals on a team board: a reader has every answer control off with the 
   assert.deepEqual(controls.filter((el) => !el.disabled || el.title !== why).map((el) => el.getAttribute('data-board-act')), []);
   const review = reader.doc.querySelector('[data-board-act="review"]');
   assert.equal(review.disabled, false, 'looking at the list is not answering');
-  const writer = await proposals(t);
-  writer.bar().querySelector('[data-board-act="accept-additions"]').click();
+  const writer = await proposals(t, { team: { whyNot: (name) => (name === 'undo' ? 'Undo and redo are not available on a team board.' : '') } });
+  const barBtn = writer.bar().querySelector('[data-board-act="accept-additions"]');
+  const listBtn = writer.host.querySelector('[data-board-act="accept-additions"]');
+  assert.equal(barBtn.title.includes('Undo'), false, 'Team board Accept additions tooltip does not promise Undo');
+  assert.equal(listBtn.title.includes('Undo'), false, 'Changes list Accept additions tooltip does not promise Undo');
+  barBtn.click();
   await writer.flush();
   assert.deepEqual(writer.decided, [{ boardId: boardId(1), proposalId: 'p1', action: 'accept_additions' }]);
+  const own = await proposals(t, { team: null });
+  assert.match(own.bar().querySelector('[data-board-act="accept-additions"]').title, /One Undo takes them all back\./);
 });
 
 const held = () => { const out = {}; out.promise = new Promise((resolve) => { out.release = resolve; }); return out; };

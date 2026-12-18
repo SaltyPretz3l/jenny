@@ -275,7 +275,8 @@
           bodyHtml = `<div class="changes-diff-loading changes-wt-note" role="status">${escape(jt('chat.changesDetail.loadingDiff', 'Loading the diff…'))}</div>`;
         } else bodyHtml = body();
       }
-      const openDataset = view.canOpenInWorkspace
+      const deleted = Boolean((activeChange && activeChange.status === 'deleted') || file.status === 'deleted');
+      const openDataset = view.canOpenInWorkspace && !deleted
         ? { 'changes-open-workspace': (activeChange && activeChange.changeId) || '', 'changes-file-path': file.path }
         : undefined;
       return fileDiffView.buildFileDiffMarkup({
@@ -284,6 +285,8 @@
         expandable: !isTruncated,
         expanded: !isTruncated && expanded,
         stacked: true,
+        status: activeChange ? activeChange.status : undefined,
+        hunks: !isTruncated && activeChange ? activeChange.hunks : undefined,
         truncated: isTruncated,
         truncationReason: isTruncated ? (activeChange && activeChange.truncationReason) || '' : undefined,
         toggleTitle: `${file.path} \u00b7 ${writtenByText(file)}`,
@@ -460,14 +463,17 @@
             + buildStepButton(detail, 1)
           : '')
         + '<span class="changes-history-spacer"></span>'
-        + (detail.canOpenInWorkspace
+        + (detail.canOpenInWorkspace && !(detail.change && detail.change.status === 'deleted')
           ? button({ plain: true, className: 'changes-view-link', label: jt('changes.detail.openInWorkspace', 'Open in Workspace'), dataset: { 'changes-open-workspace': detail.changeId || '' } })
           : '')
         + '</div>';
       const caption = `<div class="changes-detail-caption">${escape(detail.path || '')}</div>`;
       const diff = renderDiffBody ? renderDiffBody(detail.change) : '';
+      const newFileClass = diff && detail.change && typeof fileDiffView.isNewFileBody === 'function' && fileDiffView.isNewFileBody(detail.change)
+        ? ' file-diff-body--new-file'
+        : '';
       const body = diff
-        ? `<div class="changes-detail-diff file-diff-body">${diff}</div>`
+        ? `<div class="changes-detail-diff file-diff-body${newFileClass}" role="list">${diff}</div>`
         : `<p class="changes-view-empty">${escape(detail.emptyText || jt('changes.detail.noDiff', 'This change has no line-by-line view.'))}</p>`;
       return picker + caption + body;
     }
@@ -525,9 +531,12 @@
           ? `<span class="changes-detail-position">${escape(jt('changes.detail.position', 'Change {index} of {total}', { index: detail.index, total: detail.total }))}</span>`
           : '')
         + '</div>';
-      const diff = renderDiffBody && detail.change ? renderDiffBody(detail.change) : '';
+      const diff = renderDiffBody && detail.change ? renderDiffBody(detail.change, { isProposal: true }) : '';
+      const newFileClass = diff && detail.change && typeof fileDiffView.isNewFileBody === 'function' && fileDiffView.isNewFileBody(detail.change)
+        ? ' file-diff-body--new-file'
+        : '';
       const body = diff
-        ? `<div class="changes-detail-diff file-diff-body">${diff}</div>`
+        ? `<div class="changes-detail-diff file-diff-body${newFileClass}" role="list">${diff}</div>`
         : `<p class="changes-view-empty">${escape(jt('changes.detail.noDiff', 'This change has no line-by-line view.'))}</p>`;
       return picker + '<div class="changes-suggestion-bar-host" data-changes-bar-host="true"></div>' + body;
     }

@@ -137,14 +137,15 @@ test('surface-effect styles keep splash layering stable and composer-accessible'
   });
   // tool headers should keep the tool name, summary, and status in one compact wrapping row
   assertDeclares(css, '.tool-call-main', { display: 'flex', 'align-items': 'baseline' });
-  // tool approval blocks should centralize shared approve/deny button sizing and motion
-  assertDeclares(css, '.tool-approval-block', { '--tool-approval-button-min-height': '36px', '--tool-approval-button-transition': /./ });
-  // tool approve and deny buttons should share one pill button contract while preserving semantic colors
+  // tool approval buttons inherit the shared .btn primitive (no legacy pill/hover-lift overrides)
   assertListDeclares(css, ['.tool-approve-btn', '.tool-deny-btn'], {
-    'min-height': 'var(--tool-approval-button-min-height)',
-    border: '1px solid var(--tool-approval-button-border)',
-    transition: 'var(--tool-approval-button-transition)',
+    flex: '0 1 auto',
+    'min-width': '0',
   });
+  assert.deepEqual(css.values('.tool-approve-btn', 'border-radius'), []);
+  assert.deepEqual(css.values('.tool-deny-btn', 'border-radius'), []);
+  assert.deepEqual(css.values('.tool-approve-btn:hover', 'transform'), []);
+  assert.deepEqual(css.values('.approval-batch-action', 'border-radius'), []);
   // the retired diagnostic log and its bar button leave no styling behind
   assert.deepEqual(selectorsOf(css.rulesMatching(/context-section|context-log|context-disclosure/)), []);
   // hero-stage begins in row 1 of the chat grid; the chat view reserves rows only for content, the permission dock and the composer
@@ -211,12 +212,12 @@ test('surface-effect styles keep splash layering stable and composer-accessible'
   assertDeclares(css, '.chat-timeline-utility-button:focus-visible', { outline: '2px solid var(--focus-outline)', 'outline-offset': '2px' });
   // collapse/expand should use the same 16px, 1.4px-stroke icon contract as top-rail controls
   assertDeclares(css, '.chat-timeline-utility-button svg', { width: '16px', height: '16px', stroke: 'currentColor', 'stroke-width': '1.4' });
-  // the one jump control is a 30px circle with the default border, pill radius and surface background
+  // the one jump control uses the default border, compact bar radius and surface background
   assertDeclares(css, '.chat-jump-latest', {
     width: '30px',
     height: '30px',
     border: '1px solid var(--border-default)',
-    'border-radius': 'var(--radius-pill)',
+    'border-radius': 'var(--radius-base)',
     background: 'var(--bg-surface)',
   });
   // row 192: the labelled control is a pill, not a stage-wide band
@@ -264,8 +265,9 @@ test('surface-effect styles keep splash layering stable and composer-accessible'
   });
   // sprite layer should use a real gutter width instead of a zero-width overflow hack
   assertDeclares(css, '.chat-sprite-layer', { width: 'var(--chat-sprite-rail-offset)' });
-  // thread rows should dedicate the first grid column to an accessible dot rail hit area
-  assertDeclares(css, '.chat-thread-node-row', { 'grid-template-columns': 'var(--thread-dot-hit-size) minmax(0, 1fr)', 'align-items': 'center' });
+  // thread rows span the full timeline column so nested turns align flush with the composer edge (.chat-thread-toggle floats in the rail gutter)
+  assertDeclares(css, '.chat-thread-node-row', { 'grid-template-columns': 'minmax(0, 1fr)', 'align-items': 'center' });
+  assertDeclares(css, '.chat-thread-node-article', { 'grid-column': '1' });
   // thread dots should preserve a larger click target than the visible dot size
   assertDeclares(css, '.chat-thread-toggle', { width: 'var(--thread-dot-hit-size)', height: 'var(--thread-dot-hit-size)' });
   // interactive expanded dots should remain visually distinct from spacer dots

@@ -223,7 +223,7 @@ test('a menu left closed picks nothing; a whole drive is refused with a plain no
   await settle();
   drive.click(drive.q('[data-action="file-access-save"]'));
   await settle();
-  assert.equal(drive.q('.file-access-note').textContent, 'A whole drive can\'t be allowed. Choose a folder inside it.');
+  assert.equal(drive.q('.file-access-note').textContent, 'Choose a narrower location outside protected profile and credential paths.');
 });
 
 test('a folder rule row reads as a folder, and as a plain folder when it needs review', async () => {

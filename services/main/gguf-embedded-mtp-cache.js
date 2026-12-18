@@ -11,7 +11,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { findFamily, loadAccelerationCatalog } = require('../backend/llama-server-acceleration');
-const { readGgufHeader } = require('../gguf-header');
+const { readGgufArchitecture, readGgufHeader } = require('../gguf-header');
 const { readEmbeddedMtpLayers } = require('./llama-server-acceleration-launch');
 
 const DEFAULT_MAX_ENTRIES = 256;
@@ -83,4 +83,40 @@ function createEmbeddedMtpReader({
   };
 }
 
-module.exports = { createEmbeddedMtpCache, createEmbeddedMtpReader };
+// Bounded cross-scan cache for GGUF architecture header reads keyed by (path, size, mtimeMs).
+function createArchitectureCache({ fsImpl = fs, max = 512, readArch = readGgufArchitecture } = {}) {
+  const cache = new Map();
+  return {
+    read(filePath) {
+      let stat;
+      try { stat = fsImpl.lstatSync(filePath); } catch { stat = null; }
+      const stamp = stat && stat.isFile() && Number.isFinite(stat.size) && Number.isFinite(stat.mtimeMs)
+        ? `${stat.size}:${stat.mtimeMs}` : '';
+      if (stamp) {
+        const hit = cache.get(filePath);
+        if (hit && hit.stamp === stamp) return hit.architecture;
+      }
+      const architecture = readArch(filePath, { fsImpl });
+      if (stamp) {
+        if (cache.size >= max) cache.delete(cache.keys().next().value);
+        cache.set(filePath, { stamp, architecture });
+      }
+      return architecture;
+    },
+    clear() { cache.clear(); },
+  };
+}
+
+// Shares one in-flight scan across overlapping callers unless `force: true`.
+function createCoalescedScan(runScan, onForce = null) {
+  let inflight = null;
+  return async ({ force = false } = {}) => {
+    if (force) onForce?.();
+    if (!force && inflight) return inflight;
+    const active = runScan().finally(() => { if (inflight === active) inflight = null; });
+    inflight = active;
+    return active;
+  };
+}
+
+module.exports = { createArchitectureCache, createCoalescedScan, createEmbeddedMtpCache, createEmbeddedMtpReader };

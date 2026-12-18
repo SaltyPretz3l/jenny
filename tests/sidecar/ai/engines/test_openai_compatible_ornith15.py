@@ -358,3 +358,40 @@ def test_qwen4_without_props_detects_thinking_and_controls_effort(
     )
     assert medium_payload["chat_template_kwargs"] == {"enable_thinking": True}
     assert medium_payload["reasoning_effort"] == "high"
+
+
+def test_qwen4_short_budget_collapse_clears_conflicting_reasoning_effort(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When cap_thinking_budget disables thinking for a short max_tokens call
+    (e.g. 220-token commit message), reasoning_effort must also become 'none'
+    so Qwen4's Jinja template never rejects enable_thinking=false + reasoning_effort=low."""
+    from sidecar.ai.engines import vllm_engine as vllm_engine_module
+
+    qwen4_props = {
+        "default_generation_settings": {"n_ctx": 32_768},
+        "modalities": {"vision": True, "audio": False},
+        "chat_template_caps": {
+            "supports_reasoning_effort": True,
+            "supports_parallel_tool_calls": True,
+            "reasoning_effort_levels": ["low", "high", "xhigh"],
+        },
+        "chat_template": "{%- set enable_thinking = enable_thinking | default(none) -%}",
+    }
+    engine = OpenAICompatibleEngine()
+    monkeypatch.setattr(engine, "_query_models", lambda: [{"id": "qwen4-35b-a3b-ud-q4_k_xl"}])
+    monkeypatch.setattr(vllm_engine_module, "probe_server_modalities", lambda **_kwargs: qwen4_props)
+    engine.load_model("qwen4-35b-a3b-ud-q4_k_xl")
+
+    captured: dict[str, object] = {}
+
+    def _post_json(_path: str, payload: dict[str, object]) -> dict[str, object]:
+        captured.update(payload)
+        return {"choices": [{"message": {"content": "feat: ok"}}]}
+
+    engine._service.post_json = _post_json  # type: ignore[method-assign]
+    engine.generate(prompt="diff", reasoning_effort="low", max_tokens=220)
+
+    assert "thinking_budget_tokens" not in captured
+    assert captured["chat_template_kwargs"] == {"enable_thinking": False}
+    assert captured["reasoning_effort"] == "none"

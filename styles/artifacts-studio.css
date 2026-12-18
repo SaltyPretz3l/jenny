@@ -22,7 +22,7 @@
   padding: 14px;
   cursor: pointer;
   border: 1px solid color-mix(in srgb, var(--artifact-studio-divider) 92%, transparent);
-  border-radius: 24px;
+  border-radius: var(--radius-md);
   background: var(--artifact-catalog-card-bg);
   text-align: start;
   color: inherit;
@@ -66,7 +66,7 @@
   display: grid;
   align-content: end;
   min-height: 112px;
-  border-radius: 18px;
+  border-radius: var(--radius-base);
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--artifact-studio-divider) 86%, transparent);
   background:
@@ -145,7 +145,7 @@
 
 .catalog-entry-tool-snippet {
   padding: 10px 12px;
-  border-radius: 14px;
+  border-radius: var(--radius-base);
   background: color-mix(in srgb, var(--surface-input-background) 82%, transparent);
   border: 1px solid color-mix(in srgb, var(--artifact-studio-divider) 80%, transparent);
 }
@@ -174,7 +174,7 @@
   align-items: center;
   min-height: 22px;
   padding: 0 9px;
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
   border: 1px solid color-mix(in srgb, var(--artifact-studio-divider) 84%, transparent);
   background: color-mix(in srgb, var(--surface-input-background) 72%, transparent);
   color: color-mix(in srgb, var(--text-secondary) 92%, white 6%);
@@ -281,7 +281,7 @@
   font-size: var(--font-size-caption);
   font-weight: 500;
   padding: var(--space-2) var(--space-4);
-  border-radius: 999px;
+  border-radius: var(--radius-base);
   border: 1px solid color-mix(in srgb, var(--accent-cyan) 26%, transparent);
   background: color-mix(in srgb, var(--accent-cyan) 8%, transparent);
   color: var(--accent-cyan);

@@ -23,13 +23,13 @@ test('the IDE dock and narrow chat view size Send only through the control-size 
   assertDeclares(css, '.chat-view .composer', { '--composer-primary-control-size': /\S/ }, narrow);
 });
 
-// Row 192 C11: Queue keeps Send's round shape and size (an icon, no label), so the toolbar never refits for it.
-test('the queue-state send button keeps Send\'s size and round shape', () => {
+// Row 192 C11 + row 250 radius cohesion: Queue keeps Send's shape and size (an icon, no label), so the toolbar never refits for it.
+test('the queue-state send button keeps Send\'s size and shape', () => {
   const css = loadCascade();
   const composer = { sheet: 'styles/chat-composer.css' };
   assert.equal(css.rulesFor('.composer-send.composer-send-queue', composer).length, 0, 'the text pill rule is gone');
   assertDeclares(css, '.composer-send.composer-send-queue.composer-send-queue--icon', {
     width: 'var(--composer-primary-control-size)',
-    'border-radius': '50%',
+    'border-radius': 'var(--radius-base)',
   }, composer);
 });

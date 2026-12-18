@@ -406,3 +406,44 @@ test('v1.1: the plan screen renders Markdown safely and the approval diff offers
   toggle.click();
   assert.equal(editScreen.q('.rp-code').getAttribute('data-wrap'), 'true');
 });
+
+test('row 214 S7: hidden-contents writes (live and parked) show counts, no contents, and enable Allow once on the phone', async () => {
+  const hiddenLive = {
+    ...COMMAND,
+    approval_id: 'ap_env',
+    call_id: 'c_env',
+    tool_name: 'write_file',
+    summary: 'Write .env',
+    diff: null,
+    exact: { fields: [{ name: 'path', text: '.env' }], complete: true, sensitive: true, hidden: { kind: 'write', lines: 3 } },
+  };
+  const hiddenParked = {
+    ...PARKED,
+    parked_id: 'pk_env',
+    call_id: 'c_pk_env',
+    tool_name: 'edit_file',
+    preview: 'Edit .env',
+    exact: { fields: [{ name: 'file_path', text: '.env' }], complete: true, sensitive: true, hidden: { kind: 'edit', edits: 2, added_lines: 4, removed_lines: 1 } },
+  };
+  const liveInfo = describeItem(hiddenLive, jt);
+  assert.equal(liveInfo.what, 'Write .env');
+  assert.match(liveInfo.fact, /Contents hidden \(sensitive file\): 3 lines/);
+  assert.equal(liveInfo.canAnswerInline, true);
+
+  const liveScreen = mountScreen(createApprovalView, hiddenLive);
+  assert.match(liveScreen.host.textContent, /Contents hidden \(sensitive file\): 3 lines/);
+  assert.doesNotMatch(liveScreen.host.textContent, /can only be allowed on your PC/);
+  assert.equal(liveScreen.q('[data-action="allow-once"]').disabled, false);
+  liveScreen.q('[data-action="allow-once"]').click();
+  await liveScreen.settle();
+  assert.equal(liveScreen.sent[0].operation, 'approval.resolve');
+  assert.equal(liveScreen.sent[0].params.decision, 'approve_once');
+
+  const parkedScreen = mountScreen(createApprovalView, hiddenParked);
+  assert.match(parkedScreen.host.textContent, /Contents hidden \(sensitive file\): 2 edits, \+4 −1/);
+  assert.equal(parkedScreen.q('[data-action="allow-once"]').disabled, false);
+  parkedScreen.q('[data-action="allow-once"]').click();
+  await parkedScreen.settle();
+  assert.equal(parkedScreen.sent[0].operation, 'parked.resolve');
+  assert.equal(parkedScreen.sent[0].params.decision, 'approve_once');
+});

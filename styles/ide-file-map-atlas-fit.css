@@ -77,7 +77,7 @@
 .ide-map-controls .ide-map-layer-chip {
   padding: 3px 11px;
   border: 1px solid var(--line-strong);
-  border-radius: 999px;
+  border-radius: var(--radius-base);
   color: var(--text-secondary);
   box-shadow: none;
 }

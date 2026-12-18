@@ -16,13 +16,17 @@ const visible = (text) => String(text).replace(/\\(?=u\{)/g, '\\\\')
   .replace(HIDDEN, (ch) => `\\u{${ch.codePointAt(0).toString(16).toUpperCase()}}`);
 
 function createMcpStdioConfirm({ dialogImpl = null, getMainWindow = () => null, log = () => {} } = {}) {
-  return async function confirmStdio({ name, command, args, env } = {}) {
+  return async function confirmStdio({ name, command, args, env, readinessCommand, readinessArgs } = {}) {
     if (!dialogImpl?.showMessageBox || typeof command !== 'string' || !command) return false;
     const line = formatExtraArgs([command, ...(Array.isArray(args) ? args : [])].map(visible));
+    const lines = [line];
+    if (typeof readinessCommand === 'string' && readinessCommand) {
+      lines.push(formatExtraArgs([readinessCommand, ...(Array.isArray(readinessArgs) ? readinessArgs : [])].map(visible)));
+    }
     const envLines = Object.entries(env && typeof env === 'object' ? env : {})
       .map(([key, value]) => `${visible(key)}=${visible(value)}`);
     const shownName = visible(name || '');
-    const exact = [line, ...envLines].join('\n');
+    const exact = [...lines, ...envLines].join('\n');
     if (exact.length > DETAIL_MAX) {
       await dialogImpl.showMessageBox(getMainWindow(), {
         type: 'warning',

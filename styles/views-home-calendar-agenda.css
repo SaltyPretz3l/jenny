@@ -445,7 +445,7 @@
  * (the category dots take the same approach with --cal-event-hue). */
 .cal-agenda__jenny {
   padding: 0 var(--space-2);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-base);
   background: color-mix(in srgb, var(--accent-strong) 14%, transparent);
   color: color-mix(in srgb, var(--accent-strong) 45%, var(--text-primary));
   font-size: var(--font-size-xs);

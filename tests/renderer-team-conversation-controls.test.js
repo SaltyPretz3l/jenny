@@ -511,3 +511,69 @@ test('X6: the model picker rises above the whole box when there is room above it
   click(m, pill(m));
   assert.equal(lift(), '', 'no room above the box: the picker stays where it was');
 });
+
+// ------------------------------------------------------------------ in-place popover patching & menu UX fixes
+
+test('Tools popover patches in place without replacing the dialog node: row clicks toggle, expand keeps focus, Reset moves focus to first switch', async (t) => {
+  const m = mount(t, { open: opened(), gpus: GPUS });
+  await flush();
+  click(m, chip(m));
+  const panel = m.q('.composer-chat-panel');
+  const writeSwitch = switchOf(m, 'write');
+  const readSwitch = switchOf(m, 'read');
+  assert.equal(m.root.ownerDocument.activeElement, readSwitch, 'Tools opens focused on the first enabled switch');
+  const countBtn = panel.querySelector('[data-pref-members="read"]');
+  countBtn.focus();
+  key(m, countBtn, 'ArrowDown');
+  assert.equal(m.root.ownerDocument.activeElement, writeSwitch, 'ArrowDown from "4 tools" moves to the next switch');
+  click(m, countBtn);
+  assert.equal(m.q('.composer-chat-panel'), panel, 'expanding members keeps the exact same popover node');
+  assert.equal(m.q('[id$="teamPrefMembers-read"]').hidden, false);
+  // Clicking the row label (not just the switch track) toggles the switch without recreating the popover or switch.
+  click(m, panel.querySelector('[id$="teamPrefLabel-write"]'));
+  await flush();
+  assert.equal(m.q('.composer-chat-panel'), panel, 'toggling a switch keeps the exact same popover node');
+  assert.equal(switchOf(m, 'write'), writeSwitch, 'switch node survives in place so its thumb transition runs');
+  assert.equal(writeSwitch.getAttribute('aria-checked'), 'false');
+  const reset = m.q('[data-pref-reset]');
+  reset.focus();
+  click(m, reset);
+  await flush();
+  assert.equal(m.q('.composer-chat-panel'), panel, 'Reset keeps the exact same popover node');
+  assert.equal(m.q('[data-pref-reset]'), null);
+  assert.equal(m.root.ownerDocument.activeElement, readSwitch, 'Reset hands focus to the first enabled switch');
+});
+
+test('Model popover patches in place across Thinking switches and typing, syncs back on refusal, and closes when Plan or Board is clicked', async (t) => {
+  const m = mount(t, { open: opened(), gpus: GPUS });
+  await flush();
+  click(m, pill(m));
+  const pop = m.q('.composer-model-popover');
+  const seg = pop.querySelector('[data-inv-segmented="teamPrefEffort"]');
+  const list = pop.querySelector('.composer-model-picker-list');
+  list.scrollTop = 42;
+  const high = seg.querySelector('[data-value="high"]');
+  high.focus();
+  click(m, high);
+  await flush();
+  assert.equal(m.q('.composer-model-popover'), pop, 'Thinking click keeps the exact same popover node');
+  assert.equal(pop.querySelector('[data-inv-segmented="teamPrefEffort"]'), seg, 'segmented control survives in place');
+  assert.equal(m.root.ownerDocument.activeElement, high, 'focus stays on the selected Thinking option');
+  assert.equal(list.scrollTop, 42, 'picker list scroll position is preserved');
+  // Typing in the field updates Send/Ask Jenny in boxEls.bar without tearing down the open Model popover.
+  type(m, 'hello');
+  assert.equal(m.q('.composer-model-popover'), pop, 'typing does not recreate the open Model popover');
+  // Clicking a sibling chip (Plan) closes the Model popover so menus never overlap.
+  click(m, m.q('[data-plan-chip]'));
+  assert.equal(m.q('.composer-model-popover'), null, 'clicking Plan closes the open Model popover');
+
+  // Refused Thinking change reverts the segmented control to the host value instead of staying stuck.
+  const denied = mount(t, { open: opened({ reasoning_effort: 'low' }), gpus: GPUS, answers: { conversationPreferences: { ok: false, error: { reason: 'lease_required' } } } });
+  await flush();
+  click(denied, pill(denied));
+  const deniedSeg = denied.q('[data-inv-segmented="teamPrefEffort"]');
+  click(denied, deniedSeg.querySelector('[data-value="high"]'));
+  await flush();
+  assert.equal(deniedSeg.querySelector('[data-value="low"]').getAttribute('aria-checked'), 'true', 'reverted to host effort on refusal');
+  assert.equal(deniedSeg.querySelector('[data-value="high"]').getAttribute('aria-checked'), 'false');
+});

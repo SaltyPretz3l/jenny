@@ -11,6 +11,7 @@ const {
   CLIENT_TIMING_PENDING_TTL_MS,
   storePendingClientTiming: _storePendingClientTiming,
   takePendingClientTiming: _takePendingClientTiming,
+  hasPendingClientTiming: _hasPendingClientTiming,
   normalizeClientTiming: _normalizeClientTiming,
 } = require('./turn-diagnostic-client-timing');
 
@@ -141,6 +142,7 @@ function _normalizeTerminalError(terminalError) {
 function _normalizeToolEvents(events) {
   if (!Array.isArray(events) || events.length === 0) return [];
   const out = [];
+  const seen = new Set();
   for (const entry of events) {
     if (!entry || typeof entry !== 'object') continue;
     const callId = String(entry.call_id || entry.callId || '').trim();
@@ -148,6 +150,9 @@ function _normalizeToolEvents(events) {
     const phase = String(entry.phase || '').trim();
     const tsMs = Number(entry.ts_ms != null ? entry.ts_ms : entry.tsMs);
     if (!callId || !name || !phase || !Number.isFinite(tsMs)) continue;
+    const key = `${callId}\0${phase}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     out.push({ call_id: callId, name, phase, ts_ms: tsMs });
   }
   return out;
@@ -531,10 +536,14 @@ async function mergeClientTimingIntoTurnDiagnostic({
     ? null
     : await _findTurnDiagnosticFile(userDataPath, resolvedStreamId);
   if (!filePath || _publishingStreams.has(timingKey)) {
-    emitLog('INFO', 'chat.turn_diagnostic_client_timing_pending', {
-      streamId: resolvedStreamId,
-      message: 'Renderer stream metrics are waiting for the turn diagnostic dump.',
-    });
+    // A concurrent dumpTurnDiagnostic may already have consumed and merged
+    // the parked timing while _findTurnDiagnosticFile was awaiting disk I/O.
+    if (_hasPendingClientTiming(userDataPath, resolvedStreamId)) {
+      emitLog('INFO', 'chat.turn_diagnostic_client_timing_pending', {
+        streamId: resolvedStreamId,
+        message: 'Renderer stream metrics are waiting for the turn diagnostic dump.',
+      });
+    }
     return null;
   }
   return _serializeClientTiming(timingKey, async () => {

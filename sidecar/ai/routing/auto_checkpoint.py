@@ -241,6 +241,18 @@ def prepare_resume_restore_point(  # noqa: PLR0913 - the resumed run's identity,
         runtime.__dict__["restore_point"] = resumed.restore_point
 
 
+def _has_explicit_empty_workspace_root(loop_run: Any) -> bool:
+    """True when the run carries an explicit empty/null workspace root."""
+    request_context = getattr(loop_run, "request_context", None)
+    execution_context = getattr(request_context, "execution_context", None)
+    if execution_context is not None and hasattr(execution_context, "root_path"):
+        return not str(getattr(execution_context, "root_path", None) or "").strip()
+    config = getattr(getattr(loop_run, "kernel", None), "_config", None)
+    if config is not None and hasattr(config, "tools_workspace_root"):
+        return not str(getattr(config, "tools_workspace_root", None) or "").strip()
+    return False
+
+
 def maybe_create_auto_checkpoint(loop_run: Any, remaining: list[tuple[Any, int]]) -> None:
     """Fire the auto-checkpoint at most once per ``loop_run``.
 
@@ -283,6 +295,12 @@ def maybe_create_auto_checkpoint(loop_run: Any, remaining: list[tuple[Any, int]]
         # Headless / no session to attribute the checkpoint to -- skip silently.
         _record_restore_point(loop_run, _none("unavailable"))
         return
+    if _has_explicit_empty_workspace_root(loop_run):
+        # Sessions without a bound workspace root have no repo to checkpoint;
+        # avoid sending a doomed __jenny_git_checkpoint RPC and noisy WARN logs.
+        loop_run.checkpoint_created = True
+        _record_restore_point(loop_run, _none("unavailable"))
+        return
     earlier = _earlier_anchored_point(loop_run)
     if earlier is not None:
         # This turn already checkpointed (an approval resume): reuse it.
@@ -296,11 +314,8 @@ def maybe_create_auto_checkpoint(loop_run: Any, remaining: list[tuple[Any, int]]
     try:
         result = _request_checkpoint(loop_run)
         _record_restore_point(loop_run, restore_point_from_result(result))
-        if result is None:
-            # No electron tool bridge wired up (headless/test runtime) --
-            # this is a skip, not a failure, so no event is logged.
-            return
-        _log_checkpoint_result(loop_run, result)
+        if result is not None:
+            _log_checkpoint_result(loop_run, result)
     except TerminalChatStateError:
         raise
     except Exception as error:  # noqa: BLE001 - best-effort, must never break the turn

@@ -8,7 +8,7 @@
   align-content: center;
   gap: 10px;
   padding: 38px 34px;
-  border-radius: 24px;
+  border-radius: var(--radius-md);
   border: 1px dashed color-mix(in srgb, var(--border-subtle) 82%, transparent);
   background:
     linear-gradient(180deg, color-mix(in srgb, var(--bg-surface) 40%, transparent), color-mix(in srgb, var(--surface-input-background) 88%, transparent)),
@@ -91,7 +91,7 @@
   align-items: center;
   min-height: 32px;
   padding: 0 12px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-xs);
   border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border-subtle));
   background: color-mix(in srgb, var(--bg-surface) 64%, transparent);
   color: color-mix(in srgb, var(--text-primary) 86%, white 8%);
@@ -124,7 +124,7 @@
 .artifact-detail-note {
   min-height: 0;
   padding: 14px 16px;
-  border-radius: 18px;
+  border-radius: var(--radius-md);
   border: 1px solid color-mix(in srgb, var(--border-default) 78%, transparent);
   background:
     linear-gradient(180deg, color-mix(in srgb, var(--bg-surface) 44%, transparent), color-mix(in srgb, var(--surface-input-background) 90%, transparent)),
@@ -146,7 +146,7 @@
   display: grid;
   gap: 6px;
   padding: 14px 16px;
-  border-radius: 20px;
+  border-radius: var(--radius-md);
   border: 1px solid color-mix(in srgb, var(--border-default) 76%, transparent);
   background:
     linear-gradient(180deg, color-mix(in srgb, var(--bg-surface) 58%, transparent), color-mix(in srgb, var(--surface-input-background) 92%, transparent)),
@@ -171,7 +171,7 @@
 }
 
 .artifact-editor-shell {
-  border-radius: 24px;
+  border-radius: var(--radius-md);
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--border-default) 74%, transparent);
   background:
@@ -215,7 +215,7 @@
 }
 
 .artifact-preview-mermaid-shell {
-  border-radius: 24px;
+  border-radius: var(--radius-md);
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--border-default) 74%, transparent);
   background:
@@ -234,7 +234,7 @@
   border: 1px solid color-mix(in srgb, var(--border-default) 78%, transparent);
   background: color-mix(in srgb, var(--bg-surface) 78%, white 18%);
   color: var(--text-secondary);
-  border-radius: 999px;
+  border-radius: var(--radius-base);
   padding: 8px 12px;
   font-size: var(--font-size-caption);
   font-weight: 500;
@@ -297,7 +297,7 @@
 
 /* WS2 registry kinds: sanitized html/svg preview shell + chart stub host. */
 .artifact-preview-web-shell {
-  border-radius: 24px;
+  border-radius: var(--radius-md);
   overflow: auto;
   padding: 16px;
   border: 1px solid color-mix(in srgb, var(--border-default) 74%, transparent);
@@ -306,7 +306,7 @@
 
 .artifact-preview-chart-host {
   min-height: 180px;
-  border-radius: 24px;
+  border-radius: var(--radius-md);
   border: 1px solid color-mix(in srgb, var(--border-default) 74%, transparent);
   background: color-mix(in srgb, var(--surface-input-background) 82%, transparent);
 }
@@ -323,7 +323,7 @@
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   border: 1px solid color-mix(in srgb, var(--border-default) 82%, transparent);
-  border-radius: 999px;
+  border-radius: var(--radius-base);
   padding: 4px;
 }
 
@@ -342,7 +342,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   padding: 0;
   transition: background var(--motion-duration-fast) var(--motion-ease-standard), color var(--motion-duration-fast) var(--motion-ease-standard);
@@ -369,7 +369,7 @@
   background: color-mix(in srgb, white 90%, var(--bg-surface) 10%);
   min-width: 280px;
   min-height: 180px;
-  border-radius: 18px;
+  border-radius: var(--radius-md);
   transition: height var(--motion-duration-regular) var(--motion-ease-standard);
 }
 
@@ -386,7 +386,7 @@
   word-break: break-word;
   color: var(--text-primary);
   font: var(--font-size-code)/1.7 var(--font-family-mono);
-  border-radius: 24px;
+  border-radius: var(--radius-md);
   overflow: auto;
   border: 1px solid color-mix(in srgb, var(--border-default) 74%, transparent);
   background:
@@ -396,7 +396,7 @@
 
 .artifacts-empty {
   padding: 22px 20px;
-  border-radius: 20px;
+  border-radius: var(--radius-md);
   border: 1px dashed color-mix(in srgb, var(--border-subtle) 82%, transparent);
   background: color-mix(in srgb, var(--bg-surface) 32%, transparent);
   box-shadow: var(--shadow-soft);
