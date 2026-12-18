@@ -263,7 +263,7 @@ def _schema_object(texts: list[str]) -> dict[str, Any] | None:
         return None
     try:
         payload = json.loads(texts[0])
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if isinstance(payload, dict) and isinstance(payload.get("tool_calls"), list):
         return payload
@@ -294,7 +294,7 @@ def _structured_call(
 def _decode_arguments_object(text: str) -> dict[str, Any] | None:
     # ``strict=False`` accepts raw control characters (a literal newline)
     # inside string values, the usual slip in large bodies.
-    with suppress(ValueError):
+    with suppress(ValueError, RecursionError):
         decoded = json.loads(text, strict=False)
         return decoded if isinstance(decoded, dict) else None
     # The net's own repair passes run only when the reliability net is on, and
@@ -320,8 +320,8 @@ def _arguments_failure(raw: Any) -> dict[str, Any]:
             json.loads(raw, strict=False)
         except json.JSONDecodeError as error:
             return {"reason": "json_error", "error": error.msg, "pos": error.pos}
-        except ValueError:
-            # e.g. an integer past the digit limit: no position, fixed label.
+        except (ValueError, RecursionError):
+            # e.g. an integer past the digit limit or excessive nesting: no position, fixed label.
             return {"reason": "json_error", "error": "invalid value"}
     return {"reason": "not_object"}
 

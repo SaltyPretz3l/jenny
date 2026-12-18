@@ -71,3 +71,14 @@ def test_per_request_activity_tracks_and_cleans_up_on_end_generation() -> None:
     assert engine_liveness.last_activity_timestamp() is not None
     engine_liveness.end_generation(request_id="req-a")
     assert engine_liveness.seconds_since_request_activity("req-a") is None
+
+
+def test_jb126_lru_eviction_keeps_recently_active_first_inserted_request() -> None:
+    engine_liveness.record_engine_activity(request_id="hot-req")
+    for idx in range(engine_liveness._MAX_TRACKED_REQUESTS - 1):
+        engine_liveness.record_engine_activity(request_id=f"idle-{idx}")
+    # Touch hot-req again so it is most recently active, then insert one more to trigger eviction.
+    engine_liveness.record_engine_activity(request_id="hot-req")
+    engine_liveness.record_engine_activity(request_id="overflow-req")
+    assert engine_liveness.seconds_since_request_activity("hot-req") is not None
+    assert engine_liveness.seconds_since_request_activity("idle-0") is None

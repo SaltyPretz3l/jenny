@@ -487,8 +487,13 @@ test('a page is heard only while it is on screen', () => {
   assert.equal(wc.audioMuted, true);
 });
 
-test('fullscreen permission is allowed only while the page is on screen', () => {
-  const { host, session } = setup();
+test('fullscreen permission is allowed only while the page is on screen and user-held without model acting (JB-113)', () => {
+  let holding = false;
+  let acting = false;
+  const { host, session } = setup({
+    isUserHolding: () => holding,
+    isModelActing: () => acting,
+  });
   const ask = () => {
     let answer;
     session.permissionRequestHandler({}, 'fullscreen', (value) => { answer = value; });
@@ -496,14 +501,24 @@ test('fullscreen permission is allowed only while the page is on screen', () => 
   };
   assert.equal(ask(), false, 'parked page cannot enter fullscreen');
   host.place({ x: 10, y: 20, width: 640, height: 480 });
-  assert.equal(ask(), true, 'visible page can enter fullscreen');
+  assert.equal(ask(), false, 'visible page without user hold cannot enter fullscreen');
+  holding = true;
+  acting = true;
+  assert.equal(ask(), false, 'model-acting page cannot enter fullscreen');
+  acting = false;
+  assert.equal(ask(), true, 'visible user-held page can enter fullscreen');
   host.offscreen({ width: 640, height: 480 });
   assert.equal(ask(), false, 'parked again: refused');
 });
 
-test('HTML fullscreen expands the view to the window, ignores panel resizes, and restores on leave', () => {
-  const { host, view, wc, electron } = setup();
+test('HTML fullscreen expands the view to the window only when user-held, ignores panel resizes, and restores on leave', () => {
+  let holding = false;
+  const { host, view, wc, electron } = setup({ isUserHolding: () => holding });
   host.place({ x: 900, y: 50, width: 640, height: 800 });
+  wc.emit('enter-html-full-screen');
+  assert.deepEqual(view.bounds, { x: 900, y: 50, width: 640, height: 800 }, 'blocked when not user-held');
+
+  holding = true;
   wc.emit('enter-html-full-screen');
   assert.deepEqual(view.bounds, { x: 0, y: 0, width: 1600, height: 900 });
 
@@ -522,7 +537,7 @@ test('HTML fullscreen expands the view to the window, ignores panel resizes, and
 });
 
 test('parking or disposing while fullscreen exits window fullscreen and detaches window listeners', async () => {
-  const { host, wc, electron } = setup();
+  const { host, wc, electron } = setup({ isUserHolding: () => true });
   host.place({ x: 10, y: 20, width: 640, height: 480 });
   electron.window.fullScreen = true;
   wc.emit('enter-html-full-screen');

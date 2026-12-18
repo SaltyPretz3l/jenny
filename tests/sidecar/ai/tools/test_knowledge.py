@@ -678,3 +678,9 @@ def test_jb067_knowledge_and_semantic_extract_block_sensitive_paths(tmp_path: Pa
         extracted = extract_document(sensitive_file, guard)
         assert extracted.status == STATUS_SKIPPED
         assert extracted.reason == "sensitive_path"
+
+    # JB-118: ordinary documents named *secret* or *credentials* remain readable and searchable in knowledge roots.
+    (kb / "Secret Santa.txt").write_text("gift exchange ideas\n", encoding="utf-8")
+    (kb / "Producer credentials checklist.md").write_text("checklist item 1\n", encoding="utf-8")
+    assert "gift exchange ideas" in knowledge_view_tool({"path": "kb/Secret Santa.txt"}, _WORKSPACE).output
+    assert "checklist item 1" in knowledge_view_tool({"path": "kb/Producer credentials checklist.md"}, _WORKSPACE).output

@@ -52,6 +52,8 @@ function summarizeForegroundCommand(toolName, toolInput) {
   return name.slice(0, MAX_COMMAND_CHARS) || 'command';
 }
 
+const STOP_GRACE_MS = 10_000;
+
 function createForegroundCommandTracker({
   onChange = () => {},
   cancelToolCall = () => false,
@@ -64,6 +66,7 @@ function createForegroundCommandTracker({
   },
   clearTimeoutImpl = (timer) => clearTimeout(timer),
   promoteDelayMs = PROMOTE_DELAY_MS,
+  stopGraceMs = STOP_GRACE_MS,
   enabledImpl = () => isForegroundControlsEnabled(),
 } = {}) {
   /** @type {Map<string, Object>} toolCallId -> active foreground command record */
@@ -74,6 +77,10 @@ function createForegroundCommandTracker({
     if (entry && entry.promoteTimer !== null) {
       clearTimeoutImpl(entry.promoteTimer);
       entry.promoteTimer = null;
+    }
+    if (entry && entry.stopTimer) {
+      clearTimeoutImpl(entry.stopTimer);
+      entry.stopTimer = null;
     }
   }
 
@@ -251,6 +258,24 @@ function createForegroundCommandTracker({
         onChange([entry.sessionId]);
       }
       return { ok: false, reason: 'cancel_failed' };
+    }
+    // If the sidecar silently drops the cancel or the child ignores it, revert from
+    // 'killing' back to 'running' after stopGraceMs so the row never stays stuck (JB-120).
+    if (stopGraceMs > 0 && active.has(callId)) {
+      if (entry.stopTimer) clearTimeoutImpl(entry.stopTimer);
+      entry.stopTimer = setTimeoutImpl(() => {
+        entry.stopTimer = null;
+        if (disposed || !active.has(callId) || entry.state !== 'killing') return;
+        entry.state = 'running';
+        entry.stopRequested = false;
+        log('WARN', 'foreground_command.stop_timed_out', {
+          toolCallId: entry.toolCallId,
+          sessionId: entry.sessionId,
+        });
+        if (entry.promoted) {
+          onChange([entry.sessionId]);
+        }
+      }, stopGraceMs);
     }
     log('INFO', 'foreground_command.stop_dispatched', {
       toolCallId: entry.toolCallId,

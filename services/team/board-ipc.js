@@ -40,7 +40,7 @@ const cardId = (value) => typeof value === 'string' && CARD_ID.test(value);
 // Pin to board's source, closed: exactly one of the host's two shapes and no other key.
 const exactly = (value, keys) => isPlain(value) && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 const pinSource = (value) => (exactly(value, ['kind', 'channel_id', 'message_id']) && value.kind === 'message'
-  ? channelKind(value.channel_id) !== null && isMessageId(value.message_id)
+  ? channelKind(value.channel_id) !== null && channelKind(value.channel_id) !== 'dm' && isMessageId(value.message_id)
   : exactly(value, ['kind', 'session_id', 'message_id']) && value.kind === 'conversation' && isSessionId(value.session_id)
     && typeof value.message_id === 'string' && CONVERSATION_MESSAGE_ID.test(value.message_id));
 const EXCERPT_MAX = 4000;

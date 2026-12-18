@@ -477,7 +477,13 @@
 
   // The frame for one shown channel. Region roots stay for as long as that channel is shown.
   function frameHtml(vm) {
-    return '<div class="team-shell" data-team-state="' + escapeHtml(vm.state) + '" data-screen="' + escapeHtml(vm.screen) + '">'
+    const channelId = String(vm.channelId || '');
+    const channelKind = channelId.startsWith('chan_dm_') ? 'dm' : (projectColumn.isPage(channelId) ? 'project-page' : '');
+    const teamId = String((vm.team && vm.team.team_id) || '');
+    return '<div class="team-shell" data-team-state="' + escapeHtml(vm.state) + '" data-screen="' + escapeHtml(vm.screen) + '"'
+      + (teamId ? ' data-team-id="' + escapeHtml(teamId) + '"' : '')
+      + (channelId ? ' data-channel-id="' + escapeHtml(channelId) + '"' : '')
+      + (channelKind ? ' data-channel-kind="' + escapeHtml(channelKind) + '"' : '') + '>'
       + '<nav class="team-panel" id="' + PANEL_ID + '" aria-label="' + escapeHtml(jt('team.tab.panelLabel', 'Team and people')) + '">'
       + '<div class="team-slot" data-team-region="panel-head"></div><div class="team-slot" data-team-region="search"></div>'
       + '<div class="team-slot" data-team-region="lists"></div></nav>'

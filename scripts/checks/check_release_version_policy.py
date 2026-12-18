@@ -302,29 +302,38 @@ def _release_handoff(step: dict, job: dict) -> set[str]:
 
 _SHA_PINNED_ACTION_RE = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 _MAC_SIGNING_VARS = (
-    "CSC_LINK", "CSC_KEY_PASSWORD", "APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID",
+    "CSC_LINK", "CSC_KEY_PASSWORD", "APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD",
+    "APPLE_TEAM_ID", "APPLE_API_KEY", "APPLE_API_KEY_ID", "APPLE_API_ISSUER",
 )
-_MAC_SIGNING_GATE = "vars.JENNY_ENABLE_MACOS_SIGNING == 'true'"
+_MAC_SIGNING_GATE, _MAC_SIGNING_OFF_GATE = "vars.JENNY_ENABLE_MACOS_SIGNING == 'true'", "vars.JENNY_ENABLE_MACOS_SIGNING != 'true'"
 
 
-def _check_release_step_pins_and_secrets(step: dict, name: str) -> list[str]:
-    violations: list[str] = []
+def _check_mac_signing_env(env: object, scope: str) -> list[str]:
+    if not isinstance(env, dict):
+        return []
+    return [
+        f"release.yml {scope} exposes {v} without gating on {_MAC_SIGNING_GATE}"
+        for v in _MAC_SIGNING_VARS
+        if "secrets." in str(env.get(v) or "") and not all("secrets." not in b or (_MAC_SIGNING_GATE in b and "&&" in b) for b in str(env.get(v)).split("||"))
+    ]
+
+
+def _check_release_step_pins_and_secrets(step: dict, job: dict, name: str) -> list[str]:
+    violations = _check_mac_signing_env(step.get("env"), name)
     uses = step.get("uses", "")
     if isinstance(uses, str) and uses and not _SHA_PINNED_ACTION_RE.fullmatch(uses.strip()):
         violations.append(f"release.yml {name} must pin {uses!r} to a full commit SHA")
-    step_env = step.get("env")
-    if isinstance(step_env, dict):
-        for var in _MAC_SIGNING_VARS:
-            expr = str(step_env.get(var) or "")
-            if f"secrets.{var}" in expr and _MAC_SIGNING_GATE not in expr:
-                violations.append(
-                    f"release.yml {name} exposes {var} without gating on {_MAC_SIGNING_GATE}"
-                )
+    runs_on = str(job.get("runs-on") or "").lower()
+    targets_mac = "macos" in runs_on or ("ubuntu" not in runs_on and "linux" not in runs_on and "windows" not in runs_on and "macos" in str(job.get("strategy", {})).lower())
+    if "electron-builder" in str(step.get("run") or "") and targets_mac:
+        auto_disc = str((step.get("env") or {}).get("CSC_IDENTITY_AUTO_DISCOVERY") or "") if isinstance(step.get("env"), dict) else ""
+        if _MAC_SIGNING_OFF_GATE not in auto_disc or "'false'" not in auto_disc:
+            violations.append(f"release.yml {name} electron-builder step must set CSC_IDENTITY_AUTO_DISCOVERY to 'false' when macOS signing is off")
     return violations
 
 
 def _check_release_step(step, job, name, producers, gates) -> list[str]:
-    violations = _check_release_step_pins_and_secrets(step, name)
+    violations = _check_release_step_pins_and_secrets(step, job, name)
     run, guard = str(step.get("run") or ""), f"{job.get('if', '')} {step.get('if', '')}"
     uses, options = step.get("uses", ""), step.get("with", {})
     if (uses.startswith("actions/checkout@")
@@ -356,6 +365,7 @@ def _check_release_step(step, job, name, producers, gates) -> list[str]:
 
 def _validate_release_job(name, job, steps, producers) -> list[str]:
     violations: list[str] = []
+    violations.extend(_check_mac_signing_env(job.get("env"), f"job {name}"))
     if name != "publish":
         violations.extend(_validate_prepare_dependency(job, name))
     if (name not in {"publish", "prepare"}
@@ -390,6 +400,7 @@ def _validate_public_release_safety(workflow: dict[str, object]) -> list[str]:
     jobs = workflow.get("jobs", {})
     if workflow.get("permissions", {}).get("contents") != "read":
         violations.append("release.yml must default to read-only contents")
+    violations.extend(_check_mac_signing_env(workflow.get("env"), "workflow"))
     producers = {}
     for name, steps in _workflow_jobs(workflow):
         for step in steps:

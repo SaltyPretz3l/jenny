@@ -164,7 +164,7 @@ Registry rows are display-safe metadata:
 
 | Registry ID | Owner | Version | Forward policy | Source |
 |---|---|---|---|---|
-| `app.version` | `electron` | `1.13.0` | `lockstep_release` | `package.json` |
+| `app.version` | `electron` | `1.14.3` | `lockstep_release` | `package.json` |
 | `protocol.api` | `electron-sidecar` | `"2026-10-15"` | `lockstep_api_version` | `services/backend/sidecar-client.js` |
 | `electron.session_store` | `electron` | `30` | `migrate_forward_block_future_write` | `services/backend/electron-session-store.js` |
 | `electron.session_turn_events` | `electron` | `4` | `migrate_forward_block_future_write` | `services/backend/electron-session-store.js` |

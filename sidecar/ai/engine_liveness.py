@@ -54,6 +54,7 @@ def record_engine_activity(request_id: str | None = None) -> None:
     with _state.lock:
         _state.last_activity_monotonic = now
         if key:
+            _state.request_activity_monotonic.pop(key, None)
             _state.request_activity_monotonic[key] = now
             if len(_state.request_activity_monotonic) > _MAX_TRACKED_REQUESTS:
                 oldest = next(iter(_state.request_activity_monotonic))

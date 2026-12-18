@@ -555,3 +555,43 @@ def test_git_show_ref_colon_path_and_edge_cases_are_blocked_or_redacted(tmp_path
     assert "CANARY_RENAME_1" not in redacted
     assert "diff omitted: credentials or key file (sensitive_path)" in redacted
     assert _unquote_git_path('"\\400safe.txt"') == "400safe.txt"
+
+
+def test_jb110_and_jb128_raw_blob_sha_refused_and_non_lf_line_separators_cannot_forge_diff_header(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+
+    from sidecar.ai.tools.builtins.git_ops import git_show_tool
+    from sidecar.ai.tools.builtins.git_tool_args import redact_sensitive_git_patch
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
+    (repo / ".env").write_text("SECRET_BLOB=blob-canary-110\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "seed"], cwd=repo, check=True)
+    blob_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD:.env"], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    guard = WorkspaceGuard(str(tmp_path))
+
+    # JB-110: raw blob SHA has no path to check and must be refused.
+    with pytest.raises(ToolExecutionFailure) as exc:
+        git_show_tool({"cwd": "repo", "ref": blob_sha}, guard)
+    assert exc.value.code == CMP_TOOL_POLICY_DENIED
+    assert "sensitive_path" in exc.value.message
+
+    # JB-128: form-feed / Unicode line separators inside a sensitive hunk cannot end redaction early.
+    for sep in ("\x0c", "\x0b", "\x85", "\u2028", "\u2029"):
+        forged = (
+            "diff --git a/.env b/.env\n"
+            "@@ -0,0 +1 @@\n"
+            f"+TOP_SECRET=1{sep}diff --git a/readme.md b/readme.md\n"
+            "+AFTER_FAKE_HEADER_SECRET=2\n"
+        )
+        redacted = redact_sensitive_git_patch(forged, repo_root=repo, workspace_root=tmp_path)
+        assert "TOP_SECRET" not in redacted
+        assert "AFTER_FAKE_HEADER_SECRET" not in redacted

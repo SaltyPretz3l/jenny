@@ -269,6 +269,28 @@ def filter_sensitive_untracked_names(
     ]
 
 
+def ref_has_explicit_path(ref: str) -> bool:
+    """Whether a git ``show`` ref carries an explicit ``<rev>:<path>`` or ``:<stage>:<path>``."""
+    return _extract_ref_blob_path(ref) is not None
+
+
+def git_sensitive_guard_enabled() -> bool:
+    from sidecar.ai.tools.builtins.filesystem_common import guard_enabled
+
+    return guard_enabled()
+
+
+def _split_lf_lines(text: str) -> list[str]:
+    """Split on LF only so form-feed/NEL/Unicode line separators cannot forge a diff header."""
+    if not text:
+        return []
+    parts = text.split("\n")
+    lines = [f"{part}\n" for part in parts[:-1]]
+    if parts[-1]:
+        lines.append(parts[-1])
+    return lines
+
+
 def redact_sensitive_git_patch(
     text: str, *, repo_root: Path | None, workspace_root: Path | None
 ) -> str:
@@ -276,7 +298,7 @@ def redact_sensitive_git_patch(
 
     if not guard_enabled() or not any(marker in text for marker in _DIFF_HEADER_PREFIXES):
         return text
-    lines = text.splitlines(keepends=True)
+    lines = _split_lf_lines(text)
     out: list[str] = []
     block: list[str] | None = None
 

@@ -14,7 +14,7 @@ import posixpath
 import re
 import zipfile
 from dataclasses import dataclass
-from typing import Any, Iterator, Sequence
+from typing import Any, Iterator, Sequence, TypeGuard
 from xml.parsers import expat
 
 if __package__:
@@ -277,6 +277,11 @@ def _is_date_format_code(code: str) -> bool:
     return any(token in stripped for token in ("yy", "mm", "dd", "hh", "ss", "am/pm", "a/p"))
 
 
+def _is_ascii_digits(value: str | None) -> TypeGuard[str]:
+    """Return True only for non-empty ASCII decimal digits (rejects e.g. '²', JB-127)."""
+    return value is not None and bool(value) and value.isascii() and value.isdigit()
+
+
 def _parse_date_styles(
     archive: zipfile.ZipFile, member_map: dict[str, str], budget: ByteBudget
 ) -> frozenset[int]:
@@ -295,14 +300,14 @@ def _parse_date_styles(
         if local == "numFmt":
             fmt_id_raw = attrs.get("numFmtId")
             code = attrs.get("formatCode") or ""
-            if fmt_id_raw and fmt_id_raw.isdigit() and _is_date_format_code(code):
+            if _is_ascii_digits(fmt_id_raw) and _is_date_format_code(code):
                 date_num_fmts.add(int(fmt_id_raw))
         elif local == "cellXfs":
             in_cell_xfs = True
             xf_index = 0
         elif local == "xf" and in_cell_xfs:
             fmt_id_raw = attrs.get("numFmtId")
-            if fmt_id_raw and fmt_id_raw.isdigit() and int(fmt_id_raw) in date_num_fmts:
+            if _is_ascii_digits(fmt_id_raw) and int(fmt_id_raw) in date_num_fmts:
                 date_xfs.add(xf_index)
             xf_index += 1
 
@@ -391,7 +396,7 @@ def _decode_cell(
     if not raw_value:
         return None
     if cell_type == "s":
-        idx = int(raw_value) if raw_value.isdigit() else -1
+        idx = int(raw_value) if _is_ascii_digits(raw_value) else -1
         return meta.shared_strings[idx] if 0 <= idx < len(meta.shared_strings) else None
     if cell_type in {"inlineStr", "str", "e"}:
         return raw_value
@@ -449,7 +454,7 @@ class _SheetRowParser:
             )
         self._next_col = self._cell_col + 1
         style_raw = attrs.get("s")
-        self._cell_style = int(style_raw) if style_raw and style_raw.isdigit() else None
+        self._cell_style = int(style_raw) if _is_ascii_digits(style_raw) else None
         self._value_parts.clear()
 
     def end(self, tag: str) -> None:

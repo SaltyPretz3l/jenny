@@ -523,3 +523,18 @@ test('JB-095: auth.json, Cookies, and Chromium-family browser profiles are rejec
     assert.match(item.reason, /Sensitive credential/);
   }
 });
+
+test('JB-123: in-project locales/en/auth.json is attachable while external and dotdir auth.json remain refused', () => {
+  const tempDir = createTrackedTempDir('jenny-attachment-jb123-');
+  const projectAuth = path.join(tempDir, 'locales', 'en', 'auth.json');
+  fs.mkdirSync(path.dirname(projectAuth), { recursive: true });
+  fs.writeFileSync(projectAuth, '{"login":"Sign in"}', 'utf8');
+  const dotdirAuth = path.join(tempDir, '.codex', 'auth.json');
+  fs.mkdirSync(path.dirname(dotdirAuth), { recursive: true });
+  fs.writeFileSync(dotdirAuth, '{"token":"secret"}', 'utf8');
+  const payload = prepareAttachmentEntries([projectAuth, dotdirAuth], { cwd: tempDir });
+  assert.equal(payload.accepted.length, 1);
+  assert.equal(payload.accepted[0].displayName, 'auth.json');
+  assert.equal(payload.rejected.length, 1);
+  assert.match(payload.rejected[0].reason, /Sensitive credential/);
+});

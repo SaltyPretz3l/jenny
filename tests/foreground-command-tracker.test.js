@@ -107,6 +107,40 @@ test('foreground command promotes after threshold, exposes live output, stops vi
   assert.equal(bgTracker.readOutput(job.jobId).ok, false);
 });
 
+test('JB-120: foreground stop reverts from killing back to running if the cancel is dropped/timed out', (t) => {
+  const timers = [];
+  const changes = [];
+  const fgTracker = createForegroundCommandTracker({
+    onChange: (sessions) => changes.push(sessions),
+    cancelToolCall: () => true,
+    setTimeoutImpl: (cb, ms) => {
+      const handle = { cb, ms, cleared: false };
+      timers.push(handle);
+      return handle;
+    },
+    clearTimeoutImpl: (handle) => { if (handle) handle.cleared = true; },
+    promoteDelayMs: 0,
+    stopGraceMs: 5000,
+    enabledImpl: () => true,
+  });
+  t.after(() => fgTracker.dispose());
+  fgTracker.startCommand({
+    sessionId: 'sess_1',
+    requestId: 'req_1',
+    toolCallId: 'call_stuck',
+    toolName: 'run_command',
+    toolInput: { command: 'sleep 60' },
+  });
+  const res = fgTracker.stopCommand(`${FOREGROUND_JOB_PREFIX}call_stuck`);
+  assert.equal(res.ok, true);
+  assert.equal(fgTracker.listPromoted('sess_1')[0].state, 'killing');
+  const graceTimer = timers.find((h) => h.ms === 5000 && !h.cleared);
+  assert.ok(graceTimer, 'grace recovery timer should be armed');
+  graceTimer.cb();
+  assert.equal(fgTracker.listPromoted('sess_1')[0].state, 'running');
+  assert.equal(fgTracker.listPromoted('sess_1')[0].stopRequested, false);
+});
+
 test('foreground command tracker clears on stream end and honors kill switch', (t) => {
   let changes = 0;
   const disabled = createForegroundCommandTracker({

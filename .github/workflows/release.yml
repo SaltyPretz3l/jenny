@@ -204,20 +204,24 @@ jobs:
         env:
           WIN_CSC_LINK: ${{ runner.os == 'Windows' && secrets.WIN_CSC_LINK || '' }}
           WIN_CSC_KEY_PASSWORD: ${{ runner.os == 'Windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
-          # JB-069: keep macOS Developer ID signing/notarization explicitly gated off until
-          # the PyInstaller sidecar is qualified under hardened runtime without
-          # disable-library-validation (debt-register.md).
+          # JB-069 / JB-117: keep macOS Developer ID signing/notarization explicitly gated off
+          # (including keychain auto-discovery) until the PyInstaller sidecar is qualified under
+          # hardened runtime without disable-library-validation (debt-register.md).
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ runner.os == 'macOS' && vars.JENNY_ENABLE_MACOS_SIGNING != 'true' && 'false' || '' }}
           CSC_LINK: ${{ runner.os == 'macOS' && vars.JENNY_ENABLE_MACOS_SIGNING == 'true' && secrets.CSC_LINK || '' }}
           CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && vars.JENNY_ENABLE_MACOS_SIGNING == 'true' && secrets.CSC_KEY_PASSWORD || '' }}
           APPLE_ID: ${{ runner.os == 'macOS' && vars.JENNY_ENABLE_MACOS_SIGNING == 'true' && secrets.APPLE_ID || '' }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ runner.os == 'macOS' && vars.JENNY_ENABLE_MACOS_SIGNING == 'true' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ runner.os == 'macOS' && vars.JENNY_ENABLE_MACOS_SIGNING == 'true' && secrets.APPLE_TEAM_ID || '' }}
+          APPLE_API_KEY: ${{ runner.os == 'macOS' && vars.JENNY_ENABLE_MACOS_SIGNING == 'true' && secrets.APPLE_API_KEY || '' }}
+          APPLE_API_KEY_ID: ${{ runner.os == 'macOS' && vars.JENNY_ENABLE_MACOS_SIGNING == 'true' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ runner.os == 'macOS' && vars.JENNY_ENABLE_MACOS_SIGNING == 'true' && secrets.APPLE_API_ISSUER || '' }}
           # Read by the TrustedSigning PowerShell module that electron-builder runs.
           AZURE_TENANT_ID: ${{ runner.os == 'Windows' && secrets.AZURE_TENANT_ID || '' }}
           AZURE_CLIENT_ID: ${{ runner.os == 'Windows' && secrets.AZURE_CLIENT_ID || '' }}
           AZURE_CLIENT_SECRET: ${{ runner.os == 'Windows' && secrets.AZURE_CLIENT_SECRET || '' }}
         run: |
-          for name in WIN_CSC_LINK WIN_CSC_KEY_PASSWORD CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+          for name in WIN_CSC_LINK WIN_CSC_KEY_PASSWORD CSC_IDENTITY_AUTO_DISCOVERY CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER; do
             if [ -z "${!name}" ]; then unset "$name"; fi
           done
           config=electron-builder.yml
@@ -249,6 +253,8 @@ jobs:
 
       - name: Verify Apple Silicon release artifacts
         if: runner.os == 'macOS'
+        env:
+          JENNY_ENABLE_MACOS_SIGNING: ${{ vars.JENNY_ENABLE_MACOS_SIGNING || '' }}
         run: python scripts/packaging/verify_macos_release.py
 
       - name: Verify tag, updater metadata and artifact hashes

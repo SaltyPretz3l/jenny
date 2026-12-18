@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -67,6 +68,21 @@ def verify_update_metadata(dist: Path) -> None:
         raise RuntimeError("Mac update metadata is missing the ZIP")
 
 
+def verify_sidecar_signing_posture(sidecar_binary: Path) -> None:
+    """Fail if the PyInstaller sidecar was Developer-ID signed while signing is gated off (JB-117)."""
+    if os.environ.get("JENNY_ENABLE_MACOS_SIGNING", "").strip().lower() == "true":
+        return
+    proc = subprocess.run(
+        ["codesign", "-dvv", str(sidecar_binary)],
+        capture_output=True, text=True, check=False, timeout=30,
+    )
+    info = f"{getattr(proc, 'stdout', '') or ''}\n{getattr(proc, 'stderr', '') or ''}"
+    if "Authority=Developer ID" in info:
+        raise RuntimeError(
+            "Mac sidecar is Developer-ID signed while JENNY_ENABLE_MACOS_SIGNING is not enabled (JB-069/JB-117)"
+        )
+
+
 def verify_release(root: Path = ROOT) -> None:
     if sys.platform != "darwin" or platform.machine() != "arm64":
         raise RuntimeError("Mac release verification requires a native arm64 macOS host")
@@ -78,6 +94,7 @@ def verify_release(root: Path = ROOT) -> None:
     for path in [*archives, resources / "app.asar", app / "Contents/MacOS/Jenny"]:
         require_file(path)
     artifact, _ = smoke._validate_packaged_artifact(resources, log_path=log_path)
+    verify_sidecar_signing_posture(artifact)
     for binary in [app / "Contents/MacOS/Jenny", artifact]:
         subprocess.run(["lipo", str(binary), "-verify_arch", "arm64"], check=True, timeout=30)
     subprocess.run([

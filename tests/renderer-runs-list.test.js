@@ -253,3 +253,15 @@ test('Runs: a finished run leaving the list is announced, though the running row
   assert.equal(signals.length, 1, 'no change, no signal');
   h.close();
 });
+
+test('JB-129: helper names with markup render as plain text in the Helpers rail, never DOM elements', () => {
+  const subagentActivity = require('../renderer/chat/renderer-subagent-monitor-activity.js');
+  const dom = new JSDOM('<body><div id="helpersHost"></div></body>');
+  const host = dom.window.document.getElementById('helpersHost');
+  const evilName = '<img src=x onerror=alert(1)><b>Helper</b>';
+  const rows = subagentActivity.readHelperRuns(withHelpers(helperStep({ childLabel: evilName })), 's1', null);
+  host.innerHTML = subagentActivity.renderHelpersList(rows);
+  assert.equal(host.querySelector('img'), null, 'markup in helper label must never become an element');
+  assert.equal(host.querySelector('b'), null, 'bold tag in helper label must never become an element');
+  assert.ok(host.textContent.includes(evilName), 'helper label renders as literal text');
+});

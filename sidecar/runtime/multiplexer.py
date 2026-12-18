@@ -48,10 +48,6 @@ def _make_tool_call_cancels() -> Any:
     from sidecar.runtime.turn_tool_cancels import PendingToolCallCancelRegistry
     return PendingToolCallCancelRegistry()
 
-def _admit_tool_call_cancelled(params: Any, session_turn: Any, logger: Any) -> Any:
-    from sidecar.runtime.turn_tool_cancels import admit_tool_call_cancelled
-    return admit_tool_call_cancelled(params, session_turn, logger)
-
 SubAgentSlotAllocator = _subagent_slots.SubAgentSlotAllocator
 SubAgentSlotLease = _subagent_slots.SubAgentSlotLease
 SubAgentSlotLimitExceededError = _subagent_slots.SubAgentSlotLimitExceededError
@@ -75,7 +71,6 @@ _SESSION_TURN_NOTIFICATIONS = {
     SESSION_RUN_MODE_UPDATED_METHOD: apply_run_mode_update,
     SESSION_MAIL_ARRIVED_METHOD: admit_mail_arrived,
     SESSION_JOB_SETTLED_METHOD: admit_job_settled,
-    SESSION_TOOL_CALL_CANCELLED_METHOD: _admit_tool_call_cancelled,
     **STEER_NOTIFICATION_HANDLERS,
 }
 
@@ -861,11 +856,10 @@ class StdioTransportMultiplexer:
         return result
 
     def _route_incoming(self, envelope: JsonRpcEnvelope) -> dict[str, Any] | None:
-        message = envelope.payload
-        method = envelope.method or ""
+        message, method, p = envelope.payload, envelope.method or "", envelope.params
         if method == CHAT_CANCEL_METHOD:
             version_error = validate_method_version(
-                method=method, message_id=envelope.message_id, params=envelope.params,
+                method=method, message_id=envelope.message_id, params=p,
                 invalid_params_code=_INVALID_PARAMS_CODE,
                 version_mismatch_code=CMP_PROTO_VERSION_MISMATCH,
             )
@@ -891,9 +885,12 @@ class StdioTransportMultiplexer:
             from sidecar.runtime.subagent_control_dispatch import route_multiplexer_control_message
             route_multiplexer_control_message(self, envelope)
         elif method == ENGINE_ACTIVITY_METHOD:
-            record_engine_activity()  # fire-and-forget liveness stamp; never answered.
+            record_engine_activity(request_id=p.get("request_id") if isinstance(p, dict) else None)
+        elif method == SESSION_TOOL_CALL_CANCELLED_METHOD:
+            from sidecar.runtime.turn_tool_cancels import admit_tool_call_cancelled as _admit
+            _admit(p, self._session_turn, self._logger, lookup_request=self.lookup_request_handle)
         elif (session_handler := _SESSION_TURN_NOTIFICATIONS.get(method)) is not None:
-            session_handler(envelope.params, self._session_turn, self._logger)
+            session_handler(p, self._session_turn, self._logger)
         elif envelope.kind != "response" or not self._route_approval_response(message):
             return message
         return None

@@ -224,6 +224,11 @@ def _folded_part(part: str) -> str:
     return part.split(":", 1)[0].rstrip(". ")
 
 
+# Exact credential basenames refused in external/knowledge roots without sweeping in
+# broad *secret* / *credentials* globs (JB-091 / JB-118; matches attachment-service.js).
+_EXTERNAL_CREDENTIAL_BASENAMES = frozenset({"auth.json", "cookies"})
+
+
 def is_sensitive_file_parts(parts: Iterable[str], *, external: bool = False) -> bool:
     """Whether a file's workspace-relative path names a credential file (row 214 S3/Q7).
 
@@ -237,8 +242,11 @@ def is_sensitive_file_parts(parts: Iterable[str], *, external: bool = False) -> 
     if not names:
         return False
     if external:
-        return matcher.is_sensitive_basename_broad(names[-1]) or any(
-            map(matcher.is_sensitive_profile_directory_name, names)
+        last_forms = _name_forms(names[-1])
+        return (
+            matcher.is_sensitive_basename(names[-1])
+            or any(form in _EXTERNAL_CREDENTIAL_BASENAMES for form in last_forms)
+            or any(map(matcher.is_sensitive_profile_directory_name, names))
         )
     return matcher.is_sensitive_basename(names[-1]) or any(
         map(matcher.is_sensitive_directory_name, names)

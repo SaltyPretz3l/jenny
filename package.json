@@ -1,6 +1,6 @@
 {
   "name": "jenny",
-  "version": "1.14.2",
+  "version": "1.14.3",
   "private": true,
   "license": "MIT",
   "author": "Jenny Project",
@@ -99,7 +99,7 @@
   },
   "devDependencies": {
     "@chenglou/pretext": "^0.0.6",
-    "@electron/asar": "^4.3.4",
+    "@electron/asar": "4.3.4",
     "@electron/fuses": "1.8.0",
     "@electron/rebuild": "^4.0.3",
     "@eslint/js": "^10.0.1",

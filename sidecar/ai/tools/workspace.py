@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -149,6 +150,7 @@ class WorkspaceGuard:
         self._root, self._root_error = self._resolve_root(workspace_root)
         self.pre_change_snapshot_root = pre_change_snapshot_root
         self.mutation_journal = mutation_journal
+        self._journal_lock = threading.RLock()
 
     @property
     def root(self) -> Path | None:
@@ -179,8 +181,9 @@ class WorkspaceGuard:
         return GuardedWorkspaceStore(self.require_root())
 
     def is_recovery_object_pinned(self, object_id: str) -> bool:
-        checker = getattr(self.mutation_journal, "is_recovery_object_pinned", None)
-        return bool(checker(object_id)) if callable(checker) else False
+        with self._journal_lock:
+            checker = getattr(self.mutation_journal, "is_recovery_object_pinned", None)
+            return bool(checker(object_id)) if callable(checker) else False
 
     def observe_mutation_tool_result(
         self, tool_name: str, arguments: dict[str, object], changed: bool | None
@@ -191,20 +194,22 @@ class WorkspaceGuard:
         ``None`` when that evidence is unavailable. The journal decides which
         tools count; reporting is best-effort because the call already ran.
         """
-        observer = getattr(self.mutation_journal, "observe_tool_call", None)
-        if not callable(observer):
-            return
-        try:
-            observer(tool_name, arguments, changed)
-        except Exception as error:  # noqa: BLE001 - must not alter the finished call's outcome.
-            logger.warning(
-                "mutation journal result observation failed",
-                extra={"tool_name": tool_name, "error_type": type(error).__name__},
-            )
+        with self._journal_lock:
+            observer = getattr(self.mutation_journal, "observe_tool_call", None)
+            if not callable(observer):
+                return
+            try:
+                observer(tool_name, arguments, changed)
+            except Exception as error:  # noqa: BLE001 - must not alter the finished call's outcome.
+                logger.warning(
+                    "mutation journal result observation failed",
+                    extra={"tool_name": tool_name, "error_type": type(error).__name__},
+                )
 
     def is_trash_entry_pinned(self, entry_name: str) -> bool:
-        checker = getattr(self.mutation_journal, "is_trash_entry_pinned", None)
-        return bool(checker(entry_name)) if callable(checker) else False
+        with self._journal_lock:
+            checker = getattr(self.mutation_journal, "is_trash_entry_pinned", None)
+            return bool(checker(entry_name)) if callable(checker) else False
 
     def resolve_read_path(self, requested_path: str) -> Path:
         return self._resolve_path(requested_path, strict=True)

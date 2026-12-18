@@ -333,3 +333,31 @@ def test_jb094_directory_implicit_windows_glob_and_quote_split_bypasses_escalate
     )
     assert refusal == READ_ONLY_SENSITIVE_PATH_REFUSAL
     assert "change files or run programs" not in refusal
+
+
+def test_jb112_jb116_jb122_ag_git_grep_diff_posix_escapes_build_dir_and_exact_credentials(
+    root: Path,
+) -> None:
+    from sidecar.ai.tools.builtins.shell_path_scope import (
+        escalate_out_of_root,
+        find_sensitive_argument,
+    )
+    from sidecar.ai.tools.builtins.shell_security import CommandVerdict, classify_command
+
+    # JB-112: ag --hidden / -u, diff -rN, git grep --no-index, bash $'...' and brace expansion.
+    (root / "build").mkdir(exist_ok=True)
+    (root / "build" / ".env").write_text("SECRET=build-env\n", encoding="utf-8")
+    (root / "docs").mkdir(exist_ok=True)
+    assert find_sensitive_argument("ag --hidden KEY", root=str(root), windows=False) is None
+    assert find_sensitive_argument("ag -u KEY", root=str(root), windows=False) is not None
+    assert find_sensitive_argument("grep -r KEY .", root=str(root), windows=False) is not None
+    assert find_sensitive_argument("rg -uu KEY .", root=str(root), windows=False) is not None
+    assert find_sensitive_argument("diff -rN docs .", root=str(root), windows=False) is not None
+    assert find_sensitive_argument("cat $'.env'", root=str(root), windows=False) is not None
+    assert find_sensitive_argument("cat .e{n,}v", root=str(root), windows=False) is not None
+    assert classify_command("git grep --no-index KEY").verdict is CommandVerdict.NEEDS_APPROVAL
+
+    # JB-122: exact credential filenames escalate while ordinary secret/credentials docs stay allowed.
+    for cmd in ("cat config/secrets.yml", "cat credentials.json", "cat client_secret.json"):
+        verdict = escalate_out_of_root(classify_command(cmd), root=str(root), cwd=None, powershell=False)
+        assert verdict.verdict is CommandVerdict.NEEDS_APPROVAL, cmd

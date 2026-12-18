@@ -5,13 +5,13 @@ from __future__ import annotations
 import hashlib
 import os
 import threading
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import TracebackType
 from typing import Any
 
-from sidecar.ai.error_codes import CMP_TOOL_INVALID_PATH
+from sidecar.ai.error_codes import CMP_TOOL_COMMAND_ABORTED, CMP_TOOL_INVALID_PATH
 from sidecar.ai.routing.mutation_change_set_lifecycle import MutationChangeSetLifecycle
 from sidecar.ai.tools import contracts as _contracts
 from sidecar.ai.tools import hosted_file_io as _hosted_file_io
@@ -265,7 +265,49 @@ def builtin_request_scope(
     )
 
 
+_WORKSPACE_MUTATION_LOCKS_GUARD = threading.Lock()
+_WORKSPACE_MUTATION_LOCKS: dict[str, threading.RLock] = {}
+
+
+@contextmanager
+def acquire_mutation_lock_interruptible(
+    workspace: WorkspaceGuard, *, abort_event: threading.Event | None = None
+):
+    """Serialize side-effecting calls per workspace root while honoring cancel (JB-115)."""
+    key = normalized_path(workspace.root.resolve()) if workspace.root is not None else "<no-root>"
+    with _WORKSPACE_MUTATION_LOCKS_GUARD:
+        lock = _WORKSPACE_MUTATION_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _WORKSPACE_MUTATION_LOCKS[key] = lock
+    while True:
+        if abort_event is not None and abort_event.is_set():
+            raise _contracts.ToolExecutionFailure(
+                code=CMP_TOOL_COMMAND_ABORTED,
+                message=(
+                    "Tool call was cancelled while waiting for another "
+                    "workspace edit to finish."
+                ),
+                retryable=False,
+            )
+        if lock.acquire(timeout=0.1):
+            break
+    try:
+        if abort_event is not None and abort_event.is_set():
+            raise _contracts.ToolExecutionFailure(
+                code=CMP_TOOL_COMMAND_ABORTED,
+                message=(
+                    "Tool call was cancelled while waiting for another "
+                    "workspace edit to finish."
+                ),
+                retryable=False,
+            )
+        yield
+    finally:
+        lock.release()
+
+
 __all__ = [
-    "TRUSTED_EXECUTION_CONTEXT_KEY", "builtin_request_scope", "normalized_path",
-    "split_call_overlay",
+    "TRUSTED_EXECUTION_CONTEXT_KEY", "acquire_mutation_lock_interruptible",
+    "builtin_request_scope", "normalized_path", "split_call_overlay",
 ]

@@ -1,5 +1,34 @@
 # Release Notes
 
+## 1.14.3 - 2026-12-17
+
+Security, Team scoping, runtime reliability, and release-hygiene patch release
+addressing December bug-hunt findings (`JB-109` through `JB-131`).
+
+### Changelog
+
+**Security & Guards**
+
+- Tightened Team board pin validation to reject DM channels and cross-project channel messages across API contract, IPC, and board card creation.
+- Hardened Git and shell path guards: `git_show` now refuses anonymous raw blob SHAs and tags, redacted diff patches split on LF only, directory scan caps are raised to 25,000 with consistent fail-closed behavior, and sensitive-path scanning covers `ag`/`diff` recursive scans, ignore-bypassing flags (`grep`/`rg -uu`, `ag -u`/`-U`), `git grep --no-index`/`--untracked`, POSIX `$'...'` (`\u`/`\U`) and brace expansions, and exact in-workspace credential filenames.
+- Narrowed external and knowledge sensitive basenames to core secret names plus exact `auth.json`/`cookies` so ordinary `*secret*`/`*credentials*` docs stay readable, while allowing in-project non-dotdir `auth.json` attachments.
+- Browser Use now requires user-held, non-model-acting state for fullscreen permission and entry while preserving exit bounds restoration.
+
+**Fixes & Reliability**
+
+- Scoped Team `Ask Jenny` actions strictly to matching `.team-conv`/`.team-shell` containers (refusing DMs and Personal chat fallback) and disabled Personal board pinning on Team panels.
+- Serialized side-effecting built-in MCP server calls per workspace root with an interruptible `RLock` and locked `WorkspaceGuard` journal hooks.
+- Routed `session.tool_call_cancelled` by `request_id` first so child and auxiliary turns receive cancellations, and reverted stale killing state after the foreground-command grace timeout.
+- Caught `RecursionError` in the Codex CLI transport, removed `immutable=1` from read-only SQLite dataset opens, wired `request_id` and LRU eviction into `engine_liveness`, and required ASCII digits in Excel XML parsing.
+- Hardened unsigned macOS release policy (`CSC_IDENTITY_AUTO_DISCOVERY=false`, workflow/sidecar signature checks) and pinned `@electron/asar` to exact `4.3.4`.
+
+### Migration and qualification
+
+- No schema moves: shell configuration stays at 63, canonical sessions at 30, the memory store at 10, Desktop File access rules at 1, and the sidecar `API_VERSION` stays `2026-10-15`.
+- No English UI strings changed since `1.14.2`; all 18 shipped language catalogs remain in sync and pass strict validation.
+- Windows installers are unsigned. Linux x64 and Apple Silicon packages remain experimental. Back up your profile before downgrading and use the verified installer for the intended version.
+- Public CI and packaged-release qualification for `1.14.3` will be recorded here once the release jobs complete.
+
 ## 1.14.2 - 2026-12-17
 
 Query Excel workbooks and SQLite databases directly, stop or message individual

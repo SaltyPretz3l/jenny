@@ -48,13 +48,14 @@ def tool_names(tools: Iterable[Any] | None) -> frozenset[str]:
 class ToolMarkupHoldback:
     """One instance per stream: ``feed`` visible text, ``flush`` at the end."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, request_id: str | None = None) -> None:
         self._holding = False
         self._held: list[str] = []
         self._tail = ""  # the undecided start of the current line
         self._mid_line = False  # a prefix of the current line is already emitted
         self._fence = ""  # the open code fence's marker, or ""
         self._stamped_at = 0.0
+        self._request_id = request_id
 
     def feed(self, text: str) -> str:
         """Return the part of ``text`` that is safe to emit now (may be empty)."""
@@ -129,7 +130,7 @@ class ToolMarkupHoldback:
         now = time.monotonic()
         if now - self._stamped_at >= _LIVENESS_INTERVAL_S:
             self._stamped_at = now
-            record_engine_activity()
+            record_engine_activity(request_id=self._request_id)
 
     def _toggle_fence(self, marker: str) -> None:
         if not self._fence:

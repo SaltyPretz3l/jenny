@@ -362,7 +362,7 @@ const PARAM_SCHEMAS = Object.freeze({
   // Row 223 Phase 7 (board-card-add.js): one message becomes one card; the host reads the message itself.
   // Optional `excerpt` (row 259 RC-01): narrows the pinned card to a client-selected excerpt validated against the source.
   'team.board.card_add': object({ project_id: projectId, board_id: boardId, source: { anyOf: [
-    object({ kind: { const: 'message' }, channel_id: channelId, message_id: id }, ['kind', 'channel_id', 'message_id']),
+    object({ kind: { const: 'message' }, channel_id: { ...channelId, not: { pattern: '^chan_dm_' } }, message_id: id }, ['kind', 'channel_id', 'message_id']),
     object({ kind: { const: 'conversation' }, session_id: id, message_id: id }, ['kind', 'session_id', 'message_id']),
   ] }, excerpt: { type: 'string', minLength: 1, maxLength: 4000 } }, ['project_id', 'board_id', 'source']),
   'team.board.restore': object({ project_id: projectId, board_id: boardId }, ['project_id', 'board_id']),

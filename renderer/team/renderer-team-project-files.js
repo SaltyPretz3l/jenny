@@ -160,15 +160,21 @@
     } catch (_error) { return fail(); }
   }
 
+  function findScopedComposer(doc, el, { teamId = '', projectId = '' } = {}) {
+    const dmSel = '[data-channel-kind="dm"], [data-channel-id^="chan_dm_"], [data-team-dm="true"], .team-conv--dm';
+    const root = doc && el && el.closest?.('.team-conv, .team-shell, .team-view');
+    if (!root || root.closest?.(dmSel)) return null;
+    const [t, p, c] = ['data-team-id', 'data-project-id', 'data-channel-id'].map((k) => root.getAttribute?.(k) || '');
+    if ((teamId && t && t !== teamId) || (projectId && p && p !== projectId) || (projectId && /^(?:chan_project_|chan_psub_|project:)/.test(c) && !c.includes(projectId))) return null;
+    return (projectId ? ['textarea[data-project-input="prompt"]', 'textarea.team-composer__input'] : ['textarea.team-composer__input']).flatMap((s) => [...root.querySelectorAll(s)]).find((n) => !n.disabled && !n.readOnly && !n.closest('[hidden]') && !n.closest(dmSel)) || null;
+  }
   function insertIntoComposer(doc, el, { text = '', path = '', teamId = '', projectId = '', onAskJenny = null } = {}) {
     const value = String(text || '');
     if (!value) return false;
     if (typeof onAskJenny === 'function' && onAskJenny({ text: value, path, teamId, projectId }) !== false) return true;
     const win = doc && doc.defaultView;
     if (el && win && typeof win.CustomEvent === 'function' && el.dispatchEvent(new win.CustomEvent('team:ask-jenny', { bubbles: true, cancelable: true, detail: { text: value, path, teamId, projectId } })) === false) return true;
-    const input = doc && ['textarea[data-project-input="prompt"]', 'textarea.team-composer__input']
-      .flatMap((sel) => [...doc.querySelectorAll(sel)])
-      .find((node) => !node.disabled && !node.readOnly && !node.closest('[hidden]'));
+    const input = findScopedComposer(doc, el, { teamId, projectId });
     if (!input) return false;
     input.focus({ preventScroll: true });
     const start = input.selectionStart ?? input.value.length;

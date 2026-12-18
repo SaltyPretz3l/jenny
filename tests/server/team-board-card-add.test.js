@@ -266,3 +266,25 @@ test('RC-01: pinning a selected excerpt keeps only the excerpt and never disclos
   assert.equal(s.h.logText().includes(UNSELECTED), false, 'sentinel never reaches logs');
   assert.equal(s.h.logText().includes('Public summary'), false, 'excerpt never reaches logs');
 });
+
+test('JB-109: DM channels and another project channel cannot be pinned onto a project board', async (t) => {
+  const s = await setup(t);
+  const dmChannel = `chan_dm_${'a'.repeat(64)}`;
+  const prevGet = s.h.state.chat.getMessage;
+  s.h.state.chat.getMessage = (channelId, messageId) => {
+    if (channelId === dmChannel && messageId === 'm_dm') {
+      return { ok: true, message: { id: 'm_dm', channel_id: dmChannel, text: 'Private DM secret', deleted: null, thread_root_id: null } };
+    }
+    return prevGet(channelId, messageId);
+  };
+  s.say(s.Y, 'm_y_only', 'Project Y channel text');
+  const beforeX = await s.rev(s.X);
+  // Direct DM source is rejected by schema/board-card-add even if caller writes on X.
+  const dmRes = await s.pin('carl', s.X, { kind: 'message', channel_id: dmChannel, message_id: 'm_dm' });
+  assert.equal(dmRes.ok, false);
+  // Carl reads project Y and writes project X, but project Y's channel cannot be pinned onto project X's board.
+  const crossProj = await s.pin('carl', s.X, s.fromMessage(s.Y, 'm_y_only'));
+  assert.equal(crossProj.ok, false);
+  assert.equal(crossProj.error?.reason, 'team_board_chat_outside_project');
+  assert.equal(await s.rev(s.X), beforeX);
+});

@@ -128,7 +128,7 @@
     };
     const codeActions = lazy('rendererPanelCodeActions', '../features/renderer-panel-code-actions')?.createPanelCodeActions?.({
       documentRef: doc, jt, contextMenu: menuApi() || undefined, actionButton: inv().actionButton || globalThis.inventoryActionButton || undefined,
-      writeClipboard: copyRaw, showToast: (text) => { if (!live.disposed) explorers.say(el, text); },
+      writeClipboard: copyRaw, showToast: (text) => { if (!live.disposed) explorers.say(el, text); }, allowPersonalBoardPin: false,
       insertIntoComposer: ({ text }) => explorers.insertIntoComposer(doc, el, { text, path: live.file ? live.file.path : '', teamId, projectId, onAskJenny }),
     }) || null;
     const codeFind = lazy('rendererPanelCodeFind', '../features/renderer-panel-code-find')?.createPanelCodeFind?.({

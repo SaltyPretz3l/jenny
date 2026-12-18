@@ -64,10 +64,16 @@ def read_extra_verdict(
     probe = [arg for arg in arguments if not _null_redirect(arg, powershell=powershell)]
     if executable in _VERSION_PROBE_EXECUTABLES and probe == ["--version"]:
         return True, f"version probe: {executable}"
-    if executable == "git" and "grep" in (arg.lower() for arg in arguments) and any(
-        map(_git_pager_option, arguments)
-    ):
+    if executable == "git" and "grep" in (arg.lower() for arg in arguments):
+        return _git_grep_verdict(arguments)
+    return None
+
+
+def _git_grep_verdict(arguments: list[str]) -> tuple[bool, str] | None:
+    if any(map(_git_pager_option, arguments)):
         return False, "git grep pager option runs a program"
+    if any(_git_grep_untracked_option(arg) for arg in arguments):
+        return False, "git grep searches untracked or ignored files"
     return None
 
 
@@ -109,6 +115,12 @@ def _git_pager_option(argument: str) -> bool:
     if name.startswith("--") and name != "--" and _GIT_PAGER_LONG_OPTION.startswith(name):
         return True
     return argument.startswith("-") and not argument.startswith("--") and "O" in argument
+
+
+def _git_grep_untracked_option(argument: str) -> bool:
+    """``--no-index`` or ``--untracked`` scans untracked/ignored files in ``git grep`` (JB-112)."""
+    lowered = argument.split("=", 1)[0].lower()
+    return lowered in ("--no-index", "--untracked")
 
 
 def _findstr_list_option(argument: str) -> bool:

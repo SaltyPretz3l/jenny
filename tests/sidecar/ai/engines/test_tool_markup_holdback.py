@@ -294,7 +294,7 @@ def test_holding_stamps_the_engine_liveness_clock(monkeypatch: pytest.MonkeyPatc
 
     stamps: list[float] = []
     clock = iter(range(100))
-    monkeypatch.setattr(module, "record_engine_activity", lambda: stamps.append(1.0))
+    monkeypatch.setattr(module, "record_engine_activity", lambda **_kwargs: stamps.append(1.0))
     monkeypatch.setattr(module.time, "monotonic", lambda: float(next(clock)) * 0.4)
     holdback = ToolMarkupHoldback()
     assert holdback.feed("Prose.\n") == "Prose.\n"

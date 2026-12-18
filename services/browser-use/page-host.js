@@ -195,7 +195,9 @@ function createPageHost({
   }
 
   function requestPermission(permission) {
-    if (permission === 'fullscreen') return !parked && !disposing;
+    // Fullscreen covers the whole Jenny window (chat + approval dock), so only allow it
+    // while the user is actively holding control and the model is not acting (JB-113).
+    if (permission === 'fullscreen') return !parked && !disposing && isUserHolding() && !isModelActing();
     if (isUserHolding() && BY_HAND_PERMISSIONS.has(permission)) return true;
     if (Object.hasOwn(NOTED_PERMISSIONS, permission)) setNote({ kind: 'permission', what: NOTED_PERMISSIONS[permission] });
     return false;
@@ -342,7 +344,9 @@ function createPageHost({
     listen('zoom-changed', (_event, direction) => zoom(direction === 'in' ? 'in' : 'out'));
     listen('context-menu', (_event, params) => onContextMenu?.(params));
     listen('render-process-gone', () => onCrash?.());
-    listen('enter-html-full-screen', () => fullScreen.enter());
+    listen('enter-html-full-screen', () => {
+      if (isUserHolding() && !isModelActing()) fullScreen.enter();
+    });
     listen('leave-html-full-screen', () => fullScreen.leave(false));
     listen('before-input-event', (event, input) => watch.onKey(event, input));
     listen('before-mouse-event', (event, mouse) => watch.onMouse(event, mouse));

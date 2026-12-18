@@ -254,3 +254,17 @@ def test_jb100_deeply_nested_json_never_crashes_parsers_with_recursion_error() -
         "call_id": "",
     }
     assert _tool_call_arguments({"name": "read_file", "arguments": deep_obj}) == {}
+
+
+def test_jb124_deeply_nested_json_returns_clean_failure_instead_of_recursion_error() -> None:
+    from sidecar.ai.engines.codex_cli_transport import (
+        _arguments_failure,
+        _decode_arguments_object,
+        _schema_object,
+    )
+
+    deep = "[" * 5000 + "]" * 5000
+    assert _schema_object([deep]) is None
+    assert _decode_arguments_object(deep) is None
+    failure = _arguments_failure(deep)
+    assert failure["reason"] == "json_error"

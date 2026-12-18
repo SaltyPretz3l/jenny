@@ -121,6 +121,7 @@
     const actionButton = deps.actionButton || resolveModule('inventoryActionButton', '../inventory/action-button');
     const writeClipboard = deps.writeClipboard;
     const insertIntoComposer = deps.insertIntoComposer;
+    const allowPersonalBoardPin = deps.allowPersonalBoardPin !== false;
     const showToast = typeof deps.showToast === 'function' ? deps.showToast : () => {};
     const attachments = new Set();
 
@@ -203,9 +204,11 @@
           action: () => askJenny(adapter, selection, anchorEl),
         });
         // Pin to board (row 150 slice C5): the selected text becomes a note, through the chat's one pin entry.
+        // Team panels must never pin into Personal boards (JB-121).
         const pinWindow = documentRef.defaultView;
         const pinLabel = jt('panelCode.pinSelection', 'Pin selection to board');
-        const pinItem = selection && pinWindow && pinWindow.rendererChatMessageActionBindings?.pinMenuItem?.({
+        const inTeamSurface = Boolean(bodyEl.closest?.('.team-conv, .team-view, [data-team-id], [data-team-project]'));
+        const pinItem = allowPersonalBoardPin && !inTeamSurface && selection && pinWindow && pinWindow.rendererChatMessageActionBindings?.pinMenuItem?.({
           windowRef: pinWindow, anchorEl, rootEl: documentRef.body, item: { kind: 'note', text: selection.text }, label: pinLabel, heading: pinLabel,
         });
         if (pinItem) items.push(pinItem);

@@ -26,6 +26,7 @@ from sidecar.ai.host_policy import (
 from sidecar.ai.mcp import builtin_server_arguments as _call_arguments
 from sidecar.ai.mcp.builtin_request_scope import (
     TRUSTED_EXECUTION_CONTEXT_KEY,
+    acquire_mutation_lock_interruptible,
     builtin_request_scope,
     split_call_overlay,
 )
@@ -340,23 +341,17 @@ def _run_tool_call(  # noqa: PLR0913 - keyword-only call context.
         if bracket.response is not None:
             return bracket.response, None
         output = _execute_handler(
-            message_id, tool, state, scope=scope, operation_id=bracket.operation_id
+            message_id, tool, state, scope=scope, side_effecting=bool(call_side_effecting),
         )
     return None, output
 
 
 def _execute_handler(
-    message_id: Any,
-    tool: BuiltinTool,
-    state: ToolCallState,
-    *,
-    scope: str,
-    operation_id: str,
+    message_id: Any, tool: BuiltinTool, state: ToolCallState, *,
+    scope: str, side_effecting: bool | None = None,
 ) -> object:
     """Run the handler with its abort event and output-chunk writer bound to this call."""
-    trace = state.trace
-    workspace = state.workspace
-    validated_arguments = state.validated_arguments
+    trace, workspace, validated_arguments = state.trace, state.workspace, state.validated_arguments
     # The reader thread flips this call's abort event when it sees a
     # notifications/cancelled for message_id; long-running handlers
     # (run_command) poll it via cancellation.current_abort_event().
@@ -365,8 +360,14 @@ def _execute_handler(
     # emit live tool/output_chunk notifications tagged with message_id.
     output_chunk_slot.begin_tool_call(_make_output_chunk_writer(message_id))
     try:
-        _write_tool_started(message_id, operation_id)
-        with trace.phase("execute"), observe_owned_process_invocation(
+        _write_tool_started(message_id, state.operation_id or "")
+        use_lock = tool.side_effecting if side_effecting is None else side_effecting
+        abort = cancellation.current_abort_event()
+        mutation_lock = (
+            acquire_mutation_lock_interruptible(workspace, abort_event=abort)
+            if use_lock else nullcontext()
+        )
+        with trace.phase("execute"), mutation_lock, observe_owned_process_invocation(
             tool.name
         ) as process_observation:
             state.process_observation = process_observation
@@ -382,10 +383,7 @@ def _execute_handler(
                 tool.name, validated_arguments, _workspace_changed_evidence(output)
             )
             output = _call_arguments._postprocess_call_output(
-                tool_name=tool.name,
-                scope=scope,
-                arguments=validated_arguments,
-                output=output,
+                tool_name=tool.name, scope=scope, arguments=validated_arguments, output=output,
             )
     finally:
         output_chunk_slot.end_tool_call()

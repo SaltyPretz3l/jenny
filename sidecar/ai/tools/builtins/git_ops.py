@@ -12,6 +12,7 @@ from pathlib import Path
 from sidecar.ai.error_codes import (
     CMP_TOOL_INVALID_PATH,
     CMP_TOOL_IO_FAILED,
+    CMP_TOOL_POLICY_DENIED,
     CMP_TOOL_PRECONDITION_UNMET,
 )
 from sidecar.ai.tools.builtins.git_process import (
@@ -29,9 +30,11 @@ from sidecar.ai.tools.builtins.git_process import (
 from sidecar.ai.tools.builtins.git_tool_args import (
     build_git_log_arguments,
     filter_sensitive_untracked_names,
+    git_sensitive_guard_enabled,
     parse_line_window,
     parse_max_count,
     redact_sensitive_git_patch,
+    ref_has_explicit_path,
     refuse_sensitive_git_path,
     refuse_sensitive_git_ref_path,
 )
@@ -683,6 +686,34 @@ def git_diff_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> st
     return _truncated_patch_response(redacted_patch, shortstat_output, subject="diff")
 
 
+_COMMIT_ONLY_HEAD_REF_RE = re.compile(r"^HEAD(?:[~^]\d*)*$")
+
+
+def _refuse_raw_git_blob_ref(ref: str, *, cwd: Path, workspace: WorkspaceGuard) -> None:
+    """Refuse ``git_show`` on an anonymous blob SHA/tag that has no path to check (JB-110)."""
+    if not git_sensitive_guard_enabled() or ref_has_explicit_path(ref) or _COMMIT_ONLY_HEAD_REF_RE.match(ref):
+        return
+    try:
+        obj_type = _run_git(
+            ["cat-file", "-t", "--end-of-options", ref], cwd=cwd, workspace=workspace
+        ).strip()
+        if obj_type == "tag":
+            obj_type = _run_git(
+                ["cat-file", "-t", "--end-of-options", f"{ref}^{{}}"], cwd=cwd, workspace=workspace
+            ).strip()
+    except ToolExecutionFailure:
+        return
+    if obj_type == "blob":
+        raise ToolExecutionFailure(
+            code=CMP_TOOL_POLICY_DENIED,
+            message=(
+                "git_show cannot display a raw blob object without a path (sensitive_path); "
+                "pass a commit ref and path instead."
+            ),
+            retryable=False,
+        )
+
+
 def git_show_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> str:
     ref = _extract_git_ref(arguments, "ref") or "HEAD"
     cwd = _resolve_cwd(arguments, workspace)
@@ -713,6 +744,7 @@ def git_show_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> st
         return _run_git_blob(ref, blob_path, cwd=cwd, workspace=workspace, window=window)
 
     refuse_sensitive_git_ref_path(ref, cwd=cwd, repo_root=repo_root, workspace_root=workspace_root)
+    _refuse_raw_git_blob_ref(ref, cwd=cwd, workspace=workspace)
     show = ["show", "--no-show-signature", "--no-ext-diff", "--no-textconv"]
     patch = _run_git_output(
         [*show, "--stat", "--patch", "--end-of-options", ref],

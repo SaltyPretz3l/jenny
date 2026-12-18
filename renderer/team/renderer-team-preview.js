@@ -146,6 +146,7 @@
       documentRef: doc, jt, contextMenu: menuApi() || undefined, actionButton: inv().actionButton || globalThis.inventoryActionButton || undefined,
       writeClipboard: copyRaw, showToast: (text) => { if (!disposed) say(text); },
       insertIntoComposer: ({ text }) => insertIntoComposer(doc, el, { text, path: shown && shown.detail ? filesModule.shownName(shown.detail.attachment.name) : '', teamId }),
+      allowPersonalBoardPin: false,
     }) : null;
     const codeFind = codeFindMod && typeof codeFindMod.createPanelCodeFind === 'function' ? codeFindMod.createPanelCodeFind({
       documentRef: doc, windowRef: win || globalThis, jt,

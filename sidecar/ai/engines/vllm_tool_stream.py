@@ -269,7 +269,8 @@ def _stream_tool_response(
     StreamChunk | EngineEvent, None, tuple[GenerationUsage | None, bool, bool, str]
 ]:
     """Stream a tool response; held tool-call markup is released if the stream fails."""
-    holdback = ToolMarkupHoldback()
+    request_id = getattr(kwargs.get("cancel_handle"), "request_id", None)
+    holdback = ToolMarkupHoldback(request_id=request_id)
     try:
         return (
             yield from _stream_tool_response_body(

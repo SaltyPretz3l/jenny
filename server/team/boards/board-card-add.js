@@ -30,6 +30,7 @@
 const crypto = require('node:crypto');
 
 const { hostFailure } = require('../../api-contract');
+const { channelKind, channelProject } = require('../../../services/host/team-chat-schema');
 const { EXCERPT_MAX, TITLE_MAX, cutAt, cutNote, oneLine } = require('../../../services/boards/board-pin');
 
 const PIN_NOTE_CHARS = 2000;
@@ -89,11 +90,17 @@ function createBoardCardAdd({ authorize, sources, sessionProject } = {}) {
     && typeof sessionProject === 'function';
   const allowed = (deviceId, action, resource) => attempt(() => authorize({ device_id: deviceId }, action, resource)?.ok === true, false);
 
-  // null when the caller may read the source (and a conversation is in the project), else the refusal.
+  // null when the caller may read the source (and a channel/conversation belongs to the project, never a DM), else the refusal.
   function readDenial({ params, deviceId }) {
     if (!ready) return unavailable();
     const { source } = params;
-    if (source.kind === 'message') return allowed(deviceId, 'chat.read', { kind: 'channel', id: source.channel_id }) ? null : notFound();
+    if (source.kind === 'message') {
+      const kind = channelKind(source.channel_id);
+      if (!kind || kind === 'dm') return outsideProject();
+      if (!allowed(deviceId, 'chat.read', { kind: 'channel', id: source.channel_id })) return notFound();
+      const ownerProject = channelProject(source.channel_id);
+      return ownerProject === null || ownerProject === params.project_id ? null : outsideProject();
+    }
     if (!allowed(deviceId, 'session.read', { kind: 'session', id: source.session_id })) return notFound();
     return attempt(() => sessionProject(source.session_id)) === params.project_id ? null : outsideProject();
   }

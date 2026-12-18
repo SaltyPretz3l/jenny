@@ -103,6 +103,8 @@ def admit_tool_call_cancelled(
     params: Any,
     lookup_turn: Callable[[str], Any],
     logger: logging.Logger,
+    *,
+    lookup_request: Callable[[str], Any] | None = None,
 ) -> bool:
     """Route ``session.tool_call_cancelled`` to the live turn's per-call cancel registry."""
     if not isinstance(params, dict):
@@ -110,12 +112,26 @@ def admit_tool_call_cancelled(
     session_id = _clean_id(params.get("session_id"))
     tool_call_id = _clean_id(params.get("tool_call_id"))
     request_id = _clean_id(params.get("request_id"))
-    if not session_id or not tool_call_id:
+    if not tool_call_id or (not session_id and not request_id):
         return False
-    handle = lookup_turn(session_id)
+    # Prefer exact request_id lookup so child/auxiliary subagent turns are reachable (JB-120).
+    handle = lookup_request(request_id) if (request_id and callable(lookup_request)) else None
+    if handle is None and session_id:
+        candidate = lookup_turn(session_id)
+        if candidate is not None:
+            cand_req = str(getattr(candidate, "request_id", "") or "").strip()
+            if not request_id or not cand_req or cand_req == request_id:
+                handle = candidate
     if handle is None:
-        return False
-    if request_id and str(getattr(handle, "request_id", "") or "").strip() != request_id:
+        logger.warning(
+            "Dropped session.tool_call_cancelled notification: no matching active turn",
+            extra={
+                "event": "sidecar.runtime.tool_call_cancelled.dropped",
+                "session_id": session_id,
+                "tool_call_id": tool_call_id,
+                "request_id": request_id,
+            },
+        )
         return False
     registry = getattr(handle, "tool_call_cancels", None)
     if registry is None or not callable(getattr(registry, "cancel", None)):

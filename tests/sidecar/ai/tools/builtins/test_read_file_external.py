@@ -406,7 +406,7 @@ def test_a_listing_through_an_alias_of_the_project_folder_still_works(tmp_path: 
 def test_external_policy_is_mandatory(folder_layout: tuple[WorkspaceGuard, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     workspace, ref = folder_layout
     monkeypatch.setenv("JENNY_ENABLE_SENSITIVE_PATH_GUARD", "0")
-    for name in (".config/gh/hosts.yml", ".git-credentials", "auth.json", "Cookies", "my-secret.txt"):
+    for name in (".config/gh/hosts.yml", ".git-credentials", "auth.json", "Cookies", ".env"):
         target = ref / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("marker-folder protected-value", encoding="utf-8")
@@ -418,5 +418,5 @@ def test_external_policy_is_mandatory(folder_layout: tuple[WorkspaceGuard, Path]
     for tool, args in ((list_dir_tool, {}), (glob_files_tool, {"pattern": "**/*"}), (grep_search_tool, {"pattern": "marker-folder"})):
         result = _in_folder(ref, tool, {"path": str(ref), **args}, workspace)
         assert "guide.md" in result.output
-        for hidden in (".config", "hosts.yml", ".git-credentials", "auth.json", "Cookies", "my-secret.txt", "protected-value"):
+        for hidden in (".config", "hosts.yml", ".git-credentials", "auth.json", "Cookies", ".env", "protected-value"):
             assert hidden not in result.output

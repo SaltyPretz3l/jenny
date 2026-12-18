@@ -143,7 +143,16 @@ function isBrowserProfilePath(segments) {
   return false;
 }
 
-function isSensitiveAttachmentPath(filePath) {
+function isInsideProjectDirectory(absolutePath, cwd) {
+  if (!cwd) return false;
+  const resolvedCwd = path.resolve(String(cwd));
+  const rel = path.relative(resolvedCwd, absolutePath);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
+  const relDirs = rel.split(/[\\/]+/).slice(0, -1);
+  return !relDirs.some((segment) => segment.startsWith('.'));
+}
+
+function isSensitiveAttachmentPath(filePath, options = {}) {
   const absolutePath = path.resolve(String(filePath || ''));
   const segments = pathSegments(absolutePath);
   const baseName = path.basename(absolutePath).toLowerCase();
@@ -159,10 +168,17 @@ function isSensitiveAttachmentPath(filePath) {
     return true;
   }
 
-  // Core tier plus exact auth.json / cookies (JB-095): broad *secret* / *credentials*
-  // globs stay off here so legitimate attachments like secret-santa.pdf are accepted.
+  // Core tier always applies; exact auth.json / cookies (JB-095) also apply outside the
+  // active project (or inside hidden subdirectories), while ordinary in-project files like
+  // locales/en/auth.json stay attachable (JB-123).
+  if (isSensitiveBasename(baseName)) {
+    return true;
+  }
   const foldedBase = baseName.normalize('NFKC').toUpperCase().toLowerCase();
-  return isSensitiveBasename(baseName) || ATTACHMENT_CREDENTIAL_BASENAMES.has(baseName)
+  if (baseName === 'auth.json' || foldedBase === 'auth.json') {
+    return !isInsideProjectDirectory(absolutePath, options.cwd);
+  }
+  return ATTACHMENT_CREDENTIAL_BASENAMES.has(baseName)
     || ATTACHMENT_CREDENTIAL_BASENAMES.has(foldedBase);
 }
 
@@ -220,7 +236,7 @@ function prepareAttachmentEntries(filePaths, options = {}) {
 
     const extension = path.extname(absolutePath).toLowerCase();
 
-    if (isSensitiveAttachmentPath(absolutePath)) {
+    if (isSensitiveAttachmentPath(absolutePath, { cwd })) {
       rejected.push(
         createRejectedEntry(
           absolutePath,
@@ -310,7 +326,11 @@ function prepareAttachmentEntries(filePaths, options = {}) {
       options.assertAuthority?.();
       // The native resolver expands a Windows 8.3 short name (DOCKER~1), so the credential-folder check sees the real name.
       const readPath = fs.realpathSync.native(absolutePath);
-      if (isSensitiveAttachmentPath(readPath)) throw new Error('Sensitive credential or browser-profile files cannot be attached.');
+      let realCwd = cwd;
+      if (cwd) {
+        try { realCwd = fs.realpathSync.native(cwd); } catch { realCwd = cwd; }
+      }
+      if (isSensitiveAttachmentPath(readPath, { cwd: realCwd })) throw new Error('Sensitive credential or browser-profile files cannot be attached.');
       if (Object.hasOwn(options, 'textRoot') && (!options.textRoot
         || !isChildPath(fs.realpathSync.native(options.textRoot), readPath))) {
         throw new Error(t('main.attachments.outsideProject', 'File is outside this session’s project folder, so it cannot be attached.'));

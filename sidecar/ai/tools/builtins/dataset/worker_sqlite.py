@@ -105,9 +105,11 @@ def _install_deadline(scon: sqlite3.Connection, deadline_monotonic: float | None
 def open_sqlite_readonly(
     path: str, *, deadline_monotonic: float | None = None
 ) -> sqlite3.Connection:
-    has_wal = _check_sqlite_file(path)
+    _check_sqlite_file(path)
     base_uri = Path(path).resolve().as_uri()
-    uri = f"{base_uri}?mode=ro" if has_wal else f"{base_uri}?mode=ro&immutable=1"
+    # Always open with plain mode=ro (never immutable=1) so SQLite respects active
+    # write locks and hot -journal files instead of returning torn reads (JB-125).
+    uri = f"{base_uri}?mode=ro"
     scon: sqlite3.Connection | None = None
     try:
         scon = sqlite3.connect(uri, uri=True, check_same_thread=False)

@@ -29,4 +29,4 @@ The Windows installer is unsigned, so Windows may show a warning. [Installation 
 
 [Run from source](docs/support/INSTALL.md#run-from-source) · [Troubleshooting](docs/support/TROUBLESHOOTING.md) · [Give feedback](https://github.com/SaltyPretz3l/jenny/issues) · [MIT license](LICENSE) · [Notices](NOTICE)
 
-Source version 1.14.2. See [release notes](RELEASE_NOTES.md) for changes and qualification status.
+Source version 1.14.3. See [release notes](RELEASE_NOTES.md) for changes and qualification status.

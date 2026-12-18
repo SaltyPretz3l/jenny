@@ -171,7 +171,8 @@
       const ins = lazy('rendererComposerInsert', '../chat/renderer-composer-insert');
       const teamInput = () => el.closest?.('.team-conv')?.querySelector('.team-conv__box .team-composer__input, .team-composer__input') || null;
       if (ins?.createComposerInsert && ins.createComposerInsert({ documentRef: doc, getInput: teamInput }).insertIntoComposer(payload)) return true;
-      return ins?.insertIntoComposer ? ins.insertIntoComposer(payload) : false;
+      const files = lazy('rendererTeamProjectFiles', './renderer-team-project-files');
+      return files?.insertIntoComposer ? files.insertIntoComposer(doc, el, { text: payload?.text, path: payload?.path || '', teamId, projectId }) : false;
     };
     const openInFiles = (path, line) => {
       if (!path) return;
@@ -184,7 +185,7 @@
       if (!diffBody) return;
       const path = str(answer.change && answer.change.path);
       const caMod = o.panelCodeActions || lazy('rendererPanelCodeActions', '../features/renderer-panel-code-actions');
-      if (!codeActionsApi && caMod?.createPanelCodeActions) codeActionsApi = caMod.createPanelCodeActions({ documentRef: doc, jt, contextMenu: menuApiOf(o), actionButton: actionButtonFn(), writeClipboard, insertIntoComposer, showToast });
+      if (!codeActionsApi && caMod?.createPanelCodeActions) codeActionsApi = caMod.createPanelCodeActions({ documentRef: doc, jt, contextMenu: menuApiOf(o), actionButton: actionButtonFn(), writeClipboard, insertIntoComposer, showToast, allowPersonalBoardPin: false });
       if (codeActionsApi?.attach) diffDetachers.push(codeActionsApi.attach(diffBody, { kind: 'diff', getPath: () => path,
         getLanguageId: (rowEl) => rowEl?.querySelector?.('.diff-content[data-language-id]')?.getAttribute('data-language-id') || '',
         copyDiff: () => buildUnifiedPatch(path, answer.diff && answer.diff.hunks), openFileAtLine: (line) => openInFiles(path, line) }));
