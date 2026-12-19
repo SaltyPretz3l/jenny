@@ -32,7 +32,32 @@ the December reliability and security fixes through JB-216.
 - Windows is the supported desktop platform. Linux x64 and Apple Silicon
   downloads are experimental. Back up your profile and check compatibility
   before downgrading.
-- Platform builds and 1.14.5 checksums are pending.
+- The Windows installer is unsigned. Developer ID signing and notarization are disabled for the experimental Apple Silicon build.
+  Windows packaged startup and CLI diagnostics passed. Linux packaged startup passed in CI.
+  Installed upgrades with an existing Windows profile and installation on Apple Silicon hardware remain unverified.
+- The tagged release workflow built and verified all three platforms. [Tagged release workflow](https://github.com/SaltyPretz3l/jenny/actions/runs/50511303326)
+- The separate hosted qualification workflow still reports failures also present in 1.14.3. [Hosted qualification results](https://github.com/SaltyPretz3l/jenny/actions/runs/50510937302)
+
+### Download checksums
+
+Published 2026-12-19 from public `74f90fc4` and private `fc7c9bc59` (tag `v1.14.5`).
+
+<!-- JENNY_RELEASE_SHA256_MANIFEST_START -->
+| File | SHA256 |
+| --- | --- |
+| dist/Jenny-Setup-x64.exe | 33eed079d1ed06196a547dfc890ff28079fa4972416b743b7e424e870c32b118 |
+| dist/Jenny-Setup-x64.exe.blockmap | 86890156fbebacc930275cc0267e034d2a6bbad74a85356a96176805ad242508 |
+| dist/Jenny-amd64.deb | d85b0b53c07ace55b222597d831fffde4a9f57a42d29dd688ed5a364a0d54199 |
+| dist/Jenny-arm64.dmg | e92e103fdf0537fb20299618436e55648d98d9d5388d416e4d0fbda6970874e8 |
+| dist/Jenny-arm64.zip | 7ff732a4dcef530f1079220237a990edeb89ee77f4d8b38f22535089f57f55a2 |
+| dist/Jenny-x86_64.AppImage | ea24634ea4d39722cb59258e3c16638b6e410a2d50258ab6210bbac793a2106c |
+| dist/SHA256SUMS-linux.txt | 2779e8c46070c9decca53548844198654f9f59c951a27f2548a333881cbd8dc4 |
+| dist/SHA256SUMS-mac.txt | 41bec41cfc61a925d3ecd1d0215d13fa35fb243548c93e40d6966c736ab4d2b9 |
+| dist/SHA256SUMS-windows.txt | 2304f0067cea181f43764aae01c215ad6032af7e10d58e03fc842077994d912b |
+| dist/latest-linux.yml | 2a57053a7cad964948503f6595ea161dbb757f2fa42a25bf9e380b68de3ca3d3 |
+| dist/latest-mac.yml | 8e757a6a3d42986e97ab85425391d508adef1c0881f07d13e28a0bcfadee79b2 |
+| dist/latest.yml | 6e13b0c9a4f7d4da12edf61c477bbe8684c9d73f6046c0d7670e7dfe9d6cfc17 |
+<!-- JENNY_RELEASE_SHA256_MANIFEST_END -->
 
 ## 1.14.3 - 2026-12-17
 
@@ -69,7 +94,6 @@ Published 2026-12-18 from public `193e8e17` (private `b7725661b`, tag `v1.14.3`)
 experimental Linux AppImage and deb, and an experimental Apple Silicon DMG and zip. All
 release jobs were green on the build-only run and the tagged run.
 
-<!-- JENNY_RELEASE_SHA256_MANIFEST_START -->
 | File | SHA256 |
 | --- | --- |
 | dist/Jenny-Setup-x64.exe | f10838b11c174bbf3177e9d7268fa3b6a4358d1d101ae0669375956f3e696a36 |
@@ -84,7 +108,6 @@ release jobs were green on the build-only run and the tagged run.
 | dist/latest-linux.yml | 89a371236902dd0e7ef653c9fbc371eb9c23d741024bc585c3a04592aa841cc4 |
 | dist/latest-mac.yml | a7527b0eed2f163d0279a544397f1f7565ad92d5c00fdb8d11dc7ce97afef5d5 |
 | dist/latest.yml | 923489ce2d10cc2139dfcd8184ad9cdb2bf3cecbe05bbc81a86f3094779f22f2 |
-<!-- JENNY_RELEASE_SHA256_MANIFEST_END -->
 
 ## 1.14.2 - 2026-12-17
 
