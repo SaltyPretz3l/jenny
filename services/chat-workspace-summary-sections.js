@@ -303,6 +303,7 @@ function jobItem(row, sessionId) {
     ended_at_ms: msOrNull(row.endedAtMs),
     exit_code: Number.isInteger(row.exitCode) ? row.exitCode : null,
     stop_requested: row.stopRequested === true,
+    ...(row.stopRetryable ? { stop_retryable: true } : {}),
     ...jobServingFields(row),
     ...jobProgressFields(row.progress),
   };

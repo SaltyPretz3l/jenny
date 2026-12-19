@@ -259,7 +259,7 @@
     if (!members) return null;
     const known = new Set(members.map((m) => m.member_id));
     return members.concat((roster || []).filter((m) => !known.has(m.member_id))
-      .map((m) => ({ member_id: m.member_id, display_name: m.display_name, role: m.role, state: 'offline', last_seen_at: null })));
+      .map((m) => ({ member_id: m.member_id, display_name: m.display_name, role: m.role, state: 'offline', last_seen_at: null, avatar_icon: m.avatar_icon ?? null, avatar_color: m.avatar_color ?? null })));
   }
 
   // The conversation this member already has with exactly `ids`, or null.
@@ -319,11 +319,15 @@
       ownerName: (people.find((m) => m.role === 'owner') || {}).display_name || '',
       nameOf,
       author(author) {
-        if (author && author.kind === 'jenny') return { name: 'Jenny', initial: 'J', jenny: true };
+        if (author && author.kind === 'jenny') return { name: 'Jenny', initial: 'J', jenny: true, avatarIcon: null, avatarColor: null, avatarKey: '' };
         const member = author && byId.get(author.member_id);
         // A milestone row (row 223 Phase 3) names the member who acted; `system` marks it for the timeline.
         const system = Boolean(author && author.kind === 'system');
-        return member ? { name: member.display_name, initial: Array.from(member.display_name)[0] || '', system } : { name: former, initial: '', former: true, system };
+        if (!member) return { name: former, initial: '', former: true, system, avatarIcon: null, avatarColor: null, avatarKey: '' };
+        const avatarIcon = member.avatar_icon ?? null;
+        const avatarColor = member.avatar_color ?? null;
+        const avatarKey = avatarIcon || avatarColor ? (avatarIcon || '') + ':' + (avatarColor || '') : '';
+        return { name: member.display_name, initial: Array.from(member.display_name)[0] || '', system, avatarIcon, avatarColor, avatarKey };
       },
       mentionName: (id) => known(id) || former,
       // The name to show for a mention token, or '' for someone not known here (the token stays as written).

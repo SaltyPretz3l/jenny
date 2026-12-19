@@ -396,7 +396,10 @@
   function cancelConfirm() { clearStaleConfirm(); render(); }
   function clearStaleReveal() { clearTimeout(copyTimer); copyTimer = null; live.reveal = null; live.copied = false; }
   function closeReveal() { clearStaleReveal(); render(); }
-  function onKeydown(event) { view.submitOnEnter(event); }
+  function onKeydown(event) {
+    if (server.onKeydown && server.onKeydown(event, { render })) return;
+    view.submitOnEnter(event);
+  }
 
   function copyCode() {
     const s = live;

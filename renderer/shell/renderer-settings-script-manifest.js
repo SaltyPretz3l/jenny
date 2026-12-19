@@ -26,6 +26,7 @@
   const teamView = Object.freeze(['renderer/shell/renderer-settings-team-view.js', 'rendererSettingsTeamView']);
   const teamOwnerView = Object.freeze(['renderer/shell/renderer-settings-team-owner-view.js', 'rendererSettingsTeamOwnerView']);
   // Row 170: the stopped server's page and rows, shared by the tab (before its view and start page) and the Settings page.
+  const teamAvatarsScript = Object.freeze(['renderer/team/renderer-team-avatars.js', 'rendererTeamAvatars']);
   const teamServerScript = Object.freeze(['renderer/team/renderer-team-server.js', 'rendererTeamServer']);
   // The chat store (slice 2a-5a): loaded by the gate once this Jenny is a member of a team (the tab's number).
   const teamChatStoreScript = Object.freeze(['renderer/team/renderer-team-chat-store.js', 'rendererTeamChatStore']);
@@ -38,7 +39,7 @@
   const teamModelStoreScript = Object.freeze(['renderer/team/renderer-team-model-store.js', 'rendererTeamModelStore']);
   const teamShareRowsScript = Object.freeze(['renderer/shell/model-library/model-library-share-rows.js', 'modelLibraryShareRows']);
   // The export (2a-6c) loads with the page too, after the channel helpers it shares with the tab: Leave offers it first.
-  const teamSection = Object.freeze([teamReasons, teamStrings, teamStoreScript, teamModalScript, teamChatReadsScript, teamChatLiveScript, teamChatStoreScript, teamChannelRowMenuScript, teamChannelMenuScript, teamChannelsScript, teamExportScript, teamView, teamOwnerView, teamServerScript,
+  const teamSection = Object.freeze([teamReasons, teamStrings, teamStoreScript, teamModalScript, teamChatReadsScript, teamChatLiveScript, teamChatStoreScript, teamChannelRowMenuScript, teamChannelMenuScript, teamChannelsScript, teamExportScript, teamView, teamOwnerView, teamAvatarsScript, teamServerScript,
     Object.freeze(['renderer/shell/renderer-settings-team-pairing.js', 'rendererSettingsTeamPairing']), // row 218: the pairing code, the invite picture, the join box
     Object.freeze(['renderer/shell/renderer-settings-team-gpu.js', 'rendererSettingsTeamGpu']), // slice 4e: the GPU groups
     Object.freeze(['renderer/shell/renderer-settings-team-network.js', 'rendererSettingsTeamNetwork']), // slice 5-6: Network
@@ -63,7 +64,7 @@
   // The Team tab (slice 1g-2; the channel since 2a-5a, its composer and actions since 2a-5b): loaded by the gate
   // on the tab's first activation. It shares the strings, the stores and the two Settings views with the page
   // above; each script loads once, search, jump and message links included.
-  const teamTab = Object.freeze([teamReasons, teamStrings, teamStoreScript, teamModalScript, teamChatReadsScript, teamChatLiveScript, teamChatStoreScript, teamView, teamOwnerView, teamServerScript,
+  const teamTab = Object.freeze([teamReasons, teamStrings, teamStoreScript, teamModalScript, teamChatReadsScript, teamChatLiveScript, teamChatStoreScript, teamView, teamOwnerView, teamAvatarsScript, teamServerScript,
     teamChannelRowMenuScript, teamContextFallbackScript, teamChannelMenuScript, teamChannelsScript,
     Object.freeze(['renderer/team/renderer-team-dm-picker.js', 'rendererTeamDmPicker']),
     Object.freeze(['renderer/team/renderer-team-channel-form.js', 'rendererTeamChannelForm']), // row 173: the New channel view
@@ -204,7 +205,10 @@
     // Page renderers, in dependency order.
     Object.freeze(['renderer/shell/renderer-settings-control-tower-utils.js', 'rendererSettingsControlTowerUtils']),
     Object.freeze(['renderer/shell/renderer-settings-core-renderers.js', 'rendererSettingsCoreRenderers']),
+    Object.freeze(['renderer/shell/renderer-settings-defaults-adoption.js', 'rendererSettingsDefaultsAdoption']), // row 261 CP2: selective defaults adoption preview card
     Object.freeze(['renderer/shell/renderer-settings-file-access.js', 'rendererSettingsFileAccess']), // row 252: Permissions > File access, before the page that calls it
+    Object.freeze(['renderer/inventory/palette-picker.js', 'inventoryPalettePicker']), // row 260 D3 A: Settings > Appearance grouped mini-theme palette picker primitive
+    Object.freeze(['renderer/shell/renderer-settings-appearance-picker.js', 'rendererSettingsAppearancePicker']), // row 260 D3 A: Settings > Appearance palette picker controller
     Object.freeze(['renderer/shell/renderer-settings-lazy-renderers.js', 'rendererSettingsLazyRenderers']),
     Object.freeze(['renderer/shell/renderer-settings-v2-surfaces.js', 'rendererSettingsV2Surfaces']),
     Object.freeze(['renderer/shell/renderer-settings-utils.js', 'rendererSettingsUtils']),

@@ -40,6 +40,11 @@ module.exports = Object.freeze({
   // that folder's project; the Workspace never changes.
   'projects.createFromFolder': invokeMethod('projects:create-from-folder'),
   'projects.revealFolder': invokeMethod('projects:reveal-folder'),
+  // Row 261 (Section 3): General per-chat scratch preview, Make project promotion, export & cleanup.
+  'projects.listGeneralScratch': invokeMethod('projects:list-general-scratch'),
+  'projects.promoteGeneralScratch': invokeMethod('projects:promote-general-scratch'),
+  'projects.exportGeneralScratch': invokeMethod('projects:export-general-scratch'),
+  'projects.deleteGeneralScratch': invokeMethod('projects:delete-general-scratch'),
   // Row 150: project boards (services/main/board-ipc-registration.js). Ids and batches cross, never a
   // path or a whole document; every call resolves, { ok: false, reason: 'disabled' } with the flag off.
   'boards.list': invokeMethod('boards:list'),

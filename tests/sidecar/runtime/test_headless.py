@@ -65,7 +65,7 @@ def _completed_response() -> ChatResponse:
     )
 
 
-def test_headless_config_precedence_prefers_cwd_then_home(
+def test_headless_config_ignores_untrusted_cwd_and_uses_home(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cwd_dir = tmp_path / "cwd"
@@ -88,7 +88,8 @@ def test_headless_config_precedence_prefers_cwd_then_home(
 
     assert exit_code == 0
     assert _FakeBrainContainer.instances
-    assert _FakeBrainContainer.instances[0].configured[-1]["model"] == "cwd-model"
+    # JB-201: ./config.json in CWD is never auto-loaded without --config.
+    assert _FakeBrainContainer.instances[0].configured[-1]["model"] == "home-model"
 
 
 def test_headless_config_explicit_path_overrides_defaults(

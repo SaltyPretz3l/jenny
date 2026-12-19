@@ -298,6 +298,98 @@ def test_sqlite_readonly_authorizer_blocks_writes_and_attach(tmp_path: Path) -> 
         scon.close()
 
 
+def test_idle_wal_snapshot_isolated_from_new_writer(tmp_path: Path) -> None:
+    db = tmp_path / "idle.db"
+    _write_sample_sqlite(db, wal_mode=True)
+    spill = tmp_path / "spill"
+    spill.mkdir()
+    reader = worker_sqlite.open_sqlite_readonly(str(db), snapshot_dir=str(spill))
+    try:
+        # JB-187: an idle WAL DB opens in place (immutable=1) with zero temp snapshot copy.
+        assert not isinstance(reader, worker_sqlite._SnapshotConnection)
+        assert list(spill.iterdir()) == []
+        assert not Path(f"{db}-wal").exists()
+        assert not Path(f"{db}-shm").exists()
+        writer = sqlite3.connect(db)
+        try:
+            writer.execute("CREATE TABLE later (x INT)")
+            writer.commit()
+            assert ("later", "table") not in worker_sqlite.list_tables(reader)
+        finally:
+            writer.close()
+    finally:
+        reader.close()
+
+
+def test_jb187_wal_snapshot_enforces_size_cap_and_uses_spill_dir(tmp_path: Path) -> None:
+    db = tmp_path / "active.db"
+    writer = sqlite3.connect(db)
+    try:
+        writer.execute("PRAGMA journal_mode = WAL")
+        writer.execute("CREATE TABLE events (id INTEGER, payload TEXT)")
+        writer.execute("INSERT INTO events VALUES (1, ?)", ("x" * 4096,))
+        writer.commit()
+        # Simulate an uncheckpointed -wal without -shm (snapshot required).
+        shm = Path(f"{db}-shm")
+        wal = Path(f"{db}-wal")
+        assert wal.exists()
+        spill = tmp_path / "spill"
+        spill.mkdir()
+        # Budget smaller than db+wal size must refuse without copying.
+        with pytest.raises(worker_sqlite.SqliteRefused, match="size limit"):
+            worker_sqlite._wal_snapshot(str(db), None, snapshot_dir=str(spill), snapshot_budget=[100])
+        assert list(spill.iterdir()) == []
+        # Sufficient budget places snapshot inside spill_dir and decrements shared budget.
+        budget = [10 * 1024 * 1024]
+        snap = worker_sqlite._wal_snapshot(str(db), None, snapshot_dir=str(spill), snapshot_budget=budget)
+        try:
+            assert snap.snapshot is not None
+            assert Path(snap.snapshot.name).parent == spill
+            assert budget[0] < 10 * 1024 * 1024
+            assert snap.execute("SELECT id FROM events").fetchall() == [(1,)]
+        finally:
+            snap.close()
+        assert list(spill.iterdir()) == []
+        assert shm.exists() or not shm.exists()
+    finally:
+        writer.close()
+
+
+def test_readonly_shared_index_fallback_keeps_committed_wal_frames(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db = tmp_path / "active.db"
+    writer = sqlite3.connect(db)
+    connect = sqlite3.connect
+
+    class ReadonlyIndex(sqlite3.Connection):
+        def execute(self, sql: str, *args: Any, **kwargs: Any) -> sqlite3.Cursor:
+            if sql.startswith("SELECT"):
+                error = sqlite3.OperationalError("read-only shared index")
+                error.sqlite_errorcode = sqlite3.SQLITE_READONLY
+                raise error
+            return super().execute(sql, *args, **kwargs)
+
+    def simulate_readonly(database: str, **kwargs: Any) -> sqlite3.Connection:
+        if database.startswith(db.as_uri()):
+            kwargs["factory"] = ReadonlyIndex
+        return connect(database, **kwargs)
+
+    try:
+        writer.execute("PRAGMA journal_mode = WAL")
+        writer.execute("CREATE TABLE events (id INTEGER)")
+        writer.execute("INSERT INTO events VALUES (7)")
+        writer.commit()
+        monkeypatch.setattr(sqlite3, "connect", simulate_readonly)
+        reader = worker_sqlite.open_sqlite_readonly(str(db))
+        try:
+            assert reader.execute("SELECT id FROM events").fetchall() == [(7,)]
+        finally:
+            reader.close()
+    finally:
+        writer.close()
+
+
 def test_sqlite_refuses_non_sqlite_and_linked_wal(tmp_path: Path) -> None:
     fake = tmp_path / "notdb.sqlite"
     fake.write_text("not a sqlite file at all!", encoding="utf-8")

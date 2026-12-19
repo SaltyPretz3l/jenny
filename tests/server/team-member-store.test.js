@@ -39,7 +39,7 @@ test('the first owner is created active by the owner invite on an empty store', 
     member_id: owner.member_id, device_id: owner.device_id, role: 'owner', state: 'active',
   });
   const onDisk = JSON.parse(fs.readFileSync(fx.memberFile, 'utf8'));
-  assert.equal(onDisk.schema_version, 4);
+  assert.equal(onDisk.schema_version, 5);
   assert.equal(onDisk.rev, store.rev());
   assert.equal(onDisk.members.length, 1);
 });
@@ -533,52 +533,54 @@ async function storedDoc(t, edit) {
 }
 
 const backupsIn = (dir) => fs.readdirSync(dir).filter((name) => name.endsWith('.bak'));
-// What schema 4 adds to an older file's invites.
+// What schema 4 adds to an older file's invites, and schema 5 adds to members.
 const withRefusals = (doc) => doc.invites.map((invite) => ({ ...invite, name_refusals: 0 }));
+const withAvatars = (doc) => doc.members.map((member) => ({ ...member, avatar_icon: null, avatar_color: null }));
 const older = (version) => (d) => {
   if (version < 2) delete d.projects;
   if (version < 3) delete d.team.model;
-  for (const invite of d.invites) delete invite.name_refusals;
+  if (version < 4) for (const invite of d.invites) delete invite.name_refusals;
+  if (version < 5) for (const member of d.members) { delete member.avatar_icon; delete member.avatar_color; }
   d.schema_version = version;
 };
 
 // Schema 3 (row 123 slice 4e): `team.model`, null for Automatic, gained by an explicit upgrade from 1 or 2.
-test('D3: a schema 2 file opens as schema 4 with team.model null and keeps every other field; one v2 backup', async (t) => {
+test('D3: a schema 2 file opens as schema 5 with team.model null and keeps every other field; one v2 backup', async (t) => {
   const { fx, doc } = await storedDoc(t, older(2));
   const store = fx.openStore();
   const { model, ...team } = store.snapshot().team;
   assert.equal(model, null);
-  assert.deepEqual({ ...store.snapshot(), team }, { ...doc, schema_version: 4, invites: withRefusals(doc) }, 'nothing else changed');
+  assert.deepEqual({ ...store.snapshot(), team }, { ...doc, schema_version: 5, members: withAvatars(doc), invites: withRefusals(doc) }, 'nothing else changed');
   assert.deepEqual(backupsIn(fx.dir), ['team-members.json.v2.bak']);
   assert.equal((await store.setTeamModel({ actorMemberId: doc.members[0].member_id, model: 'qwen3.8-27b' })).ok, true);
   const written = JSON.parse(fs.readFileSync(fx.memberFile, 'utf8'));
-  assert.deepEqual([written.schema_version, written.team.model], [4, 'qwen3.8-27b'], 'written as schema 4 by the commit');
-  const one = (await storedDoc(t, older(1))).fx.openStore().snapshot(); // a schema 1 file still upgrades, straight to 4
-  assert.deepEqual([one.schema_version, one.team.model, one.projects], [4, null, []]);
+  assert.deepEqual([written.schema_version, written.team.model], [5, 'qwen3.8-27b'], 'written as schema 5 by the commit');
+  const one = (await storedDoc(t, older(1))).fx.openStore().snapshot(); // a schema 1 file still upgrades, straight to 5
+  assert.deepEqual([one.schema_version, one.team.model, one.projects], [5, null, []]);
 });
 
-test('D3: a bad team.model is a broken file; a schema 5 file is an unsupported schema', async (t) => {
+test('D3: a bad team.model is a broken file; a schema 6 file is an unsupported schema', async (t) => {
   for (const bad of ['', ' edge', 'edge ', 'x'.repeat(129), 'tab\there', 7, undefined]) {
     const { fx } = await storedDoc(t, (d) => { d.team.model = bad; });
     assert.equal(failureOf(fx.newStore().open()).reason, 'team_unavailable', JSON.stringify(bad));
   }
   const { fx: two } = await storedDoc(t, (d) => { older(2)(d); d.team.model = null; }); // a v2 file that already has a model
   assert.equal(failureOf(two.newStore().open()).reason, 'team_unavailable');
-  const { fx: five } = await storedDoc(t, (d) => { d.schema_version = 5; });
-  assert.equal(failureOf(five.newStore().open()).reason, 'team_store_schema_unsupported');
-  assert.deepEqual(backupsIn(five.dir), [], 'nothing written for a newer file');
+  const { fx: six } = await storedDoc(t, (d) => { d.schema_version = 6; });
+  assert.equal(failureOf(six.newStore().open()).reason, 'team_store_schema_unsupported');
+  assert.deepEqual(backupsIn(six.dir), [], 'nothing written for a newer file');
 });
 
 // Schema 4 (owner decision E79): each invite carries `name_refusals`, the host's count of taken-name refusals.
-test('E79: a schema 3 file opens as schema 4, every invite gains name_refusals 0, nothing else changes; one v3 backup', async (t) => {
+test('E79: a schema 3 file opens as schema 5, every invite gains name_refusals 0, nothing else changes; one v3 backup', async (t) => {
   const { fx, doc, owner, live } = await storedDoc(t, older(3));
   const store = fx.openStore();
-  assert.deepEqual(store.snapshot(), { ...doc, schema_version: 4, invites: withRefusals(doc) }, 'nothing else changed');
+  assert.deepEqual(store.snapshot(), { ...doc, schema_version: 5, members: withAvatars(doc), invites: withRefusals(doc) }, 'nothing else changed');
   assert.deepEqual(backupsIn(fx.dir), ['team-members.json.v3.bak']);
   assert.equal(store.isInviteLive(live.invite_id), true, 'the live invite is kept');
   assert.equal((await store.rename({ actorMemberId: owner.member_id, name: 'Studio' })).ok, true);
-  assert.equal(JSON.parse(fs.readFileSync(fx.memberFile, 'utf8')).schema_version, 4, 'written as schema 4 by the commit');
-  const { fx: early } = await storedDoc(t, (d) => { d.schema_version = 3; }); // a v3 file whose invites hold a count
+  assert.equal(JSON.parse(fs.readFileSync(fx.memberFile, 'utf8')).schema_version, 5, 'written as schema 5 by the commit');
+  const { fx: early } = await storedDoc(t, (d) => { older(3)(d); d.invites[0].name_refusals = 0; }); // a v3 file whose invites hold a count
   assert.equal(failureOf(early.newStore().open()).reason, 'team_unavailable');
   for (const count of [-1, 6, 1.5, '1', null]) {
     const { fx: bad } = await storedDoc(t, (d) => { d.invites[0].name_refusals = count; });

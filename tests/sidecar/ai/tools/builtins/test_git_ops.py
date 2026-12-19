@@ -810,3 +810,37 @@ def test_git_status_non_repo_workspace_root_omits_nonsense_remediation(
     assert "Omit 'cwd'" not in message
     assert "Pass 'cwd'" in message
     assert str(tmp_path.resolve()) in message
+
+
+def test_jb182_git_show_refuses_raw_blob_sha_and_tag_pointing_at_blob(tmp_path: Path) -> None:
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = lambda *args: subprocess.run(
+        ["git", *args], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    git("init")
+    git("config", "user.email", "test@example.com")
+    git("config", "user.name", "Test")
+    (repo / ".env").write_text("API_SECRET=super-secret-value\n", encoding="utf-8")
+    (repo / "README.md").write_text("hello\n", encoding="utf-8")
+    git("add", ".env", "README.md")
+    git("commit", "-m", "initial")
+
+    blob_sha = git("rev-parse", "HEAD:.env")
+    git("tag", "-a", "blob-tag", "-m", "points at .env blob", blob_sha)
+
+    from sidecar.ai.error_codes import CMP_TOOL_POLICY_DENIED
+
+    guard = _guard(tmp_path)
+    for ref in (blob_sha, "blob-tag"):
+        with pytest.raises(ToolExecutionFailure) as exc_info:
+            git_show_tool({"cwd": "repo", "ref": ref}, guard)
+        assert exc_info.value.code == CMP_TOOL_POLICY_DENIED
+        assert "sensitive_path" in exc_info.value.message
+        assert "super-secret-value" not in exc_info.value.message
+
+    # Fail-closed: if cat-file -t cannot resolve the object type, git_show fails rather than printing it.
+    with pytest.raises(ToolExecutionFailure):
+        git_show_tool({"cwd": "repo", "ref": "0" * 40}, guard)

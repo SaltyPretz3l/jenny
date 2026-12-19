@@ -13,8 +13,8 @@ const { createSandboxPreparation, assertSandboxPreparation } = require('./sandbo
 const API_VERSION = '2026-10-15';
 // Records stay until the request ends (settlement evidence, duplicate-id refusal),
 // so this bounds one request's lifetime admissions, not concurrency. It must stay
-// well above a turn's tool calls (MAX_CONTINUATION_TOOL_CALL_LIMIT, 1090).
-const MAX_REQUEST_OPERATIONS = 4096;
+// well above a turn's tool calls (MAX_CONTINUATION_TOOL_CALL_LIMIT, 100090).
+const MAX_REQUEST_OPERATIONS = 120000;
 const TOKEN = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$/u;
 const COMMON_KEYS = ['api_version', 'authority_revision', 'kind', 'operation_id', 'phase',
   'request_id', 'schema_version', 'session_id'];

@@ -74,10 +74,10 @@ test('row standard: cap empty means no limit; edits validate before writing', as
     assert.equal(h.calls.at(-1).autoApproveStreakCap, stored);
   }
   const before = h.calls.length;
-  h.change(capDescriptor, '501');
+  h.change(capDescriptor, '10001');
   await flush();
   assert.equal(h.calls.length, before);
-  assert.equal(h.row(capDescriptor).querySelector('.settings-field-error').textContent, 'Enter a whole number from 1 to 500.');
+  assert.equal(h.row(capDescriptor).querySelector('.settings-field-error').textContent, 'Enter a whole number from 1 to 10000.');
 });
 
 

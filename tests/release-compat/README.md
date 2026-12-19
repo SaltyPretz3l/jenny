@@ -26,7 +26,7 @@ python -m pytest tests/release-compat/test_memory_store_compat.py -q
 
 ## App and protocol versions
 
-The session compatibility test pins `EXPECTED_APP_VERSION = '1.2.0'` and `EXPECTED_SCHEMA_VERSION = 30`. A release bump must deliberately update the app expectation and preserve or extend the fixtures for its actual schema changes. App releases do not automatically bump persisted schemas or JSON-RPC.
+The session compatibility test pins `EXPECTED_APP_VERSION = '1.14.3'` and `EXPECTED_SCHEMA_VERSION = 30`. A release bump must deliberately update the app expectation and preserve or extend the fixtures for its actual schema changes. App releases do not automatically bump persisted schemas or JSON-RPC.
 
 `sidecar/protocol.py` owns API version `2026-10-15`; the JavaScript client twin and framed initialize tests cover that handshake. `services/backend/schema-version-registry.js` records each schema's forward policy. An incompatible future schema must remain preserved and mutation-blocked; do not normalize it with an older writer.
 

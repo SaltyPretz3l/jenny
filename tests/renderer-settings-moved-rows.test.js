@@ -171,13 +171,13 @@ test('General: Language and the title-bar load switch render there and write; ho
   const titlebar = general.querySelector('[data-inv-toggle="appearanceTitlebarLoadToggle"]');
   assert.ok(titlebar);
   assert.equal(titlebar.closest('.settings-group').querySelector('.settings-group-heading').textContent, 'Machine status');
-  await flip(window, 'appearanceTitlebarLoadToggle', true);
-  assert.equal(JSON.parse(window.localStorage.getItem('jenny.appearance.v2')).titlebarLoad, true);
+  await flip(window, 'appearanceTitlebarLoadToggle', false);
+  assert.equal(JSON.parse(window.localStorage.getItem('jenny.appearance.v2')).titlebarLoad, false);
 
   // The health popover's custom event still writes the same switch.
-  doc.dispatchEvent(new window.CustomEvent('jenny:titlebar-load-toggle', { detail: { enabled: false } }));
+  doc.dispatchEvent(new window.CustomEvent('jenny:titlebar-load-toggle', { detail: { enabled: true } }));
   await waitForUi(window, 30);
-  assert.equal(JSON.parse(window.localStorage.getItem('jenny.appearance.v2')).titlebarLoad, false);
+  assert.equal(JSON.parse(window.localStorage.getItem('jenny.appearance.v2')).titlebarLoad, true);
 
   const appearance = card(doc, 'appearance');
   for (const id of ['appearanceComposerHoloToggle', 'appearanceStartupAnimationToggle']) {
@@ -223,6 +223,10 @@ test('About is a page: its id stays its own, the rail has an item, and the comma
   const group = about.querySelector('[data-settings-merged-section="aboutUpdates"]');
   assert.equal(group.querySelector('.settings-group-heading').textContent, 'This copy of Jenny');
   for (const id of ['aboutVersionLine', 'checkUpdatesButton', 'updateSettingsSummary']) assert.ok(group.querySelector(`#${id}`), id);
+  const support = group.querySelector('a[data-i18n="settings.about.supportJenny"]');
+  assert.equal(support.href, 'https://ko-fi.com/saltypretz3l');
+  assert.equal(support.target, '_blank');
+  assert.equal(support.rel, 'noopener noreferrer');
   assert.equal(card(doc, 'account').querySelector('#checkUpdatesButton'), null);
   // The command-line tool rows append to the About group (a fresh mount, as the page composition does it).
   doc.getElementById('cliPathSettingsMount')?.remove();

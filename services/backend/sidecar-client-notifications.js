@@ -23,12 +23,13 @@ function canNotify(client) {
   return Boolean(client?.process?.stdin && client.connected);
 }
 
-function notifyEngineActivity(client) {
+function notifyEngineActivity(client, { requestId } = {}) {
   if (!canNotify(client)) return;
+  const normalizedRequestId = String(requestId || '').trim();
   client._writeFrame({
     jsonrpc: JSONRPC_VERSION,
     method: ENGINE_ACTIVITY_METHOD,
-    params: {},
+    params: normalizedRequestId ? { request_id: normalizedRequestId } : {},
   }, {
     onThrow: () => {},
   });
@@ -36,11 +37,13 @@ function notifyEngineActivity(client) {
 
 function notifySessionRunModeUpdated(client, {
   sessionId,
+  requestId,
   approvalMode,
   readOnly,
   reason,
 } = {}) {
   const normalizedSessionId = String(sessionId || '').trim();
+  const normalizedRequestId = String(requestId || '').trim();
   if (
     !normalizedSessionId
     || !canNotify(client)
@@ -50,6 +53,7 @@ function notifySessionRunModeUpdated(client, {
     method: SESSION_RUN_MODE_UPDATED_METHOD,
     params: {
       session_id: normalizedSessionId,
+      ...(normalizedRequestId ? { request_id: normalizedRequestId } : {}),
       approval_mode: approvalMode === 'auto_run' ? 'auto_run' : 'prompt',
       read_only: readOnly === true,
       ...(reason === 'unattended_idle' ? { reason } : {}),

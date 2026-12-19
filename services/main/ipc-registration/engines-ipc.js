@@ -17,7 +17,7 @@ const { writeManagedPatch, validateRuntimeExecutable } = require('../llama-serve
 const { buildFeatureFlags } = require('../../feature-flags');
 const { normalizePreferredEngineType } = require('../../shell-config-state');
 const { triggerProviderSidecarReinit } = require('../../provider-auth-runtime');
-const { getStorageRoot } = require('../storage-roots');
+const { getModelsDirectory, getStorageRoot } = require('../storage-roots');
 const { listOllamaTagsWithoutWaiting } = require('../../backend/ollama-lazy-start');
 
 // Engines domain IPC: the local engines (Ollama daemon and tray remediation,
@@ -206,6 +206,7 @@ function registerEngineIpcHandlers(ipcMain, {
     return payload?.available === false ? [] : (Array.isArray(payload?.data) ? payload.data : [])
       .map((entry) => String(entry?.id || '').trim()).filter(Boolean);
   };
+  const getModelsRoot = () => getModelsDirectory(app, shellConfigService);
   const llamaServerHandlers = registerLlamaServerIpcHandlers(ipcMain, {
     getManager: getLlamaServerManager, authorization: workspaceAuthorization,
     // Start / stop / restart run as coordinated transitions on the backend service (read per call).
@@ -214,6 +215,7 @@ function registerEngineIpcHandlers(ipcMain, {
     // the add flow asks runtimeOptions itself when the plan carries no offer.
     runtimeDownloadOffer: (architecture) => runtimeDownload.offerFor({ architecture }),
     userDataPath: getStorageRoot(app), // row 216: the scan and the import service use it only for `models`
+    getModelsRoot,
     repoRoot: processRef.cwd(),
     getMainWindow,
     dialogImpl: dialog,
@@ -251,9 +253,10 @@ function registerEngineIpcHandlers(ipcMain, {
   // Row 205 C3/C4: a Hugging Face repo's GGUF versions and their download; a running one stops on quit.
   const lifecycle = getMainLifecycle?.();
   registerHfGguf(ipcMain, {
-    userDataPath: getStorageRoot(app), repoRoot: processRef.cwd(), shellConfigService, // row 216: models only
+    userDataPath: getStorageRoot(app), getModelsRoot, repoRoot: processRef.cwd(), shellConfigService, // row 216/261: models only
     getHardwareProfile: () => require('../../backend/backend-runtime').getHardwareProfile(backendService, {}),
-    getOllamaTags, authorization: workspaceAuthorization, log,
+    getOllamaTags, dialogImpl: dialog, getMainWindow, sendBridgeEvent, authorization: workspaceAuthorization, log,
+    recordScannedModelPath: llamaServerHandlers.recordScannedPick || llamaServerHandlers.recordModelPick,
     registerShutdownTask: typeof lifecycle?.registerShutdownTask === 'function'
       ? (task) => lifecycle.registerShutdownTask(task)
       : (task) => app?.once?.('will-quit', task),

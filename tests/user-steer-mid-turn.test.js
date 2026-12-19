@@ -422,3 +422,19 @@ test('mid_turn_steer is a default-on flag with the JENNY_ENABLE_MID_TURN_STEER=0
   assert.equal(buildFeatureFlags({ JENNY_ENABLE_MID_TURN_STEER: '0' }).mid_turn_steer, false);
   assert.equal(buildFeatureFlags({ JENNY_ENABLE_MID_TURN_STEER: '1' }).mid_turn_steer, true);
 });
+
+test('JB-199: mid-turn steer attachment budgeting accounts for history and tool tokens', async (t) => {
+  const env = await setup(t);
+  env.service.currentStatus = { effective_context_length: 8192 };
+  const origSummary = env.service.sessionStore.getSessionSummary.bind(env.service.sessionStore);
+  env.service.sessionStore.getSessionSummary = (sid) => ({
+    ...origSummary(sid),
+    context_usage: { prompt_tokens: 5500, context_window: 8192 },
+  });
+  // With window=8192, instructions=1500, tools=1024, history=5500, replyReserve=1024 -> 0 available tokens for attachments.
+  const big = 'A'.repeat(20_000);
+  const res = offer(env, { prompt: 'check this', attachments: [textEntry('big.txt', big)] });
+  assert.equal(res.ok, true);
+  const sentContent = env.client.arrived.at(-1).items[0].content;
+  assert.equal(sentContent.includes('AAAA'), false, 'oversized steer attachment must be omitted when history + tools exhaust context window');
+});

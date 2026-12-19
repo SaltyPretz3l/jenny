@@ -39,14 +39,18 @@ async function teamWithProject(t, overrides = {}) {
 
 // ---------------------------------------------------------------- migration
 
-test('a schema 1 members file loads, behaves, and is written as schema 4 by its first commit', async (t) => {
+function downgradeToSchema1(doc) {
+  delete doc.projects; delete doc.team.model;
+  for (const invite of doc.invites) delete invite.name_refusals;
+  for (const member of doc.members) { delete member.avatar_icon; delete member.avatar_color; }
+  doc.schema_version = 1;
+}
+
+test('a schema 1 members file loads, behaves, and is written as schema 5 by its first commit', async (t) => {
   const fx = createFixture(t);
   const ids = await fx.buildTeam(fx.openStore());
   const doc = JSON.parse(fs.readFileSync(fx.memberFile, 'utf8'));
-  delete doc.projects;
-  delete doc.team.model;
-  for (const invite of doc.invites) delete invite.name_refusals;
-  doc.schema_version = 1;
+  downgradeToSchema1(doc);
   fs.writeFileSync(fx.memberFile, JSON.stringify(doc));
   const before = fs.readFileSync(fx.memberFile);
 
@@ -59,10 +63,10 @@ test('a schema 1 members file loads, behaves, and is written as schema 4 by its 
 
   assert.equal((await store.createProject({ actorMemberId: ids.M, projectId: P1 })).ok, true);
   const written = JSON.parse(fs.readFileSync(fx.memberFile, 'utf8'));
-  assert.equal(written.schema_version, 4);
+  assert.equal(written.schema_version, 5);
   assert.equal(written.rev, doc.rev + 1);
   assert.deepEqual(written.projects.map((project) => project.project_id), [P1]);
-  assert.deepEqual(written.members, doc.members, 'user state is kept as it was');
+  assert.deepEqual(written.members, doc.members.map((m) => ({ ...m, avatar_icon: null, avatar_color: null })), 'user state is kept as it was');
 });
 
 test('a schema 1 members file with a projects key, or broken by the schema 1 rules, fails closed', async (t) => {
@@ -70,10 +74,7 @@ test('a schema 1 members file with a projects key, or broken by the schema 1 rul
     const fx = createFixture(t);
     await fx.buildTeam(fx.openStore());
     const doc = JSON.parse(fs.readFileSync(fx.memberFile, 'utf8'));
-    delete doc.projects;
-    delete doc.team.model;
-    for (const invite of doc.invites) delete invite.name_refusals;
-    doc.schema_version = 1;
+    downgradeToSchema1(doc);
     mutate(doc);
     fs.writeFileSync(fx.memberFile, JSON.stringify(doc));
     const before = fs.readFileSync(fx.memberFile);
@@ -82,27 +83,22 @@ test('a schema 1 members file with a projects key, or broken by the schema 1 rul
   }
 });
 
-test('a schema 5 members file fails closed and is left byte for byte', async (t) => {
+test('a schema 6 members file fails closed and is left byte for byte', async (t) => {
   const fx = createFixture(t);
   await fx.buildTeam(fx.openStore());
   const doc = JSON.parse(fs.readFileSync(fx.memberFile, 'utf8'));
-  doc.schema_version = 5;
+  doc.schema_version = 6;
   fs.writeFileSync(fx.memberFile, JSON.stringify(doc));
   const before = fs.readFileSync(fx.memberFile);
   const store = fx.newStore();
   assert.equal(reasonOf(store.open()), 'team_store_schema_unsupported');
-  assert.equal(reasonOf(await store.createProject({ actorMemberId: 'member_x', projectId: P1 })),
-    'team_store_schema_unsupported');
+  assert.equal(reasonOf(await store.createProject({ actorMemberId: 'member_x', projectId: P1 })), 'team_store_schema_unsupported');
   assert.deepEqual(fs.readFileSync(fx.memberFile), before);
 });
 
 test('a corrupt projects value fails closed and rewrites nothing', async (t) => {
-  const row = (ids, members) => ({
-    project_id: P1, created_by: ids.A, created_at: 1, state: 'active', members,
-  });
-  const entry = (memberId, role = 'admin') => ({
-    member_id: memberId, role, added_by: memberId, added_at: 1,
-  });
+  const row = (ids, members) => ({ project_id: P1, created_by: ids.A, created_at: 1, state: 'active', members });
+  const entry = (memberId, role = 'admin') => ({ member_id: memberId, role, added_by: memberId, added_at: 1 });
   const cases = [
     () => 'not an array',
     (ids) => [{ ...row(ids, [entry(ids.A)]), name: 'Secret plan' }],
@@ -511,7 +507,8 @@ test('64 projects of eight members with a full team fit the 256 KiB store cap', 
   const name = (index) => `${'\u{1F600}'.repeat(36)}${String(index).padStart(4, '0')}`;
   const member = (index, fields) => ({
     member_id: id('member', index), display_name: name(index), role: 'member', state: 'active', created_at: 1,
-    admitted_at: 1, admitted_by: ids.O, revoked_at: null, revoked_by: null, ...fields,
+    admitted_at: 1, admitted_by: ids.O, revoked_at: null, revoked_by: null,
+    avatar_icon: 'sprout', avatar_color: 'emerald', ...fields,
   });
   const owner = doc.members.find((entry) => entry.role === 'owner');
   const live = [owner, ...Array.from({ length: 7 }, (_, index) => member(index))];

@@ -1,7 +1,7 @@
 /* Row 223 C7 + Row 240 F4 (D1 A): #team's typing line above the box, in the unified column; its height stays. */
 .team-conv__box .team-typing {
-  inline-size: min(var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px)), calc(100% - 36px));
-  max-inline-size: var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px));
+  inline-size: min(var(--team-composer-col-max, var(--composer-measure-cap)), calc(100% - 2 * var(--team-rail-gutter, 18px)));
+  max-inline-size: var(--team-composer-col-max, var(--composer-measure-cap));
   margin-inline: auto;
   padding-inline: 2px;
   box-sizing: border-box;
@@ -16,8 +16,8 @@
 
 /* D2 A: Next up, one soft tray above the box (the .team-batch tray's frame), one line per queued ask. */
 .team-next {
-  inline-size: min(var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px)), calc(100% - 36px));
-  max-inline-size: var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px));
+  inline-size: min(var(--team-composer-col-max, var(--composer-measure-cap)), calc(100% - 2 * var(--team-rail-gutter, 18px)));
+  max-inline-size: var(--team-composer-col-max, var(--composer-measure-cap));
   margin-inline: auto;
   margin-block-end: var(--space-3);
   padding-block: var(--space-3);
@@ -92,8 +92,8 @@
 /* A waiting approval (row 221 D1 + Row 240 F4): Local Chat's own dock directly above the message box in the unified column. */
 .team-conv__box .approval-dock {
   box-sizing: border-box;
-  inline-size: min(var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px)), calc(100% - 36px));
-  max-inline-size: var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px));
+  inline-size: min(var(--team-composer-col-max, var(--composer-measure-cap)), calc(100% - 2 * var(--team-rail-gutter, 18px)));
+  max-inline-size: var(--team-composer-col-max, var(--composer-measure-cap));
   margin-inline: auto;
 }
 
@@ -122,7 +122,7 @@
 /* The readers' line (E68 + Row 240 F4): always there, under the box, aligned with the unified column. */
 .team-conv__standing {
   box-sizing: border-box;
-  max-inline-size: var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px));
+  max-inline-size: var(--team-composer-col-max, var(--composer-measure-cap));
   margin: 0 auto;
   padding-block: 0 var(--space-4);
   padding-inline: var(--space-8);
@@ -202,15 +202,8 @@
   margin-block-end: var(--space-2);
 }
 
-/* Project Chat, Board drawer, and side-thread rows share .team-msg's rounded hover/focus highlight from team-chat-timeline.css. */
-
-/* Row 240 F4 (D1 A): centered unified column for Project Chat rows; Board drawer keeps compact full-width fit. */
-.team-conv--channel:not([data-board="true"]) .team-conv__scroll [data-conv-region="log"] > :is(.team-day, .team-new, .team-msg, .team-conv-note),
-.team-conv--channel:not([data-board="true"]) .team-conv__scroll [data-conv-region="live"] > :is(.team-day, .team-new, .team-msg, .team-conv-note) {
-  box-sizing: border-box;
-  inline-size: min(var(--team-col-max, calc(var(--chat-measure-cap) + 42px)), 100%);
-  margin-inline: auto;
-}
+/* Project Chat, Board drawer, and side-thread rows share .team-msg's rounded hover/focus highlight from team-chat-timeline.css.
+ * Centered column width and outside sprite rail for Project Chats live in team-chat-jenny.css. */
 
 /* Row 240 F3 (D2 A): Local Chat prose legibility in Project Chats; side-thread & Board drawer stay compact at 14px. */
 .team-conv--channel:not([data-board="true"]) .team-conv__scroll .team-msg__text {

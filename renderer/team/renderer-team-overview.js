@@ -38,6 +38,7 @@
   function inv() { return globalThis.inventory || {}; }
   function segmented() { return inv().segmentedControl || globalThis.inventorySegmentedControl || {}; }
   const teamModal = () => globalThis.rendererTeamModal || (typeof module === 'object' && module.exports ? require('./renderer-team-modal') : null);
+  const avatarsApi = () => globalThis.rendererTeamAvatars || (typeof module === 'object' && module.exports ? require('./renderer-team-avatars') : null);
 
   // ------------------------------------------------------------ the default
 
@@ -73,7 +74,7 @@
   // section's rows, `[{ key, html }]` (the tab view draws them, as it does the column's).
   function createOverview({ root, teamId, store, viewNow, openSettings, peopleRows }) {
     const doc = root.ownerDocument;
-    const s = { busy: new Set(), errors: {}, confirm: '', inviteOpen: false, draft: { role: 'member', ttl: DAY_MS }, reveal: null, copied: false, owed: null };
+    const s = { busy: new Set(), errors: {}, confirm: '', inviteOpen: false, avatarOpen: false, avatarDraft: null, draft: { role: 'member', ttl: DAY_MS }, reveal: null, copied: false, owed: null };
     let disposed = false;
     let copyTimer = null;
     let lastModalSig = '';
@@ -157,7 +158,67 @@
       update();
     }
 
+    function ownAvatar(m) {
+      const av = avatarsApi();
+      const cleanIcon = (v) => (av && typeof av.cleanIcon === 'function' ? av.cleanIcon(v) : null);
+      const cleanColor = (v) => (av && typeof av.cleanColor === 'function' ? av.cleanColor(v) : null);
+      const list = m.vm.presence || m.vm.people || m.roster || [];
+      const me = list.find((member) => member.member_id === m.team.member_id) || null;
+      return {
+        name: String(m.team.display_name || (me && me.display_name) || ''),
+        icon: cleanIcon(m.team.avatar_icon !== undefined ? m.team.avatar_icon : (me && me.avatar_icon)),
+        color: cleanColor(m.team.avatar_color !== undefined ? m.team.avatar_color : (me && me.avatar_color)),
+      };
+    }
+
+    function closeAvatar() {
+      s.avatarOpen = false;
+      s.avatarDraft = null;
+      s.errors.avatar = '';
+      update();
+    }
+
+    async function saveAvatar() {
+      if (s.busy.has('avatar-save') || !s.avatarOpen || !s.avatarDraft) return;
+      const m = model();
+      if (!m || m.team.state !== 'online') return;
+      const saved = ownAvatar(m);
+      const payload = { team_id: teamId };
+      if (s.avatarDraft.icon !== saved.icon) payload.avatar_icon = s.avatarDraft.icon;
+      if (s.avatarDraft.color !== saved.color) payload.avatar_color = s.avatarDraft.color;
+      if (Object.keys(payload).length === 1) { closeAvatar(); return; }
+      const ok = await act('avatar-save', 'avatar', () => store.call('profileSet', payload), true);
+      if (ok && !disposed) closeAvatar();
+    }
+
     function modalState(m, b) {
+      if (s.avatarOpen) {
+        const av = avatarsApi();
+        const saved = ownAvatar(m);
+        const draft = s.avatarDraft || { icon: saved.icon, color: saved.color };
+        const busy = s.busy.has('avatar-save');
+        const offline = m.team.state !== 'online';
+        const unchanged = draft.icon === saved.icon && draft.color === saved.color;
+        const note = offline ? jt('settings.team.profile.offline', 'Connect to the team to change this.') : s.errors.avatar;
+        const bodyHtml = (av && typeof av.profileTrayHtml === 'function'
+          ? av.profileTrayHtml({ teamId, index: 'ov', name: saved.name, icon: draft.icon, color: draft.color, disabled: busy || offline, attr: 'team-action', modal: true })
+          : '') + view.note(note);
+        const sig = JSON.stringify(['avatar', saved.name, draft.icon, draft.color, saved.icon, saved.color, busy, offline, note || '']);
+        return { sig, spec: {
+          key: 'ov-avatar',
+          title: jt('team.ov.avatarTitle', 'Your chat icon'),
+          bodyHtml,
+          initialFocus: '.team-sprite-opt[aria-pressed="true"], .team-sprite-opt',
+          canClose: () => !busy,
+          actions: [
+            { id: 'cancel', label: jt('settings.team.cancel', 'Cancel'), disabled: busy },
+            { id: 'avatar-save', label: jt('settings.team.rename.save', 'Save'), variant: 'primary', disabled: busy || offline || unchanged },
+          ],
+          onAction: (id) => { if (id === 'avatar-save') { void saveAvatar(); return true; } },
+          onClose: () => closeAvatar(),
+          restoreFocus: () => root.querySelector('[data-team-action="ov-avatar"]'),
+        } };
+      }
       if (!m.owner) { s.confirm = ''; s.inviteOpen = false; s.reveal = null; return { sig: '', spec: null }; }
       if (s.inviteOpen) {
         const labels = { 3600000: jt('settings.team.invite.hour', 'Expires in 1 hour'), 86400000: jt('settings.team.invite.day', 'Expires in 1 day'),
@@ -445,7 +506,24 @@
         return;
       }
       const button = el.closest('[data-team-action]');
-      if (button && !button.disabled && button.dataset.teamAction === 'copy-code') copyCode();
+      if (!button || button.disabled) return;
+      const action = button.dataset.teamAction;
+      if (action === 'copy-code') { copyCode(); return; }
+      if (!s.avatarOpen || s.busy.has('avatar-save')) return;
+      const m = model();
+      if (!m || m.team.state !== 'online') return;
+      const av = avatarsApi();
+      const draft = s.avatarDraft || (() => { const cur = ownAvatar(m); return { icon: cur.icon, color: cur.color }; })();
+      if (action === 'profile-avatar-icon') {
+        s.avatarDraft = { ...draft, icon: av && typeof av.cleanIcon === 'function' ? av.cleanIcon(button.dataset.icon) : null };
+      } else if (action === 'profile-avatar-color') {
+        const c = button.dataset.color;
+        s.avatarDraft = { ...draft, color: c === 'default' ? null : (av && typeof av.cleanColor === 'function' ? av.cleanColor(c) : null) };
+      } else if (action === 'profile-avatar-reset') {
+        s.avatarDraft = { icon: null, color: null };
+      } else return;
+      s.errors.avatar = '';
+      update();
     }
 
     // A click anywhere in the tab: true when it was this page's.
@@ -460,12 +538,23 @@
       const m = model();
       if (!m) return true;
       switch (action) {
-        case 'ov-invite': s.confirm = ''; s.inviteOpen = true; update(); return true;
+        case 'ov-avatar': {
+          if (m.team.state !== 'online') return true;
+          const saved = ownAvatar(m);
+          s.confirm = '';
+          s.inviteOpen = false;
+          s.avatarOpen = true;
+          s.avatarDraft = { icon: saved.icon, color: saved.color };
+          s.errors.avatar = '';
+          update();
+          return true;
+        }
+        case 'ov-invite': s.confirm = ''; s.avatarOpen = false; s.avatarDraft = null; s.inviteOpen = true; update(); return true;
         case 'stop':
           if (!m.owner) return true;
-          if (othersActive(m)) { s.inviteOpen = false; s.confirm = 'stop:overview'; update(); } else void stop();
+          if (othersActive(m)) { s.inviteOpen = false; s.avatarOpen = false; s.avatarDraft = null; s.confirm = 'stop:overview'; update(); } else void stop();
           return true;
-        case 'decline': if (m.owner && memberId) { s.inviteOpen = false; s.confirm = 'decline:' + memberId; update(); } return true;
+        case 'decline': if (m.owner && memberId) { s.inviteOpen = false; s.avatarOpen = false; s.avatarDraft = null; s.confirm = 'decline:' + memberId; update(); } return true;
         case 'admit':
           if (m.owner && memberId) void act('admit:' + memberId, 'needs', () => store.call('memberAdmit', { team_id: teamId, member_id: memberId }));
           return true;
@@ -492,6 +581,8 @@
       if (modal) modal.dispose();
       lastModalSig = '';
       s.reveal = null;
+      s.avatarOpen = false;
+      s.avatarDraft = null;
       s.draft = { role: 'member', ttl: DAY_MS };
       try { release(); } catch (_error) { /* best effort */ }
       root.replaceChildren();

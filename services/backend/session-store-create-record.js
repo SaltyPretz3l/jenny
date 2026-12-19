@@ -30,6 +30,8 @@ function buildCreatedSession(sessionId, {
   const role = normalizedType === 'chat' ? normalizeSessionRole(sessionRole) : null;
   const session = normalizeSession(sessionId, {
     title: clipTitle(title),
+    ...(normalizedType === 'chat' && !role && !provenance && (projectId || GENERAL_PROJECT_ID) === GENERAL_PROJECT_ID
+      ? { general_scratch_enabled: true } : {}),
     project_id: projectId || GENERAL_PROJECT_ID,
     session_type: normalizedType,
     plugin_session: normalizedPluginSession,

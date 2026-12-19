@@ -17,7 +17,7 @@ use super::inject::{release_all, send};
 use super::keys::{code_of_key, modifier_codes, presses, releases, KeyCode};
 use super::screen::WinScreen;
 use super::watch::gate;
-use crate::protocol::{ProtoError, Request};
+use crate::protocol::{ErrorCode, ProtoError, Request};
 
 /// How often a held key looks at the owner's latch and the window in front.
 const HOLD_POLL: Duration = Duration::from_millis(10);
@@ -58,6 +58,63 @@ fn text_events(text: &str, enter: KeyCode, tab: KeyCode) -> Vec<Ev> {
     out
 }
 
+/// Run the chunked typing loop over `events`, grouping UTF-16 surrogate pairs
+/// (JB-140) and enforcing the overall deadline budget (JB-149).
+fn send_text_events<FCheck, FNow, FSend, FSleep>(
+    events: &[Ev],
+    deadline: Instant,
+    sent: &mut usize,
+    mut check: FCheck,
+    mut now: FNow,
+    mut emit: FSend,
+    mut pause: FSleep,
+) -> Result<(), ProtoError>
+where
+    FCheck: FnMut() -> Result<(), ProtoError>,
+    FNow: FnMut() -> Instant,
+    FSend: FnMut(&[Ev]) -> Result<(), ProtoError>,
+    FSleep: FnMut(Duration),
+{
+    // Each logical character is one key pair (2 events), or two surrogate pairs (4 events)
+    // for characters outside the BMP: check once and send both surrogate halves together (JB-140).
+    let mut i = 0;
+    while i < events.len() {
+        let is_high_surrogate = matches!(
+            events.get(i),
+            Some(Ev::Unicode {
+                unit: 0xD800..=0xDBFF,
+                ..
+            })
+        );
+        let step = if is_high_surrogate && i + 4 <= events.len() {
+            4
+        } else {
+            2
+        };
+        let Some(chunk) = events.get(i..(i + step).min(events.len())) else {
+            break;
+        };
+        let progress = |mut err: ProtoError| {
+            err.typed = Some(*sent);
+            err
+        };
+        check().map_err(progress)?;
+        if now() >= deadline {
+            // JB-149: report the overall typing budget expiry accurately rather than as focus_unknown.
+            return Err(progress(ProtoError::new(
+                ErrorCode::Internal,
+                "typing exceeded its time budget before all characters were sent",
+            )));
+        }
+        emit(chunk).map_err(progress)?;
+        *sent += 1;
+        let key = matches!(chunk.first(), Some(Ev::Key { .. }));
+        pause(if key { KEY_GAP } else { CHAR_GAP });
+        i += step;
+    }
+    Ok(())
+}
+
 /// `input.type`.
 pub fn type_text(req: &Request) -> Result<Value, ProtoError> {
     let expect = parse_expect(req)?;
@@ -74,33 +131,15 @@ pub fn type_text(req: &Request) -> Result<Value, ProtoError> {
     let mut sent = 0;
     for batch in text_batches(text) {
         let events = text_events(batch, enter, tab);
-        // Each pair is one key's down and up (a character outside the basic plane is two pairs).
-        for pair in events.chunks(2) {
-            let progress = |mut err: ProtoError| {
-                err.typed = Some(sent);
-                err
-            };
-            check_keyboard(gate(), &screen, &expect).map_err(progress)?;
-            if Instant::now() >= deadline {
-                return Err(progress(ProtoError::refused(
-                    "focus_unknown",
-                    "Windows took too long to say whether the focused field is a password field",
-                )));
-            }
-            send(pair).map_err(progress)?;
-            // Count a supplementary character only once its low surrogate has gone.
-            if !matches!(
-                pair.first(),
-                Some(Ev::Unicode {
-                    unit: 0xD800..=0xDBFF,
-                    ..
-                })
-            ) {
-                sent += 1;
-            }
-            let key = matches!(pair.first(), Some(Ev::Key { .. }));
-            std::thread::sleep(if key { KEY_GAP } else { CHAR_GAP });
-        }
+        send_text_events(
+            &events,
+            deadline,
+            &mut sent,
+            || check_keyboard(gate(), &screen, &expect),
+            Instant::now,
+            send,
+            std::thread::sleep,
+        )?;
     }
     Ok(json!({"typed": typed}))
 }
@@ -191,5 +230,74 @@ mod tests {
                 down: true
             }
         );
+    }
+
+    #[test]
+    fn jb140_surrogate_pair_is_sent_as_one_four_event_chunk_and_counted_once() {
+        let enter = KeyCode {
+            scan: 0x1C,
+            extended: false,
+        };
+        let tab = KeyCode {
+            scan: 0x0F,
+            extended: false,
+        };
+        let evs = text_events("a😀b", enter, tab);
+        let mut chunks: Vec<usize> = Vec::new();
+        let mut sent = 0;
+        let base = Instant::now();
+        let deadline = base + Duration::from_secs(10);
+        send_text_events(
+            &evs,
+            deadline,
+            &mut sent,
+            || Ok(()),
+            || base,
+            |chunk| {
+                chunks.push(chunk.len());
+                Ok(())
+            },
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(chunks, vec![2, 4, 2]);
+        assert_eq!(sent, 3);
+    }
+
+    #[test]
+    fn jb149_expired_budget_returns_internal_error_with_sent_count() {
+        let enter = KeyCode {
+            scan: 0x1C,
+            extended: false,
+        };
+        let tab = KeyCode {
+            scan: 0x0F,
+            extended: false,
+        };
+        let evs = text_events("abc", enter, tab);
+        let base = Instant::now();
+        let deadline = base + Duration::from_millis(10);
+        let mut ticks = 0usize;
+        let mut sent = 0;
+        let err = send_text_events(
+            &evs,
+            deadline,
+            &mut sent,
+            || Ok(()),
+            || {
+                ticks += 1;
+                if ticks >= 2 {
+                    deadline
+                } else {
+                    base
+                }
+            },
+            |_| Ok(()),
+            |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Internal);
+        assert!(err.message.contains("time budget"));
+        assert_eq!(err.typed, Some(1));
     }
 }

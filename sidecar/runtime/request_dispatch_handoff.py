@@ -111,10 +111,9 @@ def _error_result(
 
 
 def _history_messages(params: dict[str, Any]) -> list[dict[str, Any]]:
-    raw = params.get("messages")
-    if not isinstance(raw, list):
-        return []
-    return [entry for entry in raw if isinstance(entry, dict)]
+    from sidecar.runtime.chat_message_validation import validate_auxiliary_messages
+
+    return validate_auxiliary_messages(params.get("messages"), method=HANDOFF_GENERATE_NOTE_METHOD)
 
 
 def _focus_project(params: dict[str, Any]) -> tuple[bool, str | None]:
@@ -188,7 +187,13 @@ def process_handoff_method(  # noqa: PLR0913 -- uniform dispatch hook contract
 
 
 def _process_handoff_request(context: _HandoffRequestContext) -> ProcessOutcome:
-    messages = _history_messages(context.params)
+    try:
+        messages = _history_messages(context.params)
+    except ValueError as error:
+        return _outcome(
+            context.initialized,
+            error_response(context.message_id, code=INVALID_PARAMS_CODE, message=str(error)),
+        )
     if not messages:
         return _error_result(context, "no_history")
 

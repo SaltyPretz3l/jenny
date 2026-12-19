@@ -231,10 +231,18 @@ function createTeamCommands({
       }
       return renamed.ok ? { ok: true } : renamed;
     },
-    // Row 170: the caller's own display name and the label of the device this request came from.
-    'team.member.profile': async ({ params, actor }) => {
-      const changed = await store.changeProfile({ actorMemberId: actor.member_id, actorDeviceId: actor.device_id,
-        displayName: params.display_name, label: params.label });
+    // Row 170 + Team member sprites: the caller's own display name, device label, and/or chat avatar icon/color.
+    'team.member.profile': async ({ params, actor, publish }) => {
+      const changed = await store.changeProfile({
+        actorMemberId: actor.member_id, actorDeviceId: actor.device_id,
+        displayName: params.display_name, label: params.label,
+        avatarIcon: params.avatar_icon, avatarColor: params.avatar_color,
+      });
+      if (changed.ok && changed.profileChanged === true && changed.profile && typeof publish === 'function') {
+        try {
+          publish('team_member_profile', changed.profile, { audience: new Set(directory.activeMemberIds()), ephemeral: true });
+        } catch (_error) { log('WARN', 'team_command.profile_announce_failed', {}); }
+      }
       return changed.ok ? { ok: true } : changed;
     },
     // Slice 4e: the team model (null is Automatic), stored beside the team's name; the GPU list carries it.

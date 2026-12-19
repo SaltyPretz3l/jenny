@@ -188,7 +188,7 @@ test('once_at due reminder fires exactly once across three ticks and persists la
   assert.deepEqual(harness.notifications[0].options, {
     title: 'Stretch',
     body: 'Stand up and stretch.',
-    silent: false,
+    silent: true,
   });
   assert.equal(harness.upserts.length, 1);
   assert.equal(harness.upserts[0].lastFiredAt, new Date(nowMs).toISOString());
@@ -375,7 +375,7 @@ test('first start tick groups past once_at reminders and marks each missed', () 
   assert.deepEqual(harness.notifications[0].options, {
     title: '2 reminders were due while Jenny was closed',
     body: 'First\nSecond',
-    silent: false,
+    silent: true,
   });
   assert.equal(harness.upserts.length, 2);
   assert.equal(harness.bridgeEvents.length, 2);

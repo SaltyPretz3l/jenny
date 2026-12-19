@@ -10,12 +10,10 @@ const {
   DEMO_SCENES,
   STEP_TYPES,
   RECORDING,
-  PRESENTATION_DEFAULTS,
   TARGET_SECONDS_MIN,
   TARGET_SECONDS_MAX,
   replayScriptPath,
   assertScenesValid,
-  assertPresentationDefaultsValid,
 } = require('../scripts/demo/demo-scenes');
 const { hasDateTokens } = require('../scripts/demo/demo-dates');
 
@@ -28,16 +26,11 @@ test('the shipped demo scene table is valid and complete', () => {
   assert.strictEqual(new Set(DEMO_SCENES.map((scene) => scene.id)).size, DEMO_SCENES.length);
 });
 
-test('recording geometry and presentation defaults are the ones the docs describe', () => {
-  assert.strictEqual(RECORDING.deviceScaleFactor, 1.75);
-  assert.strictEqual(RECORDING.captureWidth, 1280);
+test('recording geometry is the ones the docs describe', () => {
+  assert.strictEqual(RECORDING.deviceScaleFactor, 1.35);
+  assert.strictEqual(RECORDING.captureWidth, 1600);
   assert.strictEqual(RECORDING.maximized, true);
-  assert.strictEqual(assertPresentationDefaultsValid(PRESENTATION_DEFAULTS), true);
-  assert.match(PRESENTATION_DEFAULTS.modelLabel, /^qwen4 /);
-  assert.throws(
-    () => assertPresentationDefaultsValid({ ...PRESENTATION_DEFAULTS, telemetry: { ...PRESENTATION_DEFAULTS.telemetry, gpu: 140 } }),
-    /<= 100/
-  );
+
 });
 
 test('every scene starts a fresh chat before recording (the seeded profile boots into its last chat)', () => {

@@ -38,6 +38,7 @@ const { removeTreeSync } = require('../fs-remove-no-follow');
 const { readJson, writeJson } = require('../host/durable-json');
 const { deriveTeamId, isId, isPublicKey } = require('../../server/team/ids');
 const { hasExactKeys, isCleanText, isPlainObject } = require('../../server/team/member-schema');
+const { isAvatarColor, isAvatarIcon } = require('../../shared/team-avatar-constants');
 const { isAddressHint, isHostNameValue } = require('../../server/team/invites');
 const { MAX_ADDRESSES, isSocketAddress } = require('../../server/team/transport/control-channel');
 const { isCanonicalRelayUrl } = require('../../server/team/transport/relay-url');
@@ -54,6 +55,9 @@ const RECORD_VERSIONS = Object.freeze([1, 2, 3]);
 const FILE_VERSIONS = Object.freeze([CLIENT_SCHEMA_VERSION, INTERNET_SCHEMA_VERSION]);
 const INTERNET_FIELDS = Object.freeze(['host_name', 'relay_url']);
 const LABEL = 'label';
+const AVATAR_ICON = 'avatar_icon';
+const AVATAR_COLOR = 'avatar_color';
+const OPTIONAL_MEMBERSHIP_FIELDS = Object.freeze([LABEL, AVATAR_ICON, AVATAR_COLOR]);
 const CLIENT_FIELDS = Object.freeze(['schema_version', 'team_id', 'host_public_key', 'address_hints',
   'last_addresses', 'member_id', 'device_id', 'display_name', 'joined_at', 'state_seen']);
 const CHAT_FIELDS = Object.freeze(['drafts', 'outbox']);
@@ -104,15 +108,29 @@ function isInternetPart(value) {
     && (value.relay_url === null || isCanonicalRelayUrl(value.relay_url));
 }
 
-/** True when `record` is a complete membership record (schema 1 or 2, or 3 with its two fields), a valid `label` or none. */
+/** True when `record` is a complete membership record (schema 1 or 2, or 3 with its two fields), optional valid `label` / avatar fields. */
 function isValidRecord(value) {
-  // An own `label` that is undefined is absent: JSON never writes it.
-  const { label: _unset, ...rest } = value || {};
-  const record = isPlainObject(value) && Object.hasOwn(value, LABEL) && value.label === undefined ? rest : value;
-  if (!isPlainObject(record) || !RECORD_VERSIONS.includes(record.schema_version) || !isMembership(record)) return false;
-  const labelled = Object.hasOwn(record, LABEL);
-  if (labelled && !isCleanText(record.label)) return false;
-  const fields = labelled ? [...CLIENT_FIELDS, LABEL] : CLIENT_FIELDS;
+  if (!isPlainObject(value)) return false;
+  // Own optional fields that are undefined are absent: JSON never writes them.
+  const record = { ...value };
+  for (const key of OPTIONAL_MEMBERSHIP_FIELDS) {
+    if (Object.hasOwn(record, key) && record[key] === undefined) delete record[key];
+  }
+  if (!RECORD_VERSIONS.includes(record.schema_version) || !isMembership(record)) return false;
+  const present = [];
+  if (Object.hasOwn(record, LABEL)) {
+    if (!isCleanText(record.label)) return false;
+    present.push(LABEL);
+  }
+  if (Object.hasOwn(record, AVATAR_ICON)) {
+    if (!isAvatarIcon(record.avatar_icon)) return false;
+    present.push(AVATAR_ICON);
+  }
+  if (Object.hasOwn(record, AVATAR_COLOR)) {
+    if (!isAvatarColor(record.avatar_color)) return false;
+    present.push(AVATAR_COLOR);
+  }
+  const fields = [...CLIENT_FIELDS, ...present];
   if (record.schema_version !== INTERNET_SCHEMA_VERSION) return hasExactKeys(record, fields);
   return hasExactKeys(record, [...fields, ...INTERNET_FIELDS]) && isInternetPart(record);
 }
@@ -133,6 +151,8 @@ function membershipOf(value) {
   const record = {};
   for (const field of CLIENT_FIELDS) record[field] = value[field];
   if (isCleanText(value.label)) record.label = value.label;
+  if (typeof value.avatar_icon === 'string' && isAvatarIcon(value.avatar_icon)) record.avatar_icon = value.avatar_icon;
+  if (typeof value.avatar_color === 'string' && isAvatarColor(value.avatar_color)) record.avatar_color = value.avatar_color;
   return withRoute(record, value);
 }
 
@@ -167,7 +187,7 @@ function chatPartOf(value) {
 function isMembershipPart(value, teamId) {
   const keys = Object.keys(value);
   const internet = value.schema_version === INTERNET_SCHEMA_VERSION;
-  return keys.every((key) => CLIENT_FIELDS.includes(key) || CHAT_FIELDS.includes(key) || key === LABEL
+  return keys.every((key) => CLIENT_FIELDS.includes(key) || CHAT_FIELDS.includes(key) || OPTIONAL_MEMBERSHIP_FIELDS.includes(key)
     || (internet && INTERNET_FIELDS.includes(key)))
     && CLIENT_FIELDS.every((key) => Object.hasOwn(value, key)) && (!internet || isInternetPart(value))
     && isMembership(value) && value.team_id === teamId && membershipBytes(value) <= MEMBERSHIP_MAX_BYTES;

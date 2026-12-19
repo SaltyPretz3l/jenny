@@ -349,3 +349,17 @@ test('changes are pushed with the chat id and no URL in the logs', async () => {
   assert.equal(pushes.at(-1).payload.busy, false);
   assert.doesNotMatch(JSON.stringify(harness.logs), /example\.com/);
 });
+
+test('JB-192: handBack exits HTML fullscreen and restores window state', async () => {
+  const harness = createBrowserUseHarness();
+  const view = await openPage(harness);
+  harness.service.show('chat-a', { x: 100, y: 40, width: 640, height: 480 });
+  harness.service.takeOver('chat-a');
+  harness.electron.window.fullScreen = true;
+  view.webContents.emit('enter-html-full-screen');
+  assert.deepEqual(view.bounds, { x: 0, y: 0, width: 1600, height: 900 });
+  const result = harness.service.handBack('chat-a');
+  assert.equal(result.ok, true);
+  assert.equal(harness.electron.window.fullScreen, false, 'handBack must exit window fullscreen');
+  assert.deepEqual(view.bounds, { x: 100, y: 40, width: 640, height: 480 });
+});

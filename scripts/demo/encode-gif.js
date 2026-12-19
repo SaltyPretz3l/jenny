@@ -13,7 +13,7 @@ const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const DEFAULT_ENCODE = Object.freeze({ fps: 15, width: 1280, maxColors: 192, sizeBudgetBytes: 6 * 1024 * 1024 });
+const DEFAULT_ENCODE = Object.freeze({ fps: 15, width: 1600, maxColors: 192, sizeBudgetBytes: 6 * 1024 * 1024 });
 const LADDER = Object.freeze([
   { fps: 12 },
   { fps: 10 },

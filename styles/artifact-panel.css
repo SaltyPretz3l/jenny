@@ -636,7 +636,7 @@ button.artifact-panel-title:focus-visible { background: var(--rail-hover-bg); }
   flex-shrink: 0;
 }
 
-.artifact-file-preview-line { color: var(--accent); font-variant-numeric: tabular-nums; }
+.artifact-file-preview-line { color: var(--text-link); font-variant-numeric: tabular-nums; }
 .artifact-file-preview-line + .artifact-file-preview-kind::before { content: '·' / ''; margin-inline-end: var(--space-2); color: var(--text-muted); }
 .artifact-file-preview-views { flex-shrink: 0; }
 
@@ -723,7 +723,7 @@ button.artifact-panel-title:focus-visible { background: var(--rail-hover-bg); }
 }
 
 .artifact-file-preview-row.is-cited .artifact-file-preview-gutter {
-  color: var(--accent);
+  color: var(--text-link);
   font-weight: 600;
 }
 

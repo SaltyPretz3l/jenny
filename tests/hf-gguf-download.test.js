@@ -260,8 +260,16 @@ test('IPC handlers: the four channels, payload clean-up, authorization and throw
     },
     authorization: { authorize: (event) => event?.trusted === true },
   });
-  assert.deepEqual([...handlers.keys()].sort(), ['llama-server:cancel-hf-gguf-download', 'llama-server:hf-gguf-download-status',
-    'llama-server:list-hf-gguf-repo', 'llama-server:start-hf-gguf-download']);
+  assert.deepEqual([...handlers.keys()].sort(), [
+    'llama-server:cancel-hf-gguf-download',
+    'llama-server:choose-download-destination',
+    'llama-server:get-download-destination',
+    'llama-server:hf-gguf-download-status',
+    'llama-server:list-hf-gguf-repo',
+    'llama-server:scan-external-model-locations',
+    'llama-server:set-download-destination',
+    'llama-server:start-hf-gguf-download',
+  ]);
   const call = (channel, payload) => handlers.get(channel)({ trusted: true }, payload);
   assert.equal((await handlers.get('llama-server:list-hf-gguf-repo')({ trusted: false }, { repo: REPO })).ok, false);
   assert.deepEqual(await call('llama-server:list-hf-gguf-repo', { repo: `hf.co/${REPO}`, extra: 1 }), { ok: true, repo: REPO });
@@ -297,7 +305,7 @@ test('production wiring saves the finished model as the entry "Add GGUF file" wr
     userDataPath, repoRoot: userDataPath, shellConfigService, authorization: { authorize: () => true },
     registerShutdownTask: (task) => tasks.push(task),
   });
-  assert.equal(handlers.size, 4);
+  assert.equal(handlers.size, 8);
   assert.equal(tasks.length, 1);
   mode = 'local_only';
   assert.deepEqual(await handlers.get('llama-server:list-hf-gguf-repo')({}, { repo: REPO }), { ok: false, reason: 'local_only' });

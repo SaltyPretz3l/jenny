@@ -181,10 +181,22 @@ def apply_run_mode_update(
     handle = lookup(session_id)
     if handle is None:
         return
+    # JB-207: ignore stale updates carrying a mismatched request_id.
+    request_id = _non_empty_str(params.get("request_id"))
+    if request_id and getattr(handle, "request_id", None) != request_id:
+        return
+    # JB-207: preserve paused_unattended on prompt-mode updates with unrelated reasons;
+    # set True on unattended_idle, and clear only when resuming auto_run.
+    if reason == "unattended_idle":
+        paused_unattended: bool | None = True
+    elif approval_mode == "auto_run":
+        paused_unattended = False
+    else:
+        paused_unattended = None
     handle.live_run_mode.update(
         approval_mode=approval_mode,
         read_only=read_only,
-        paused_unattended=reason == "unattended_idle",
+        paused_unattended=paused_unattended,
     )
 
 

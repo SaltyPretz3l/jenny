@@ -1,8 +1,10 @@
 'use strict';
 
+const path = require('node:path');
 const { SessionExecutionAuthority } = require('../backend/session-execution-authority');
 const { externalMcpExecutionDescriptor } = require('../backend/execution-tool-descriptors');
 const { ProjectApplicationService } = require('./project-application-service');
+const { GeneralScratchService } = require('./general-scratch-service');
 const { GENERAL_PROJECT_ID } = require('./project-schema');
 const { RuntimeApplicationService } = require('../session-runtime/application-service');
 const { ensureWorkspaceProject } = require('./workspace-project-provisioner');
@@ -33,11 +35,32 @@ function initializeSessionExecutionAuthority(service) {
   const knowledgeService = service.knowledgeService || {
     getSidecarConfig: () => ({ tools_knowledge_enabled: false, knowledge_roots: [] }),
   };
+  const scratchUserDataPath = String(service.options?.userDataPath || service.configService?.userDataPath || '').trim();
+  service.generalScratchService = (service.hostMode === 'server' || !scratchUserDataPath || !path.isAbsolute(scratchUserDataPath))
+    ? null
+    : new GeneralScratchService({
+      userDataPath: scratchUserDataPath,
+      getSession: (sessionId) => (
+        typeof service.sessionStore.getSessionSummary === 'function'
+          ? service.sessionStore.getSessionSummary(sessionId)
+          : service.sessionStore.getSession(sessionId)
+      ),
+      projectService: service.projectService,
+      assignSessionToProject: (sessionId, projectId) => (
+        service.projectApplicationService?.assignSessionProject?.({
+          session_id: sessionId,
+          project_id: projectId,
+        }) || { ok: false, reason: 'project_service_unavailable' }
+      ),
+      isSessionIdle: (sessionId) => !isSessionBusy(service, sessionId),
+      logger: (level, event, details) => service._emitServiceLog?.(level, event, details),
+    });
   service.sessionExecutionAuthority = new SessionExecutionAuthority({
     projectAuthority: service.projectAuthority,
     permissionStore,
     knowledgeService,
     skillsService: service.skillsService,
+    generalScratchService: service.generalScratchService,
     resolveProjectWorkspaceServices: service.resolveProjectWorkspaceServices,
     // Row 102: live read of the host flag; the same key reaches the sidecar as feature_flags.read_only_commands.
     isReadOnlyCommandsEnabled: () => service.featureFlags?.read_only_commands !== false,
@@ -69,6 +92,7 @@ function initializeSessionExecutionAuthority(service) {
     projectService: service.projectService, projectStore: service.projectStore,
     projectAuthority: service.projectAuthority, sessionStore: service.sessionStore,
     permissionStore,
+    generalScratchService: service.generalScratchService,
     isSessionBusy: sessionId => isSessionBusy(service, sessionId),
     resolveWorkspaceProject: () => service.ensureWorkspaceProject(
       getConfiguredToolsWorkspaceRoot(service), 'session_adopt_workspace'

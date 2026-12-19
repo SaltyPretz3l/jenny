@@ -137,8 +137,87 @@
     };
   }
 
+  function firstRunGlyphHtml(tone, jt) {
+    var marks = {
+      success: { mark: '\u2713', label: jt('setup.firstRun.glyphReady', 'Ready') },
+      pending: { mark: '\u2022', label: jt('setup.firstRun.glyphToDo', 'To do') },
+      muted: { mark: '\u2013', label: jt('setup.firstRun.glyphNotChosen', 'Not chosen') },
+      warning: { mark: '!', label: jt('setup.firstRun.glyphAttention', 'Needs attention') },
+    };
+    var meta = marks[tone] || marks.pending;
+    return '<span class="setup-hub-glyph setup-hub-glyph--' + tone + '" aria-label="' + escapeHtml(meta.label) + '">'
+      + escapeHtml(meta.mark) + '</span>';
+  }
+
+  function firstRunPointsHtml(jt) {
+    var points = [
+      [jt('setup.firstRun.point1Title', 'It runs on this computer.'), jt('setup.firstRun.point1Body', 'Models and chats stay on your machine unless you add a cloud provider. No account is needed.')],
+      [jt('setup.firstRun.point2Title', 'You choose what Jenny can access.'), jt('setup.firstRun.point2Body', 'Auto mode lets tools run without asking each time; you can pause it whenever you like.')],
+      [jt('setup.firstRun.point3Title', 'Not every change can be undone.'), jt('setup.firstRun.point3Body', 'Revert and backups help, but full access can still cause harm. Keep an eye on small models.')],
+    ];
+    return '<ul class="first-run-points">' + points.map(function (point) {
+      return '<li>' + firstRunGlyphHtml('success', jt) + '<span><strong>' + escapeHtml(point[0]) + '</strong> ' + escapeHtml(point[1]) + '</span></li>';
+    }).join('') + '</ul>';
+  }
+
+  function firstRunMemoryDisclosureHtml({ jt, memoryEnabled, hasReview, actionButton }) {
+    var renderBtn = typeof actionButton === 'function' ? actionButton : (actionButton && typeof actionButton.render === 'function' ? actionButton.render : null);
+    var reviewBtn = hasReview && renderBtn
+      ? ' ' + renderBtn({ id: 'reviewMemory', label: jt('setup.firstRun.reviewMemory', 'Review memory'), variant: 'ghost', size: 'sm', dataset: { action: 'reviewMemory' } })
+      : '';
+    var radioGroup = resolveDependency('inventoryRadioGroup', '../../inventory/radio-group');
+    var checkboxHtml = radioGroup && typeof radioGroup.choiceInput === 'function'
+      ? radioGroup.choiceInput({
+        type: 'checkbox', id: 'firstRunMemoryToggle', checked: memoryEnabled, dataset: { action: 'toggleMemory' },
+      })
+      : '';
+    return '<div class="first-run-memory-disclosure" data-first-run-memory>'
+      + '<label class="first-run-memory-label">' + checkboxHtml + ' '
+      + escapeHtml(jt('setup.firstRun.memoryToggle', 'Remember helpful local notes across chats (stored only on this PC)'))
+      + '</label>' + reviewBtn + '</div>';
+  }
+
+  function resolveInitialMemoryEnabled(d) {
+    if (typeof d.initialMemoryEnabled === 'boolean') return d.initialMemoryEnabled;
+    if (d.shellState && d.shellState.features && d.shellState.features.memory) {
+      return d.shellState.features.memory.takeNotes !== false;
+    }
+    return true;
+  }
+
+  function firstRunEngineProblemHtml(variant, jt, actionButton) {
+    var second = variant === 'reopened'
+      ? { id: 'engineDiagnostics', label: jt('setup.firstRun.engineDiagnostics', 'Open Diagnostics') }
+      : { id: 'engineCopy', label: jt('setup.firstRun.engineCopy', 'Copy details') };
+    return '<div class="first-run-engine-problem"><p class="first-run-problem" role="alert">'
+      + escapeHtml(jt('setup.firstRun.engineProblem', 'Jenny\'s engine did not start, so she cannot look for models yet.')) + '</p>'
+      + '<div class="first-run-actions">'
+      + actionButton({ id: 'engineRetry', label: jt('setup.firstRun.engineRetry', 'Try again'), variant: 'primary', size: 'sm' })
+      + actionButton({ id: second.id, label: second.label, variant: 'ghost', size: 'sm' })
+      + '</div></div>';
+  }
+
+  async function persistFirstRunMemoryPreference(d, memoryEnabled) {
+    var featuresBridge = (d.jennyShell && d.jennyShell.features) || (d.windowRef && d.windowRef.jennyShell && d.windowRef.jennyShell.features);
+    if (typeof d.saveMemoryPreference === 'function') {
+      var saveRes = await d.saveMemoryPreference(memoryEnabled);
+      if (saveRes && saveRes.ok === false) throw new Error(saveRes.message || 'Could not save memory preference.');
+      return;
+    }
+    if (!memoryEnabled && featuresBridge && typeof featuresBridge.updateSettings === 'function') {
+      var memRes = await featuresBridge.updateSettings({ memory: { takeNotes: false, useInChats: false } });
+      if (memRes && memRes.ok === false) throw new Error(memRes.message || 'Could not save memory preference.');
+    }
+  }
+
   return {
     escapeHtml: escapeHtml,
+    firstRunGlyphHtml: firstRunGlyphHtml,
+    firstRunPointsHtml: firstRunPointsHtml,
+    firstRunMemoryDisclosureHtml: firstRunMemoryDisclosureHtml,
+    firstRunEngineProblemHtml: firstRunEngineProblemHtml,
+    resolveInitialMemoryEnabled: resolveInitialMemoryEnabled,
+    persistFirstRunMemoryPreference: persistFirstRunMemoryPreference,
     resolveDependency: resolveDependency,
     renderStepModalHtml: renderStepModalHtml,
     bindActionDelegation: bindActionDelegation,

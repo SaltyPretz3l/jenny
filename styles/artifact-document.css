@@ -286,7 +286,7 @@
 }
 
 .artifact-document-page a {
-  color: var(--accent);
+  color: var(--text-link);
   text-underline-offset: 0.18em;
 }
 

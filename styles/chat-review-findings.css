@@ -108,7 +108,7 @@
 }
 
 .review-finding-loc:hover {
-  color: var(--accent);
+  color: var(--text-link);
   text-decoration: underline;
 }
 

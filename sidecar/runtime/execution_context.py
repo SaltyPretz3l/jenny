@@ -32,9 +32,10 @@ _FIELDS = frozenset(
         "tool_policy_snapshot",
         "knowledge_roots",
         "skills_config",
+        "general_scratch_root",
     }
 )
-_REQUIRED_FIELDS = _FIELDS - {"skills_config"}
+_REQUIRED_FIELDS = _FIELDS - {"skills_config", "general_scratch_root"}
 _SKILLS_FIELDS = frozenset(
     {
         "skills_bundled_root", "skills_user_root", "skills_project_root",
@@ -177,6 +178,7 @@ class ExecutionContext:
     tool_policy_snapshot: ToolPolicySnapshot
     knowledge_roots: tuple[str, ...]
     skills_config: SkillsExecutionConfig | None = None
+    general_scratch_root: str | None = None
 
     @property
     def workspace_root_present(self) -> bool:
@@ -197,6 +199,8 @@ class ExecutionContext:
         }
         if self.skills_config is not None:
             payload["skills_config"] = self.skills_config.to_wire()
+        if self.general_scratch_root is not None:
+            payload["general_scratch_root"] = self.general_scratch_root
         return payload
 
 
@@ -260,6 +264,13 @@ def execution_context_from_params(params: Any) -> ExecutionContext | None:  # no
     if len(set(roots)) != len(roots):
         raise ValueError("chat.send params.execution_context.knowledge_roots contains duplicates")
     skills = _skills_config(value.get("skills_config"))
+    general_scratch_root = _absolute_path(
+        value.get("general_scratch_root"), "general_scratch_root", nullable=True
+    )
+    if root_path is not None and general_scratch_root is not None:
+        raise ValueError(
+            "chat.send params.execution_context cannot carry both root_path and general_scratch_root"
+        )
     if root_path is None and (
         roots
         or (
@@ -282,6 +293,7 @@ def execution_context_from_params(params: Any) -> ExecutionContext | None:  # no
         tool_policy_snapshot=snapshot,
         knowledge_roots=roots,
         skills_config=skills,
+        general_scratch_root=general_scratch_root,
     )
 
 
@@ -293,7 +305,7 @@ def request_execution_context(value: Any) -> ExecutionContext | None:
 def workspace_root_for_request(request_context: Any, config: Any) -> str | None:
     scoped = request_execution_context(request_context)
     if scoped is not None:
-        return scoped.root_path
+        return scoped.root_path or scoped.general_scratch_root
     return getattr(config, "tools_workspace_root", None) or getattr(
         config, "agent_workspace_root", None
     )

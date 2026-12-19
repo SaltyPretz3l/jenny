@@ -43,6 +43,7 @@ function rosterView(doc, { owner }) {
     members: members.map((member) => {
       const base = {
         member_id: member.member_id, display_name: member.display_name, role: member.role, state: member.state,
+        avatar_icon: member.avatar_icon ?? null, avatar_color: member.avatar_color ?? null,
       };
       if (!owner) return base;
       return {

@@ -326,7 +326,7 @@
     function readTo(rootId) { const c = counts.of(rootId); return Boolean(marks && c && marks.read(rootId, c.reply_count)); }
     function ensurePanel() {
       if (panel || !Thread) return panel;
-      panel = Thread.createThreadPanel({ host: pane('thread'), doc, call: t.call, counts, me: t.me, mayWrite: t.mayWrite, online: t.online, nameOf: t.nameOf, roleOf: t.roleOf,
+      panel = Thread.createThreadPanel({ host: pane('thread'), doc, call: t.call, counts, me: t.me, mayWrite: t.mayWrite, online: t.online, nameOf: t.nameOf, avatarOf: t.avatarOf, roleOf: t.roleOf,
         timeText: t.timeText, markdown: t.markdown, errorText: t.errorText, rootInfo, onShow: board ? null : showInChat, onBring: bring, people: t.people || undefined,
         marks: marks ? { seen: (id) => marks.seen(id, counts.of(id)), fresh: (id, summary) => marks.fresh(id, summary) } : undefined,
         onOpen: (id, kind) => keep({ tab: 'thread', root: { id, kind } }), onAfterDraw: () => { if (typeof o.onFindRefresh === 'function') o.onFindRefresh(true); },
@@ -563,6 +563,7 @@
 
     return {
       open, close, paint, action, act, key, threadLink, changed, pane, openThread, openChanges,
+      refreshThread: () => { panelSig = ''; if (panel && tab === 'thread') panel.refresh(); },
       // For rows, plans and approvals: a root's count, whether this member may start a thread, a foot's markup.
       sync: syncCounts,
       threadOf: (rootId) => { syncCounts(); return counts.of(rootId); },

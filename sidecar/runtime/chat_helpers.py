@@ -203,7 +203,7 @@ def extract_latest_user_content(messages: Any) -> str:
     for message in reversed(messages):
         if not isinstance(message, dict):
             continue
-        if message.get("role") != "user":
+        if str(message.get("role") or "").strip().lower() != "user":
             continue
         content = message.get("content")
         if isinstance(content, str) and content.strip():

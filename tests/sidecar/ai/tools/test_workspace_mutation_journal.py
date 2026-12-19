@@ -627,3 +627,45 @@ def test_packaged_sidecar_reads_the_bundled_journal_schema(tmp_path, monkeypatch
     monkeypatch.setattr(contract.sys, "_MEIPASS", str(tmp_path), raising=False)
 
     assert contract.load_journal_schema()["$comment"] == "bundled copy"
+
+
+def test_jb188_separate_workspace_guards_share_journal_lock_for_same_root(tmp_path: Path) -> None:
+    import threading
+    import time
+
+    from sidecar.ai.tools.workspace import WorkspaceGuard
+
+    root_a = (tmp_path / "root_a").resolve()
+    root_b = (tmp_path / "root_b").resolve()
+    root_a.mkdir()
+    root_b.mkdir()
+
+    guard_1 = WorkspaceGuard(str(root_a))
+    guard_2 = WorkspaceGuard(str(root_a))
+    guard_other = WorkspaceGuard(str(root_b))
+
+    assert guard_1._journal_lock is guard_2._journal_lock
+    assert guard_1._journal_lock is not guard_other._journal_lock
+
+    entered = threading.Event()
+    overlap = False
+    active = 0
+
+    def worker(guard: WorkspaceGuard) -> None:
+        nonlocal active, overlap
+        with guard._journal_lock:
+            active += 1
+            if active > 1:
+                overlap = True
+            entered.set()
+            time.sleep(0.05)
+            active -= 1
+
+    t1 = threading.Thread(target=worker, args=(guard_1,))
+    t2 = threading.Thread(target=worker, args=(guard_2,))
+    t1.start()
+    assert entered.wait(timeout=2.0)
+    t2.start()
+    t1.join(timeout=5.0)
+    t2.join(timeout=5.0)
+    assert overlap is False

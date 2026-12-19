@@ -144,14 +144,14 @@ test('flag on: dropped text, audio and an image come back in the input order', a
 
 test('flag on: eight accepted at most across both kinds, and the over-cap clip asset is deleted', async (t) => {
   const { handlers, attachmentAssetStore, file } = mediaFixture(t);
-  const texts = Array.from({ length: 7 }, (_, index) => file(`t${index}.txt`));
+  const texts = Array.from({ length: 19 }, (_, index) => file(`t${index}.txt`));
   const clips = [file('one.mp3'), file('two.mp3')];
   const result = await handlers['attachments.prepareDroppedPaths']({}, [...texts, ...clips]);
-  assert.equal(result.accepted.length, 8);
+  assert.equal(result.accepted.length, 20);
   assert.equal(result.rejected.length, 1);
   assert.match(result.rejected[0].reason, /Attachment limit reached/);
   assert.equal(result.rejected[0].displayName, 'two.mp3');
-  assert.deepEqual(attachmentAssetStore.listManagedAssetPaths({ minAgeMs: 0 }), [result.accepted[7].assetPath]);
+  assert.deepEqual(attachmentAssetStore.listManagedAssetPaths({ minAgeMs: 0 }), [result.accepted[19].assetPath]);
 });
 
 test('flag off: an mp3 is rejected by the sync path and the worker is never called', async (t) => {

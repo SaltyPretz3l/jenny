@@ -44,6 +44,7 @@ async function setupTeamDemo(page, {
   projectName = 'Ledger CLI',
   chatTitle = 'Currency parsing fix',
   seedMessage = 'Heads up: parseAmount drops leading $ signs on imported CSV rows.',
+  onlineTimeoutMs = 20_000,
 } = {}) {
   const result = await page.evaluate(async (opts) => {
     const team = window.jennyShell?.team;
@@ -55,17 +56,50 @@ async function setupTeamDemo(page, {
       label: opts.deviceLabel,
     });
     if (!deployed?.ok) return { ok: false, step: 'hostDeploy', result: deployed };
+    if (deployed?.owner?.state === 'failed') {
+      return { ok: false, step: 'hostDeploy.owner', result: deployed };
+    }
 
-    const status = await team.status();
-    const teamId = status?.teams?.[0]?.team_id || deployed?.team?.team_id || '';
-    if (!teamId) return { ok: false, step: 'status', result: status };
+    const waitOnline = async () => {
+      const deadline = Date.now() + (Number(opts.onlineTimeoutMs) || 20_000);
+      let lastStatus = null;
+      while (Date.now() < deadline) {
+        lastStatus = await team.status();
+        const rows = Array.isArray(lastStatus?.teams) ? lastStatus.teams : [];
+        const live = rows.find((row) => row && row.team_id && row.state === 'online' && row.member_state === 'active') || null;
+        if (live) return { live, status: lastStatus };
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      return { live: null, status: lastStatus };
+    };
+
+    let online = await waitOnline();
+    const teamId = online.live?.team_id || online.status?.teams?.[0]?.team_id || deployed?.owner?.team_id || deployed?.team?.team_id || '';
+    if (!online.live || !teamId) {
+      return { ok: false, step: 'waitOnline', deployed, status: online.status };
+    }
 
     await team.hostFileTools?.({ on: true }).catch(() => {});
+    // Enabling host file tools can briefly restart the local host; wait until
+    // the client manager is back online before creating the project.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    online = await waitOnline();
+    if (!online.live) {
+      return { ok: false, step: 'waitOnlineAfterFileTools', status: online.status };
+    }
     await team.shareSet?.({ team_id: teamId, on: true, confirmed: true }).catch(() => {});
 
-    const project = await team.projectCreate({ team_id: teamId, name: opts.projectName });
+    let project = null;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      project = await team.projectCreate({ team_id: teamId, name: opts.projectName });
+      if (project?.ok) break;
+      const reason = project?.error?.reason || '';
+      if (reason !== 'team_not_connected' && reason !== 'team_not_found') break;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await waitOnline();
+    }
     if (!project?.ok) return { ok: false, step: 'projectCreate', result: project };
-    const projectId = project.project?.project_id || project.project_id || '';
+    const projectId = project.project?.project_id || project.project?.id || project.project_id || '';
 
     const conv = await team.conversationCreate({
       team_id: teamId,
@@ -73,18 +107,26 @@ async function setupTeamDemo(page, {
       title: opts.chatTitle,
     });
     if (!conv?.ok) return { ok: false, step: 'conversationCreate', result: conv };
-    const sessionId = conv.conversation?.session_id || conv.session_id || '';
+    const sessionId = conv.session?.session_id || conv.session?.id || conv.conversation?.session_id || conv.session_id || '';
+    if (!sessionId) return { ok: false, step: 'conversationCreate.id', result: conv };
 
-    if (typeof team.conversationMessagePost === 'function' && sessionId) {
+    if (typeof team.conversationMessagePost === 'function' && opts.seedMessage) {
       await team.conversationMessagePost({
         team_id: teamId,
+        project_id: projectId,
         session_id: sessionId,
         text: opts.seedMessage,
       }).catch(() => {});
     }
 
+    const teamStore = window.rendererTeamStore?.getTeamStore?.();
+    if (teamStore) {
+      teamStore.wake?.();
+      await teamStore.refreshAll?.();
+    }
+
     return { ok: true, teamId, projectId, sessionId };
-  }, { teamName, displayName, deviceLabel, projectName, chatTitle, seedMessage });
+  }, { teamName, displayName, deviceLabel, projectName, chatTitle, seedMessage, onlineTimeoutMs });
 
   if (!result || result.ok !== true) {
     throw new Error(`setup-team failed: ${JSON.stringify(result || null)}`);

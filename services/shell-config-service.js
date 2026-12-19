@@ -73,6 +73,7 @@ const { compactionTuningMethods } = require('./shell-config-compaction-tuning');
 const { setupActionMethods } = require('./shell-config-setup-actions');
 const { settingsBlockMethods } = require('./shell-config-settings-blocks');
 const { localEngineActionMethods } = require('./shell-config-local-engine-actions');
+const { defaultsAdoptionMethods, detectSystem24HourClock, hasExistingProfileArtifacts } = require('./shell-config-defaults-adoption');
 const getAvailableFollowUpDeferPresets = (now = new Date(), scheduleOptions = {}) =>
   listAvailableFollowUpDeferPresets(now, FOLLOW_UP_DEFER_PRESETS, scheduleOptions);
 // Top-level chat UI scalars updateChatUiSettings owns: [key, normalize, changed reason].
@@ -163,7 +164,8 @@ class ShellConfigService extends EventEmitter {
         counts: workspaceIdeDropCounts,
       });
     }
-    this.state = this._normalizeState(initialRawState);
+    this.state = this._normalizeState(initialRawState, { isFreshProfile: this._freshInstall, systemUse24Hour: this._freshInstall ? detectSystem24HourClock() : null });
+    if (this._freshInstall) { try { this._persistState(this.state); } catch (_err) { /* read-only or unavailable profile dir */ } }
     const rootStatusOptions = workspaceRootStatusOptions && typeof workspaceRootStatusOptions === 'object'
       ? workspaceRootStatusOptions
       : {};
@@ -192,7 +194,8 @@ class ShellConfigService extends EventEmitter {
     const isObject = Boolean(result.value) && typeof result.value === 'object'
       && !Array.isArray(result.value);
     if (!result.corrupted && !result.unreadable && (result.missing || isObject)) {
-      this._freshInstall = !Object.keys(result.value).length;
+      const userDataDir = path.dirname(this.store.filePath);
+      this._freshInstall = result.missing === true && !hasExistingProfileArtifacts(userDataDir);
       return result.value;
     }
     const outcome = result.unreadable
@@ -222,9 +225,10 @@ class ShellConfigService extends EventEmitter {
     }
   }
 
-  _normalizeState(value) {
+  _normalizeState(value, extraOptions = {}) {
     return normalizeState(value, {
       validWorkspaceSessionIds: this._resolveValidWorkspaceSessionIds(),
+      ...extraOptions,
     });
   }
 
@@ -552,6 +556,7 @@ installPrototypeMethods(
   settingsBlockMethods,
   localEngineActionMethods,
   compactionTuningMethods,
+  defaultsAdoptionMethods,
 );
 
 module.exports = {

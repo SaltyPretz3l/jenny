@@ -6,7 +6,7 @@
  * the key order here is the bridge's key order.
  */
 
-const { invokeMethod } = require('./bridge-methods');
+const { invokeMethod, subscribeMethod } = require('./bridge-methods');
 
 module.exports = Object.freeze({
   // ollamaTray.* namespace: owner-triggered remediation for the Ollama
@@ -39,6 +39,11 @@ module.exports = Object.freeze({
   'llamaServer.startHfGgufDownload': invokeMethod('llama-server:start-hf-gguf-download'),
   'llamaServer.hfGgufDownloadStatus': invokeMethod('llama-server:hf-gguf-download-status'),
   'llamaServer.cancelHfGgufDownload': invokeMethod('llama-server:cancel-hf-gguf-download'),
+  'llamaServer.onHfGgufDownloadProgress': subscribeMethod('llama-server:hf-gguf-download-progress'),
+  'llamaServer.getDownloadDestination': invokeMethod('llama-server:get-download-destination'),
+  'llamaServer.setDownloadDestination': invokeMethod('llama-server:set-download-destination'),
+  'llamaServer.chooseDownloadDestination': invokeMethod('llama-server:choose-download-destination'),
+  'llamaServer.scanExternalModelLocations': invokeMethod('llama-server:scan-external-model-locations'),
   // Row 140: a model's MTP drafter and vision projector, downloaded beside it
   // only on request (services/gguf-companion-download.js owns every path). Step 5:
   // a model the catalog does not list is looked up in a Hugging Face repo the user names.

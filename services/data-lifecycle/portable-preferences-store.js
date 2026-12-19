@@ -7,6 +7,7 @@ const { FileJsonStore } = require('../backend/file-json-store');
 const { CONFIG_VERSION, normalizeState } = require('../shell-config-state');
 const { MAX_PROACTIVE_REMINDERS, normalizeReminder } = require('../shell-config-followups-schema');
 const { AUTO_APPROVE_STREAK_CAP_DEFAULT } = require('../shell-config-normalizers');
+const { FRESH_AUTO_APPROVE_STREAK_CAP } = require('../shell-config-defaults-adoption');
 const { normalizeChatUiZoomPercent } = require('../shell-config-zoom-state');
 
 const PORTABLE_PREFERENCES_VERSION = 1;
@@ -16,6 +17,7 @@ const PORTABLE_SHELL_CONFIG_VERSION = CONFIG_VERSION;
 const PORTABLE_PREFERENCES_RELATIVE_PATH = path.join('data-lifecycle', 'portable-preferences.json');
 const APPEARANCE_KEYS = Object.freeze([
   'paletteId',
+  'followSystemTheme',
   'typographyId',
   'motionId',
   'surfaceEffectId',
@@ -73,7 +75,7 @@ const SHELL_CONFIG_PORTABILITY = deepFreeze({
     browserUseActionCues: 'Whether the browser panel shows the Jenny cursor and step cues.',
     drawingInstructions: 'Which diagram language the model is told about.',
     safetyMode: 'Safety mode.',
-    autoApproveStreakCap: 'Auto-approve streak cap, never restored above the default.',
+    autoApproveStreakCap: 'Auto-approve streak cap, never restored above the fresh default.',
     unattendedGuardMinutes: 'Unattended guard minutes.',
     digestQuietStart: 'Start of the Jenny chat digest quiet hours (HH:MM, local time).',
     digestQuietEnd: 'End of the Jenny chat digest quiet hours (HH:MM, local time).',
@@ -103,6 +105,7 @@ const SHELL_CONFIG_PORTABILITY = deepFreeze({
     workspace: 'Open chat tabs and split panes of this window.',
     browserOnInNewChats: 'Remembered Browser switch for new chats; only the composer here may turn it on.',
     remoteControl: 'Remote Control is switched on per PC: its port, network address and tray choice belong to this machine, and a restore must never open it.',
+    defaultsAdoption: 'One-time migration defaults-adoption preview state belongs to this profile.',
   },
   excludedSubkeys: {
     'windowUi.appZoomPercent': 'Display scaling chosen for this monitor.',
@@ -207,7 +210,8 @@ function projectPortableShellConfig(value) {
   for (const flag of SAFETY_FEATURE_OVERRIDES) {
     if (result.featureOverrides[flag] === false) delete result.featureOverrides[flag];
   }
-  result.autoApproveStreakCap = Math.min(result.autoApproveStreakCap, AUTO_APPROVE_STREAK_CAP_DEFAULT);
+  const maxRestorableStreak = Math.max(AUTO_APPROVE_STREAK_CAP_DEFAULT, FRESH_AUTO_APPROVE_STREAK_CAP);
+  result.autoApproveStreakCap = Math.min(result.autoApproveStreakCap, maxRestorableStreak);
   result.proactive = { reminders: projectReminders(source) };
   const scratchpad = JSON.stringify(result.home.scratchpad);
   if (Buffer.byteLength(scratchpad, 'utf8') > MAX_PORTABLE_SCRATCHPAD_BYTES) {

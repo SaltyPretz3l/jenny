@@ -496,6 +496,16 @@ function admitTurnContextRows(service, {
   return { kinds, rebuild: Boolean(handoffRow || mail?.rows.length) || !sameWireKinds(kinds, previousKinds) };
 }
 
+function resolveTurnAttachmentBudget(service, sessionSummary) {
+  const contextWindowTokens = Number(service?.currentStatus?.effective_context_length)
+    || Number(sessionSummary?.context_usage?.context_window)
+    || 0;
+  // Use a conservative window until the engine reports one. Folded history
+  // and the current prompt are charged separately by buildPreparedMessages.
+  const window = Number.isFinite(contextWindowTokens) && contextWindowTokens > 0 ? contextWindowTokens : 8192;
+  return { contextWindowTokens: window, instructionsTokens: 1500, toolsTokens: Math.max(1024, Math.ceil(window / 8)) };
+}
+
 // Canonical history -> provider messages for one managed turn. Runs again after context rows
 // are published (they sit just before the user anchor) or after the sidecar's negotiated
 // context kinds change; a checkpoint resume reuses its captured history and only loses
@@ -523,6 +533,7 @@ function deriveManagedTurnHistory(service, {
       || (message.kind === 'session_handoff' ? kinds.sessionHandoff : kinds.sessionMessages))
     : buildPreparedMessages(preparedHistoryMessages, prompt, {
       attachments: textAttachments, skillInvocation, imagePromptPin, historyScopeFallback: narrowedHistory, ...kinds,
+      attachmentBudget: resolveTurnAttachmentBudget(service, sessionSummary),
       // Row 223: on a team host every earlier message carries its speaker (team-speakers.js).
       speakers: teamSpeakersFor(service, sessionSummary?.project_id),
     });
@@ -555,6 +566,7 @@ module.exports = {
   normalizeDebugOptions,
   recordProviderDiagnosticPhases,
   resolveChatStreamCeilings,
+  resolveTurnAttachmentBudget,
   summarizePromptMessages,
   wireContextKinds,
 };

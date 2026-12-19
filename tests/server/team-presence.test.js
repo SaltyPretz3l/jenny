@@ -144,7 +144,7 @@ test('through the host: streams drive presence, the overview lists members, noth
   assert.deepEqual(Object.keys(byId).sort(),
     [seeded.owner.member_id, seeded.member.member_id, seeded.readOnly.member_id].sort(), 'active members only');
   assert.deepEqual(Object.keys(byId[seeded.owner.member_id]).sort(),
-    ['display_name', 'last_seen_at', 'member_id', 'role', 'state']);
+    ['avatar_color', 'avatar_icon', 'display_name', 'last_seen_at', 'member_id', 'role', 'state']);
   assert.equal(byId[seeded.owner.member_id].display_name, 'Olive Owner');
   assert.equal(byId[seeded.owner.member_id].role, 'owner');
   assert.equal(byId[seeded.member.member_id].state, 'online');

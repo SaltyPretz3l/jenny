@@ -12,7 +12,7 @@ const {
 const FULL_DEFAULTS = {
   enabled: true,
   onlyWhenUnfocused: true,
-  sound: true,
+  sound: false,
   replyPreview: false,
   categories: {
     replies: true,

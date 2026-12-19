@@ -3,8 +3,8 @@
 :root {
   --composer-holo-opacity-idle: 0.36;
   --composer-holo-opacity-hover: 0.38;
-  --composer-holo-opacity-active: 0.62;
-  --composer-holo-opacity-streaming: 0.54;
+  --composer-holo-opacity-active: 0.56;
+  --composer-holo-opacity-streaming: 0.48;
   --composer-holo-border-width-idle: 2.4px;
   --composer-holo-border-width-active: 3.4px;
   --composer-holo-filter-idle: saturate(1.5) brightness(1.12);
@@ -15,7 +15,7 @@
   --composer-holo-draw-stroke-scale: 1.2;
   --composer-holo-draw-glow-scale: 1.6;
   --composer-holo-draw-alpha-scale: 1.2;
-  --composer-holo-draw-glow-alpha-scale: 1.65;
+  --composer-holo-draw-glow-alpha-scale: 1.45;
 }
 
 .composer-wrap {

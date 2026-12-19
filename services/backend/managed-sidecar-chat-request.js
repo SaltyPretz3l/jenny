@@ -38,6 +38,7 @@ const {
   createModelWaitClock,
   createModelWaitNotice,
   emitManagedHistoryScopeNarrowing,
+  resolveTurnAttachmentBudget,
 } = require('./managed-sidecar-chat-helpers');
 const { computeInterruptedTurnReceipts } = require('./interrupted-turn-receipts');
 const { buildChatSendOptionalFields } = require('./chat-send-optional-fields');
@@ -172,6 +173,7 @@ async function sendManagedChatTurnRequest(service, {
     const frameFit = fitChatSendParamsToFrameBudgetWithOutcome(chatSendParams, {
       rebuildMessages: checkpointHistory ? undefined : (historyScopeFallback) => buildPreparedMessages(preparedHistoryMessages, prompt, {
         attachments: textAttachments, skillInvocation, imagePromptPin, ...wireKinds,
+        attachmentBudget: resolveTurnAttachmentBudget(service, sessionSummary),
         historyScopeFallback,
         speakers: teamSpeakersFor(service, sessionSummary?.project_id),
       }),

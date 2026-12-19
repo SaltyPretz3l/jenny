@@ -24,16 +24,26 @@ const {
   normalizeAttachmentMetadataList,
 } = require('./attachment-metadata');
 
-const MAX_ATTACHMENTS = 8;
-const MAX_FILE_SIZE_BYTES = 1_000_000;
-const MAX_FILE_CHARS = 12_000;
-const MAX_TOTAL_CHARS = 40_000;
+const MAX_ATTACHMENTS = 20;
+const MAX_FILE_SIZE_BYTES = 5_000_000;
+const MAX_FILE_CHARS = 120_000;
+const MAX_TOTAL_CHARS = 400_000;
+const DEFAULT_CHARS_PER_TOKEN = 3.5;
+const DEFAULT_REPLY_RESERVE_TOKENS = 2_048;
 const TRUNCATION_MARKER = '\n...[truncated]';
 
-function truncateTextToLimit(value, limit) {
+function sliceTextToBudget(value, limit) {
   const safeLimit = Math.max(0, Math.floor(limit));
   const marker = TRUNCATION_MARKER.slice(0, safeLimit);
-  return `${String(value || '').slice(0, safeLimit - marker.length).trimEnd()}${marker}`;
+  const slice = String(value || '').slice(0, Math.max(0, safeLimit - marker.length)).trimEnd();
+  return {
+    text: `${slice}${marker}`,
+    deliveredSourceChars: slice.length,
+  };
+}
+
+function truncateTextToLimit(value, limit) {
+  return sliceTextToBudget(value, limit).text;
 }
 
 const ALLOWED_TEXT_EXTENSIONS = new Set([
@@ -143,13 +153,14 @@ function isBrowserProfilePath(segments) {
   return false;
 }
 
-function isInsideProjectDirectory(absolutePath, cwd) {
+function isInsideProjectSubdirectory(absolutePath, cwd) {
   if (!cwd) return false;
   const resolvedCwd = path.resolve(String(cwd));
   const rel = path.relative(resolvedCwd, absolutePath);
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
   const relDirs = rel.split(/[\\/]+/).slice(0, -1);
-  return !relDirs.some((segment) => segment.startsWith('.'));
+  // Require at least one non-hidden subdirectory so root-level Composer auth.json stays sensitive (JB-142).
+  return relDirs.length > 0 && !relDirs.some((segment) => segment.startsWith('.'));
 }
 
 function isSensitiveAttachmentPath(filePath, options = {}) {
@@ -169,14 +180,14 @@ function isSensitiveAttachmentPath(filePath, options = {}) {
   }
 
   // Core tier always applies; exact auth.json / cookies (JB-095) also apply outside the
-  // active project (or inside hidden subdirectories), while ordinary in-project files like
-  // locales/en/auth.json stay attachable (JB-123).
+  // active project, at the project root (Composer auth.json, JB-142), or inside hidden
+  // subdirectories, while ordinary nested files like locales/en/auth.json stay attachable (JB-123).
   if (isSensitiveBasename(baseName)) {
     return true;
   }
   const foldedBase = baseName.normalize('NFKC').toUpperCase().toLowerCase();
   if (baseName === 'auth.json' || foldedBase === 'auth.json') {
-    return !isInsideProjectDirectory(absolutePath, options.cwd);
+    return !isInsideProjectSubdirectory(absolutePath, options.cwd);
   }
   return ATTACHMENT_CREDENTIAL_BASENAMES.has(baseName)
     || ATTACHMENT_CREDENTIAL_BASENAMES.has(foldedBase);
@@ -224,7 +235,7 @@ function prepareAttachmentEntries(filePaths, options = {}) {
 
   for (const rawPath of Array.isArray(filePaths) ? filePaths : []) {
     if (accepted.length >= MAX_ATTACHMENTS) {
-      rejected.push(createRejectedEntry(rawPath, 'Attachment limit reached (8 files max).'));
+      rejected.push(createRejectedEntry(rawPath, `Attachment limit reached (${MAX_ATTACHMENTS} files max).`));
       continue;
     }
 
@@ -370,7 +381,7 @@ function prepareAttachmentEntries(filePaths, options = {}) {
 
     if (buffer.length > MAX_FILE_SIZE_BYTES) {
       rejected.push(
-        createRejectedEntry(absolutePath, 'File exceeds the 1 MB attachment limit.', {
+        createRejectedEntry(absolutePath, `File exceeds the ${Math.round(MAX_FILE_SIZE_BYTES / 1_000_000)} MB attachment limit.`, {
           extension,
           sizeBytes: buffer.length,
         })
@@ -411,58 +422,121 @@ function prepareAttachmentEntries(filePaths, options = {}) {
   return { accepted, rejected };
 }
 
+function resolveTokenBudgetChars(options = {}) {
+  const windowTokens = Number(options.contextWindowTokens);
+  if (!Number.isFinite(windowTokens) || windowTokens <= 0) {
+    return { availableTokens: null, tokenCharLimit: null };
+  }
+  const instructionsTokens = Math.max(0, Number(options.instructionsTokens || 0) || 0);
+  const historyTokens = Math.max(0, Number(options.historyTokens || 0) || 0);
+  const toolsTokens = Math.max(0, Number(options.toolsTokens || 0) || 0);
+  const replyReserveTokens = options.replyReserveTokens != null
+    ? Math.max(0, Number(options.replyReserveTokens) || 0)
+    : DEFAULT_REPLY_RESERVE_TOKENS;
+  const charsPerToken = Number.isFinite(Number(options.charsPerToken)) && Number(options.charsPerToken) > 0
+    ? Number(options.charsPerToken)
+    : DEFAULT_CHARS_PER_TOKEN;
+  const availableTokens = Math.max(
+    0,
+    Math.floor(windowTokens - instructionsTokens - historyTokens - toolsTokens - replyReserveTokens)
+  );
+  return {
+    availableTokens,
+    tokenCharLimit: Math.floor(availableTokens * charsPerToken),
+  };
+}
+
 function budgetAttachmentEntries(entries, options = {}) {
-  const totalCharLimit = Math.max(Number(options.totalCharLimit || MAX_TOTAL_CHARS), 0);
+  const configuredCharLimit = Math.max(Number(options.totalCharLimit ?? MAX_TOTAL_CHARS), 0);
+  const { availableTokens, tokenCharLimit } = resolveTokenBudgetChars(options);
+  const totalCharLimit = tokenCharLimit === null
+    ? configuredCharLimit
+    : Math.min(configuredCharLimit, tokenCharLimit);
   const accepted = [];
   const skipped = [];
   let remaining = totalCharLimit;
   let usedChars = 0;
 
+  const pushSkipped = (entry, startChar, fullChars, skippedReason) => {
+    skipped.push({
+      ...entry,
+      deliveredChars: 0,
+      totalChars: fullChars,
+      omittedChars: Math.max(0, fullChars - startChar),
+      deliveredRange: { startChar, endChar: startChar },
+      hasRemaining: fullChars > startChar,
+      skippedReason,
+    });
+  };
+  const budgetReason = availableTokens !== null
+    ? 'Model context window budget exhausted for attachments.'
+    : 'Total attachment budget exhausted.';
+
   for (const entry of Array.isArray(entries) ? entries : []) {
     if (isImageAttachment(entry) || isAudioAttachment(entry) || isVideoAttachment(entry)) {
-      accepted.push({
-        ...entry,
-        budgetTruncated: false,
-      });
+      accepted.push({ ...entry, budgetTruncated: false });
       continue;
     }
 
-    const text = String(entry && entry.text ? entry.text : '');
+    const rawText = String(entry && entry.text ? entry.text : '');
+    const startChar = Math.max(0, Math.floor(Number(entry?.startChar) || 0));
+    const fullChars = Math.max(rawText.length, Number(entry?.truncatedFromChars) || 0, Number(entry?.totalChars) || 0);
+    const text = startChar > 0 && entry?.offsetApplied !== true
+      ? rawText.slice(startChar)
+      : rawText;
+    const preTruncated = entry?.truncated === true && text.endsWith(TRUNCATION_MARKER);
+    const rawSourceText = preTruncated ? text.slice(0, text.length - TRUNCATION_MARKER.length) : text;
     if (!text) {
-      skipped.push({
-        ...entry,
-        skippedReason: 'Attachment content is empty.',
-      });
+      pushSkipped(entry, startChar, fullChars, 'Attachment content is empty.');
       continue;
     }
-
     if (remaining <= 0) {
-      skipped.push({
-        ...entry,
-        skippedReason: 'Total attachment budget exhausted.',
-      });
+      pushSkipped(entry, startChar, fullChars, budgetReason);
       continue;
     }
 
     if (text.length <= remaining) {
+      const deliveredSourceChars = rawSourceText.length;
+      const endChar = Math.min(fullChars, startChar + deliveredSourceChars);
+      const omitted = Math.max(0, fullChars - endChar);
       accepted.push({
         ...entry,
+        text,
+        charCount: text.length,
         budgetTruncated: false,
+        deliveredChars: deliveredSourceChars,
+        totalChars: fullChars,
+        omittedChars: omitted,
+        deliveredRange: { startChar, endChar },
+        hasRemaining: omitted > 0,
       });
       remaining -= text.length;
       usedChars += text.length;
       continue;
     }
 
-    const truncatedText = truncateTextToLimit(text, remaining);
+    if (remaining <= TRUNCATION_MARKER.length) {
+      pushSkipped(entry, startChar, fullChars, budgetReason);
+      remaining = 0;
+      continue;
+    }
+
+    const { text: truncatedText, deliveredSourceChars } = sliceTextToBudget(rawSourceText, remaining);
+    const endChar = Math.min(fullChars, startChar + deliveredSourceChars);
+    const omitted = Math.max(0, fullChars - endChar);
     accepted.push({
       ...entry,
       text: truncatedText,
       charCount: truncatedText.length,
       truncated: true,
       budgetTruncated: true,
+      deliveredChars: deliveredSourceChars,
+      totalChars: fullChars,
+      omittedChars: omitted,
+      deliveredRange: { startChar, endChar },
+      hasRemaining: omitted > 0,
     });
-    remaining -= truncatedText.length;
+    remaining = 0;
     usedChars += truncatedText.length;
   }
 
@@ -471,6 +545,16 @@ function budgetAttachmentEntries(entries, options = {}) {
     skipped,
     usedChars,
     remainingChars: remaining,
+    deliverySummary: {
+      totalFiles: accepted.length + skipped.length,
+      deliveredFiles: accepted.length,
+      truncatedFiles: accepted.filter((item) => item.truncated === true || item.hasRemaining === true).length,
+      skippedFiles: skipped.length,
+      availableTokens,
+      effectiveCharBudget: totalCharLimit,
+      usedChars,
+      remainingChars: remaining,
+    },
   };
 }
 

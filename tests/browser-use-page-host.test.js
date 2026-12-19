@@ -553,3 +553,32 @@ test('parking or disposing while fullscreen exits window fullscreen and detaches
   assert.equal(electron.window.listenerCount('resize'), 0);
   assert.equal(electron.window.listenerCount('enter-full-screen'), 0);
 });
+
+test('JB-192: enter-html-full-screen forces window out of fullscreen when not user-held or while model acts', () => {
+  let holding = false;
+  let acting = false;
+  const { host, view, wc, electron } = setup({
+    isUserHolding: () => holding,
+    isModelActing: () => acting,
+  });
+  host.place({ x: 900, y: 50, width: 640, height: 800 });
+  electron.window.fullScreen = true;
+  wc.emit('enter-html-full-screen');
+  assert.equal(electron.window.fullScreen, false, 'forces window out of fullscreen when not user-held');
+  assert.deepEqual(view.bounds, { x: 900, y: 50, width: 640, height: 800 });
+
+  holding = true;
+  acting = true;
+  electron.window.fullScreen = true;
+  wc.emit('enter-html-full-screen');
+  assert.equal(electron.window.fullScreen, false, 'forces window out of fullscreen while model is acting');
+
+  // Explicit leaveFullScreen exits an active fullscreen session and restores bounds.
+  acting = false;
+  electron.window.fullScreen = true;
+  wc.emit('enter-html-full-screen');
+  assert.deepEqual(view.bounds, { x: 0, y: 0, width: 1600, height: 900 });
+  host.leaveFullScreen();
+  assert.equal(electron.window.fullScreen, false);
+  assert.deepEqual(view.bounds, { x: 900, y: 50, width: 640, height: 800 });
+});

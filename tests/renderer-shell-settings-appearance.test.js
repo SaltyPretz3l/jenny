@@ -137,6 +137,7 @@ test('appearance controls update shell appearance without persisting session run
   assert.deepEqual(shell.__state.setPreferenceCalls, []);
   assert.deepEqual(JSON.parse(window.localStorage.getItem('jenny.appearance.v2')), {
     paletteId: 'darkroom',
+    followSystemTheme: false,
     typographyId: 'technical',
     surfaceEffectId: 'none',
     composerHoloId: 'off',
@@ -144,8 +145,8 @@ test('appearance controls update shell appearance without persisting session run
     chatWidthId: 'standard',
     teamDensityId: 'comfortable',
     startupAnimation: true,
-    titlebarLoad: false,
-    artifactAutoOpen: false,
+    titlebarLoad: true,
+    artifactAutoOpen: true,
     typeScaleVersion: 3,
   });
 });
@@ -305,6 +306,7 @@ test('appearance bundle selector applies Lexicon and falls back to Custom after 
   );
   assert.deepEqual(JSON.parse(window.localStorage.getItem('jenny.appearance.v2')), {
     paletteId: 'lexicon',
+    followSystemTheme: false,
     typographyId: 'editorial',
     surfaceEffectId: 'none',
     composerHoloId: 'on',
@@ -314,8 +316,8 @@ test('appearance bundle selector applies Lexicon and falls back to Custom after 
     chatWidthId: 'standard',
     teamDensityId: 'comfortable',
     startupAnimation: true,
-    titlebarLoad: false,
-    artifactAutoOpen: false,
+    titlebarLoad: true,
+    artifactAutoOpen: true,
     typeScaleVersion: 3,
   });
 
@@ -345,6 +347,7 @@ test('Slate theme bundle keeps the flat background while restoring the composer 
   assert.equal(chatView.hasAttribute('data-widget-modifier'), false);
   assert.deepEqual(JSON.parse(window.localStorage.getItem('jenny.appearance.v2')), {
     paletteId: 'slate',
+    followSystemTheme: false,
     typographyId: 'system',
     surfaceEffectId: 'none',
     composerHoloId: 'on',
@@ -352,8 +355,8 @@ test('Slate theme bundle keeps the flat background while restoring the composer 
     chatWidthId: 'standard',
     teamDensityId: 'comfortable',
     startupAnimation: true,
-    titlebarLoad: false,
-    artifactAutoOpen: false,
+    titlebarLoad: true,
+    artifactAutoOpen: true,
     typeScaleVersion: 3,
   });
 });

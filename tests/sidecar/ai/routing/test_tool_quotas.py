@@ -117,7 +117,7 @@ def test_tool_quota_policy_from_config_fails_open_on_malformed_values() -> None:
 
     policy = policy_from_config(config)
 
-    assert policy.max_web_tool_calls_per_turn == 100
+    assert policy.max_web_tool_calls_per_turn == 0
     assert policy.max_code_intelligence_tool_calls_per_turn == 50
     assert policy.max_tool_calls_per_session == 10_000
 
@@ -125,9 +125,9 @@ def test_tool_quota_policy_from_config_fails_open_on_malformed_values() -> None:
 def test_tool_quota_policy_from_config_uses_the_local_profile_by_default() -> None:
     policy = policy_from_config(parse_runtime_config({}))
 
-    assert policy.max_web_tool_calls_per_turn == 100
-    # TR-008 (owner 2026-09-28): the local per-chat budget matches cloud.
-    assert policy.max_tool_calls_per_session == 10_000
+    assert policy.max_web_tool_calls_per_turn == 0
+    # Row 261: local per-chat and web budgets default to explicit unlimited (0); cloud stays bounded.
+    assert policy.max_tool_calls_per_session == 0
     assert policy.max_code_intelligence_tool_calls_per_turn == 50
 
 
@@ -159,12 +159,15 @@ def _state_with_policy(**policy: int) -> dict[str, object]:
 
 
 def test_quota_state_policy_accepts_the_raised_ceilings_and_refuses_beyond_them() -> None:
-    ceilings = {"web_per_turn": 500, "code_per_turn": 500, "session_calls": 100_000}
+    ceilings = {"web_per_turn": 1000, "code_per_turn": 500, "session_calls": 100_000}
 
     assert normalize_quota_state(_state_with_policy(**ceilings))["policy"] == {
         **ceilings, "cooldown_ms": 30_000,
     }
-    for key, value in (("web_per_turn", 501), ("code_per_turn", 501), ("session_calls", 100_001)):
+    assert normalize_quota_state(_state_with_policy(web_per_turn=0, session_calls=0))["policy"][
+        "web_per_turn"
+    ] == 0
+    for key, value in (("web_per_turn", 1001), ("code_per_turn", 501), ("session_calls", 100_001)):
         with pytest.raises(ValueError, match="quota_state_policy_invalid"):
             normalize_quota_state(_state_with_policy(**{key: value}))
 

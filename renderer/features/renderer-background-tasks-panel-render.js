@@ -54,7 +54,7 @@
     return {
       id: `job:${job.jobId}`, kind: 'command', jobId: String(job.jobId), state, serving: servingOf(job, live),
       text: String(job.command || '') || jt('chat.backgroundJobs.backgroundJob', 'background job'),
-      live, stopping: state === 'killing', failed: state === 'failed',
+      live, stopping: state === 'killing' && !job.stopRetryable, failed: state === 'failed',
       stopped: job.stopRequested === true, exitCode: Number.isInteger(job.exitCode) ? job.exitCode : null,
       startedAtMs: num(job.startedAtMs), endedAtMs: num(job.endedAtMs),
       percent: Number.isFinite(percent) && job.progress?.percent !== null ? Math.floor(Math.min(100, Math.max(0, percent))) : null,

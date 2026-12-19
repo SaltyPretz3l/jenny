@@ -189,7 +189,10 @@ describe('portable shell-config classification', () => {
       assert.deepEqual(readPath(loaded, dottedPath), readPath(defaults, dottedPath), dottedPath);
     }
     for (const key of Object.keys(SHELL_CONFIG_PORTABILITY.excluded)) {
-      assert.deepEqual(loaded[key], defaults[key], key);
+      const expectedExcluded = key === 'defaultsAdoption'
+        ? normalizeState({ version: state.version }).defaultsAdoption
+        : defaults[key];
+      assert.deepEqual(loaded[key], expectedExcluded, key);
     }
     for (const serialized of [JSON.stringify(projected), bytes.toString('utf8')]) {
       for (const marker of EXCLUDED_MARKERS) {
@@ -212,13 +215,12 @@ describe('portable shell-config classification', () => {
   });
 
   it('lets a restore tighten safety but never loosen it below the defaults', () => {
-    const defaults = normalizeState({});
     const loose = projectPortableShellConfig({
       featureOverrides: { shell_security: false, unattended_guard: false, strict_auto_run: true },
-      autoApproveStreakCap: 500,
+      autoApproveStreakCap: 2500,
     });
     assert.deepEqual(loose.featureOverrides, { strict_auto_run: true });
-    assert.equal(loose.autoApproveStreakCap, defaults.autoApproveStreakCap);
+    assert.equal(loose.autoApproveStreakCap, 1000);
     const { loaded } = restoreThroughArchive({ ...loose, featureOverrides: { shell_security: false } });
     assert.equal(Object.hasOwn(loaded.featureOverrides, 'shell_security'), false);
     const tight = projectPortableShellConfig({ autoApproveStreakCap: 5, safetyMode: 'paranoid' });

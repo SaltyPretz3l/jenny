@@ -71,8 +71,8 @@ test('v52 defaults and migration preserve valid forward values', () => {
   assert.equal(defaults.unattendedGuardMinutes, 0);
 
   const migrated = normalizeState({ version: 51 });
-  assert.equal(migrated.version, 63);
-  assert.equal(CONFIG_VERSION, 63);
+  assert.equal(migrated.version, 64);
+  assert.equal(CONFIG_VERSION, 64);
   assert.equal(migrated.uiLanguage, 'en');
   assert.equal(migrated.safetyMode, 'normal');
   assert.equal(migrated.unattendedGuardMinutes, 0);
@@ -126,7 +126,7 @@ test('ShellConfigService persists and exposes v52 chat UI settings idempotently'
     defaultRunMode: 'ask',
     uiLanguage: 'pt-BR',
     safetyMode: 'strict',
-    autoApproveStreakCap: 250,
+    autoApproveStreakCap: 1000,
     unattendedGuardMinutes: 30,
     digestQuietStart: '22:00',
     digestQuietEnd: '07:00',

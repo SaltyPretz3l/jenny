@@ -34,6 +34,11 @@
   --accent-strong: #8aa0c2;
   --accent-cyan: #22e0ff;
   --accent-amber: #f3b84a;
+  --state-info: #7eaad4;
+  --state-warning: #f3b84a;
+  --state-success: #4fe0a0;
+  --state-danger: #ff8d99;
+  --state-pending: #8fa6c9;
 
   /* ── Holo palette — kept electric so the ring / auras / thread dots stay vivid on the mono base ── */
   --holo-periwinkle: #95adff;
@@ -42,7 +47,7 @@
   /* ── Syntax tokens — hand-tuned vivid set read by the Monaco theme bridge (scoped to Pewter) ── */
   --syntax-keyword: #82a8ff;
   --syntax-string: #9ece6a;
-  --syntax-comment: #6c7a93;
+  --syntax-comment: #8391ab;
   --syntax-number: #f6c177;
   --syntax-function: #e0c879;
   --syntax-type: #4ec9b0;
@@ -114,27 +119,21 @@
   --surface-main-stage-glow:
     none;
 
-  --surface-card-background:
-    linear-gradient(180deg, rgba(24, 28, 36, 0.92), rgba(15, 18, 24, 0.96)),
-    radial-gradient(circle at top left, rgba(95, 116, 147, 0.10), transparent 58%);
+  --surface-card-background: #171a20;
 
   --surface-input-background: rgba(10, 12, 16, 0.92);
   --surface-input-background-strong: rgba(8, 10, 13, 0.78);
   --surface-toolbar-background: rgba(16, 19, 25, 0.88);
 
-  --surface-interactive-card-background:
-    linear-gradient(180deg, rgba(22, 26, 34, 0.96), rgba(12, 14, 18, 0.96)),
-    radial-gradient(circle at top left, rgba(95, 116, 147, 0.08), transparent 48%);
+  --surface-interactive-card-background: #171a20;
 
-  --surface-composer-inner:
-    linear-gradient(180deg, rgba(23, 27, 35, 0.94), rgba(14, 17, 23, 0.97)),
-    rgba(14, 17, 23, 0.94);
+  --surface-composer-inner: #171a20;
   --surface-composer-signal-background: rgba(14, 17, 23, 0.78);
   --surface-composer-mode-background: rgba(14, 17, 23, 0.72);
 
   --surface-auth-overlay: rgba(6, 8, 11, 0.78);
 
-  --surface-popover-background: linear-gradient(180deg, rgba(24, 28, 36, 0.98), rgba(15, 18, 24, 0.98));
+  --surface-popover-background: #171a20;
   --surface-popover-row: rgba(40, 46, 58, 0.46);
   --surface-popover-row-hover: rgba(54, 62, 78, 0.58);
 
@@ -154,8 +153,8 @@
 
   /* ── Widget tokens ── */
 
-  /* Buttons — steel primary */
-  --widget-button-primary-bg: linear-gradient(180deg, #7c93b4, #6a809f);
+  /* Buttons — solid flat steel primary (row 260 D2 A) */
+  --widget-button-primary-bg: #7187a8;
   --widget-button-primary-color: #0b1119;
   --widget-button-primary-shadow: rgba(106, 128, 159, 0.34);
   --widget-button-secondary-bg: rgba(24, 28, 36, 0.94);
@@ -200,17 +199,17 @@
   --widget-tool-denied-color: rgba(140, 146, 168, 0.7);
   --widget-tool-code-bg: rgba(0, 0, 0, 0.30);
   --widget-tool-code-color: rgba(210, 216, 230, 0.88);
-  --widget-approve-bg: linear-gradient(180deg, rgba(138, 160, 194, 0.84), rgba(116, 138, 170, 0.94));
+  --widget-approve-bg: #7187a8;
   --widget-approve-color: #0b1119;
 
   /* Composer — send pops steel */
   --widget-placeholder-color: #7e8594;
   --widget-placeholder-focus-color: #aab2c2;
   --widget-composer-mode-active-bg: rgba(106, 128, 159, 0.20);
-  --widget-send-bg: linear-gradient(180deg, #7c93b4, #6a809f);
+  --widget-send-bg: #7187a8;
   --widget-send-border: rgba(106, 128, 159, 0.40);
   --widget-send-color: #0b1119;
-  --widget-send-hover-bg: linear-gradient(180deg, #8fa6c8, #7c93b4);
+  --widget-send-hover-bg: #8aa0c2;
   --widget-send-hover-color: #0b1119;
   --widget-composer-signal-border: rgba(150, 166, 196, 0.20);
   --widget-select-caret-color: #737b8c;
@@ -256,7 +255,7 @@
   --widget-attachment-bg: rgba(23, 27, 35, 0.88);
   --widget-attachment-border: rgba(150, 166, 196, 0.18);
   --widget-attachment-color: #dfe5f0;
-  --widget-attachment-meta-color: #737b8c;
+  --widget-attachment-meta-color: #959eb0;
   --widget-attachment-remove-color: #aab2c2;
   --widget-attachment-clear-color: #737b8c;
 
@@ -264,10 +263,10 @@
   --widget-stop-bg: rgba(255, 110, 124, 0.16);
   --widget-stop-color: #ff9aa6;
 
-  /* Composer holo draw — kept as the vivid iridescent rainbow */
-  --composer-holo-opacity-active: 0.66;
-  --composer-holo-opacity-streaming: 0.58;
-  --composer-holo-draw-glow-alpha-scale: 1.85;
+  /* Composer holo draw — restrained on Pewter (row 260 D4 A) */
+  --composer-holo-opacity-active: 0.56;
+  --composer-holo-opacity-streaming: 0.48;
+  --composer-holo-draw-glow-alpha-scale: 1.45;
 }
 
 @supports not (backdrop-filter: blur(1px)) {

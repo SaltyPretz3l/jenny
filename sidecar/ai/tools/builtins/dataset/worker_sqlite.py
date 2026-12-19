@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Sequence
@@ -22,6 +23,7 @@ else:
 
 SQLITE_HEADER = b"SQLite format 3\x00"
 MAX_SUB_ITEMS_INSPECTED = 50
+MAX_WAL_SNAPSHOT_BYTES = 128 * 1024 * 1024
 _PROGRESS_HANDLER_VM_STEPS = 10_000
 _XINFO_HIDDEN_COL = 6
 _AFFINITY_MAP: tuple[tuple[tuple[str, ...], str], ...] = (
@@ -79,17 +81,23 @@ def _readonly_authorizer(
     return sqlite3.SQLITE_DENY
 
 
-def _check_sqlite_file(path: str) -> bool:
-    """Verify the SQLite magic header and check whether a plain ``-wal`` sidecar exists."""
+def _check_sqlite_file(path: str) -> tuple[bool, bool, bool, bool]:
+    """Return ``(is_wal_header, has_wal, has_shm, has_journal)``."""
     target = Path(path)
     with target.open("rb") as handle:
-        head = handle.read(16)
-    if head and head != SQLITE_HEADER:
+        head = handle.read(20)
+    if head and head[:16] != SQLITE_HEADER:
         raise SqliteRefused("file is not a valid SQLite 3 database (or is encrypted)")
     for suffix in ("-wal", "-shm", "-journal"):
         if _is_linked_sidecar(Path(f"{path}{suffix}")):
             raise SqliteRefused("refusing linked SQLite sidecar file (-wal, -shm, or -journal)")
-    return Path(f"{path}-wal").is_file()
+    is_wal_header = head[18:20] == b"\x02\x02"
+    return (
+        is_wal_header,
+        Path(f"{path}-wal").is_file(),
+        Path(f"{path}-shm").is_file(),
+        Path(f"{path}-journal").is_file(),
+    )
 
 
 def _install_deadline(scon: sqlite3.Connection, deadline_monotonic: float | None) -> None:
@@ -102,22 +110,130 @@ def _install_deadline(scon: sqlite3.Connection, deadline_monotonic: float | None
     )
 
 
-def open_sqlite_readonly(
-    path: str, *, deadline_monotonic: float | None = None
+class _SnapshotConnection(sqlite3.Connection):
+    snapshot: tempfile.TemporaryDirectory[str] | None = None
+
+    def close(self) -> None:
+        super().close()
+        if self.snapshot is not None:
+            self.snapshot.cleanup()
+            self.snapshot = None
+
+
+def _snapshot_stamp(path: str) -> list[tuple[int, int, int, int] | None]:
+    result: list[tuple[int, int, int, int] | None] = []
+    for suffix in ("", "-wal", "-journal"):
+        source = Path(path + suffix)
+        try:
+            info = source.lstat()
+        except FileNotFoundError:
+            result.append(None)
+            continue
+        if _is_linked_sidecar(source) or not source.is_file() or suffix == "-journal":
+            raise SqliteRefused("unsafe or changing SQLite snapshot")
+        result.append((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns))
+    return result
+
+
+def _wal_snapshot(
+    path: str,
+    deadline: float | None,
+    *,
+    snapshot_dir: str | None = None,
+    snapshot_budget: list[int] | None = None,
 ) -> sqlite3.Connection:
-    _check_sqlite_file(path)
-    base_uri = Path(path).resolve().as_uri()
-    # Always open with plain mode=ro (never immutable=1) so SQLite respects active
-    # write locks and hot -journal files instead of returning torn reads (JB-125).
-    uri = f"{base_uri}?mode=ro"
+    """Copy stable DB and WAL bytes; SQLite rebuilds its own shared index in private storage."""
+    before = _snapshot_stamp(path)
+    total_bytes = sum(stamp[2] for stamp in before[:2] if stamp is not None)
+    limit = snapshot_budget[0] if snapshot_budget is not None else MAX_WAL_SNAPSHOT_BYTES
+    if total_bytes > limit:
+        raise SqliteRefused(
+            "SQLite WAL snapshot exceeds the temporary size limit; checkpoint the database first"
+        )
+    if snapshot_dir:
+        Path(snapshot_dir).mkdir(parents=True, exist_ok=True)
+    directory = tempfile.TemporaryDirectory(prefix="jenny-sqlite-", dir=snapshot_dir or None)
+    try:
+        target = Path(directory.name) / "snapshot.db"
+        for suffix, stamp in zip(("", "-wal"), before[:2], strict=True):
+            if stamp is None:
+                continue
+            with open(path + suffix, "rb") as src, open(str(target) + suffix, "xb") as dst:
+                if not os.path.samestat(os.fstat(src.fileno()), os.lstat(path + suffix)):
+                    raise SqliteRefused("SQLite source replaced during snapshot")
+                remaining = stamp[2]
+                while remaining:
+                    if deadline is not None and time.monotonic() > deadline:
+                        raise _stage.StagingTimeout("SQLite snapshot timed out")
+                    block = src.read(min(remaining, 1024 * 1024))
+                    if not block:
+                        raise SqliteRefused("SQLite source truncated during snapshot")
+                    dst.write(block)
+                    remaining -= len(block)
+        if before != _snapshot_stamp(path):
+            raise SqliteRefused("SQLite changed during snapshot; retry when idle")
+        if snapshot_budget is not None:
+            snapshot_budget[0] = max(0, snapshot_budget[0] - total_bytes)
+        conn = sqlite3.connect(target.as_uri() + "?mode=ro", uri=True, check_same_thread=False,
+                               factory=_SnapshotConnection)
+        conn.snapshot = directory
+        return conn
+    except BaseException:
+        directory.cleanup()
+        raise
+
+
+def _open_source(
+    path: str,
+    deadline: float | None,
+    *,
+    snapshot_dir: str | None = None,
+    snapshot_budget: list[int] | None = None,
+) -> sqlite3.Connection:
+    wal, has_wal, has_shm, journal = _check_sqlite_file(path)
+    # JB-187: an idle cleanly-closed WAL database (no -wal and no -shm) has no
+    # uncheckpointed frames — open in place with immutable=1 so multi-GB DBs
+    # are never copied into temp storage and no -wal/-shm sidecars are created.
+    if wal and not journal and not has_wal and not has_shm:
+        uri = Path(path).resolve().as_uri() + "?mode=ro&immutable=1"
+        return sqlite3.connect(uri, uri=True, check_same_thread=False)
+    if wal and not journal and has_wal and not has_shm:
+        return _wal_snapshot(
+            path, deadline, snapshot_dir=snapshot_dir, snapshot_budget=snapshot_budget,
+        )
+    uri = Path(path).resolve().as_uri() + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
+    if wal and not journal:
+        try:
+            conn.execute("PRAGMA trusted_schema = OFF")
+            conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+        except sqlite3.Error as error:
+            conn.close()
+            if (getattr(error, "sqlite_errorcode", 0) & 0xFF) != sqlite3.SQLITE_READONLY:
+                raise
+            return _wal_snapshot(
+                path, deadline, snapshot_dir=snapshot_dir, snapshot_budget=snapshot_budget,
+            )
+    return conn
+
+
+def open_sqlite_readonly(
+    path: str,
+    *,
+    deadline_monotonic: float | None = None,
+    snapshot_dir: str | None = None,
+    snapshot_budget: list[int] | None = None,
+) -> sqlite3.Connection:
     scon: sqlite3.Connection | None = None
     try:
-        scon = sqlite3.connect(uri, uri=True, check_same_thread=False)
+        scon = _open_source(
+            path, deadline_monotonic, snapshot_dir=snapshot_dir, snapshot_budget=snapshot_budget,
+        )
         scon.execute("PRAGMA query_only = ON")
         scon.execute("PRAGMA trusted_schema = OFF")
         scon.set_authorizer(_readonly_authorizer)
         _install_deadline(scon, deadline_monotonic)
-    except sqlite3.Error as error:
+    except (OSError, sqlite3.Error) as error:
         if scon is not None:
             scon.close()
         raise SqliteRefused(f"could not open SQLite database read-only: {error}") from error
@@ -205,15 +321,23 @@ def _stream_sqlite_rows(
             stage.add_chunk(batch)
 
 
-def _stage_one_db(
+def _stage_one_db(  # noqa: PLR0913 - staged source context
     con: Any,
     source: dict[str, Any],
     path: str,
     stage: _stage.StageTable | None,
     deadline_monotonic: float,
+    *,
+    snapshot_dir: str | None = None,
+    snapshot_budget: list[int] | None = None,
 ) -> _stage.StageTable:
     requested_table = str(source["table"]) if source.get("table") else None
-    scon = open_sqlite_readonly(path, deadline_monotonic=deadline_monotonic)
+    scon = open_sqlite_readonly(
+        path,
+        deadline_monotonic=deadline_monotonic,
+        snapshot_dir=snapshot_dir,
+        snapshot_budget=snapshot_budget,
+    )
     try:
         tables = list_tables(scon)
         table_name, _kind = select_table(tables, requested_table)
@@ -250,11 +374,22 @@ def stage_sqlite_source(
     con: Any,
     source: dict[str, Any],
     deadline_monotonic: float,
+    *,
+    snapshot_dir: str | None = None,
+    snapshot_budget: list[int] | None = None,
 ) -> None:
     stage: _stage.StageTable | None = None
     for path in source["paths"]:
         _stage.check_deadline(deadline_monotonic)
-        stage = _stage_one_db(con, source, str(path), stage, deadline_monotonic)
+        stage = _stage_one_db(
+            con,
+            source,
+            str(path),
+            stage,
+            deadline_monotonic,
+            snapshot_dir=snapshot_dir,
+            snapshot_budget=snapshot_budget,
+        )
     if stage is None:
         stage = _stage.StageTable(con, str(source["name"]), ["col_1"])
     stage.ensure_created()
@@ -303,13 +438,29 @@ def _inspect_one_table(
     return entry
 
 
+def _request_snapshot_options(request: dict[str, Any]) -> tuple[str | None, list[int]]:
+    raw_spill = request.get("spill_dir")
+    snapshot_dir = str(raw_spill) if isinstance(raw_spill, str) and raw_spill.strip() else None
+    max_spill_gb = request.get("max_spill_gb")
+    budget = MAX_WAL_SNAPSHOT_BYTES
+    if isinstance(max_spill_gb, (int, float)) and max_spill_gb > 0:
+        budget = min(budget, int(max_spill_gb * 1024 * 1024 * 1024))
+    return snapshot_dir, [budget]
+
+
 def inspect_sqlite_source(ctx: _stage.InspectContext, source: dict[str, Any]) -> dict[str, Any]:
     path = str(source["paths"][0])
     total_budget = ctx.total_budget_seconds
     requested_table = str(source["table"]) if source.get("table") else None
     overall_deadline = time.monotonic() + max(0.5, total_budget - ctx.elapsed())
+    snapshot_dir, snapshot_budget = _request_snapshot_options(ctx.request)
 
-    scon = open_sqlite_readonly(path, deadline_monotonic=overall_deadline)
+    scon = open_sqlite_readonly(
+        path,
+        deadline_monotonic=overall_deadline,
+        snapshot_dir=snapshot_dir,
+        snapshot_budget=snapshot_budget,
+    )
     try:
         tables = list_tables(scon)
         entry: dict[str, Any] = {
@@ -369,8 +520,15 @@ def _attach_sqlite_summary(
 ) -> None:
     temp_name = f"_inspect_sqlite_{source['name']}"
     deadline = time.monotonic() + max(0.5, ctx.total_budget_seconds / 2 - ctx.elapsed())
+    snapshot_dir, snapshot_budget = _request_snapshot_options(ctx.request)
     try:
-        stage_sqlite_source(ctx.con, {**source, "name": temp_name, "table": table_name}, deadline)
+        stage_sqlite_source(
+            ctx.con,
+            {**source, "name": temp_name, "table": table_name},
+            deadline,
+            snapshot_dir=snapshot_dir,
+            snapshot_budget=snapshot_budget,
+        )
         result = ctx.con.execute(f"SUMMARIZE {_stage.quote_ident(temp_name)}").fetchall()
         entry["summary"] = ctx.summary_fn(result, ctx.request)
     except (_stage.StagingTimeout, SqliteRefused, ctx.duckdb.Error) as error:

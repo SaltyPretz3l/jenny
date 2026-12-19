@@ -125,6 +125,46 @@ function readSolid(table, token) {
 // than having that stop skipped.
 const UNREADABLE_FILL = /var\(|color-mix\(|hsla?\(|okl(?:ch|ab)\(|rgba?\([^,)]*\)|\btransparent\b/;
 
+// Resolve a CSS colour expression including var() aliases and nested
+// color-mix(in srgb, ...) expressions to one { r, g, b, a } value, or null.
+function resolveColorExpr(table, expr, depth = 0) {
+  if (!expr || depth > 10) return null;
+  const trimmed = String(expr).trim();
+  const alias = trimmed.match(/^var\(\s*(--[a-z0-9-]+)\s*\)$/);
+  if (alias) return resolveColorExpr(table, table.get(alias[1]), depth + 1);
+  const mix = trimmed.match(/^color-mix\(\s*in\s+srgb\s*,\s*(.+?)\s+([0-9.]+)%\s*,\s*(.+?)(?:\s+([0-9.]+)%)?\s*\)$/);
+  if (mix) {
+    const first = resolveColorExpr(table, mix[1], depth + 1);
+    const p1 = Number(mix[2]) / 100;
+    const isTransparent = mix[3].trim() === 'transparent';
+    const second = isTransparent ? { r: 0, g: 0, b: 0, a: 0 } : resolveColorExpr(table, mix[3], depth + 1);
+    const p2 = mix[4] !== undefined ? Number(mix[4]) / 100 : (1 - p1);
+    if (!first || !second) return null;
+    if (isTransparent) return { r: first.r, g: first.g, b: first.b, a: first.a * p1 };
+    const a1 = first.a * p1;
+    const a2 = second.a * p2;
+    const alpha = a1 + a2;
+    if (alpha <= 0) return { r: 0, g: 0, b: 0, a: 0 };
+    return {
+      r: Math.round((first.r * a1 + second.r * a2) / alpha),
+      g: Math.round((first.g * a1 + second.g * a2) / alpha),
+      b: Math.round((first.b * a1 + second.b * a2) / alpha),
+      a: Math.min(1, alpha),
+    };
+  }
+  const colors = readColors(trimmed);
+  return colors.length === 1 ? colors[0] : null;
+}
+
+function resolveColor(table, token) {
+  return resolveColorExpr(table, table.get(token));
+}
+
+function flattenOn(color, backdrop) {
+  if (!color || !backdrop) return null;
+  return color.a >= 1 ? color : composite(color, backdrop);
+}
+
 // Every colour stop of a fill token, flattened onto the palette's card surface.
 function readFillStops(table, token) {
   const value = resolveValue(table, token) || '';
@@ -133,16 +173,24 @@ function readFillStops(table, token) {
   return readColors(value).map((color) => (color.a === 1 ? color : composite(color, backdrop)));
 }
 
+function readTeamAvatarsCss() {
+  return fs.readFileSync(path.join(ROOT, 'styles', 'team-avatars.css'), 'utf8');
+}
+
 module.exports = {
   ROOT,
   composite,
   contrastRatio,
+  flattenOn,
   readColors,
   readFillStops,
   readFoundationTokens,
   readPaletteSheets,
   readResolvedPalettes,
   readSolid,
+  readTeamAvatarsCss,
+  resolveColor,
+  resolveColorExpr,
   resolveValue,
   stripComments,
 };

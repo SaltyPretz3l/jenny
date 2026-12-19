@@ -17,9 +17,10 @@
 const {
   ID_PATTERNS, isId, isPublicKey, deriveTeamId,
 } = require('./ids');
+const { isAvatarColor, isAvatarIcon } = require('../../shared/team-avatar-constants');
 const { isRecord: isPlainObject } = require('../../services/value-utils');
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const ROLES = Object.freeze(['owner', 'member', 'read_only']);
 const PROJECT_ROLES = Object.freeze(['admin', 'writer', 'reader']);
 const PROJECT_STATES = Object.freeze(['active', 'deleting']);
@@ -81,8 +82,10 @@ const KEY_SETS = Object.freeze({
   project: ['project_id', 'created_by', 'created_at', 'state', 'members'],
   project_member: ['member_id', 'role', 'added_by', 'added_at'],
   team: ['team_id', 'host_public_key', 'name', 'created_at', 'model'],
-  member: ['member_id', 'display_name', 'role', 'state', 'created_at', 'admitted_at', 'admitted_by',
+  member_v4: ['member_id', 'display_name', 'role', 'state', 'created_at', 'admitted_at', 'admitted_by',
     'revoked_at', 'revoked_by'],
+  member: ['member_id', 'display_name', 'role', 'state', 'created_at', 'admitted_at', 'admitted_by',
+    'revoked_at', 'revoked_by', 'avatar_icon', 'avatar_color'],
   device: ['device_id', 'member_id', 'public_key', 'label', 'state', 'created_at', 'last_seen_at'],
   invite_v3: ['invite_id', 'invite_public_key', 'role', 'member_id', 'created_by', 'created_at', 'expires_at',
     'used_at', 'revoked_at'],
@@ -203,6 +206,7 @@ function validateMember(member) {
   if (!isPlainObject(member) || !hasExactKeys(member, KEY_SETS.member)) return false;
   if (!ID_PATTERNS.member.test(member.member_id) || !isCleanText(member.display_name)) return false;
   if (!ROLES.includes(member.role) || !MEMBER_STATES.includes(member.state)) return false;
+  if (!isAvatarIcon(member.avatar_icon) || !isAvatarColor(member.avatar_color)) return false;
   if (!isCount(member.created_at) || !isNullOrCount(member.admitted_at) || !isNullOrCount(member.revoked_at)) return false;
   if (!isNullOrId('member', member.admitted_by) || !isNullOrId('member', member.revoked_by)) return false;
   if (member.state === 'revoked') {
@@ -354,22 +358,34 @@ function validateBody(doc) {
 }
 
 // The explicit migration. Returns { ok: true, doc, upgraded } with a fresh
-// version 4 document, or the failure `validateDocument` would give. A version 1
-// to 3 document must have exactly its own version's fields before it gains
-// `projects: []` (from 1), `team.model: null` (from 1 or 2) and `name_refusals: 0`
-// on every invite, and then pass every rule; the caller's object is never changed.
+// version 5 document, or the failure `validateDocument` would give. A version 1
+// to 4 document must have exactly its own version's fields before it gains
+// `projects: []` (from 1), `team.model: null` (from 1 or 2), `name_refusals: 0`
+// on every invite (from 1 to 3), and `avatar_icon: null, avatar_color: null` on
+// every member (from 1 to 4), and then pass every rule; the caller's object is
+// never changed.
 function upgradeDocument(doc) {
-  if (isPlainObject(doc) && [1, 2, 3].includes(doc.schema_version)) {
+  if (isPlainObject(doc) && [1, 2, 3, 4].includes(doc.schema_version)) {
     const keys = doc.schema_version === 1 ? KEY_SETS.document_v1 : KEY_SETS.document;
     if (!hasExactKeys(doc, keys)) return fail('unknown_field');
-    const teamKeys = doc.schema_version === 3 ? KEY_SETS.team : KEY_SETS.team_v2;
+    const teamKeys = doc.schema_version >= 3 ? KEY_SETS.team : KEY_SETS.team_v2;
     if (!isPlainObject(doc.team) || !hasExactKeys(doc.team, teamKeys)) return fail('team_invalid');
+    const inviteKeys = doc.schema_version >= 4 ? KEY_SETS.invite : KEY_SETS.invite_v3;
     if (!Array.isArray(doc.invites) || doc.invites.length > LIMITS.MAX_INVITE_RECORDS
-      || !doc.invites.every((invite) => isPlainObject(invite) && hasExactKeys(invite, KEY_SETS.invite_v3))) {
+      || !doc.invites.every((invite) => isPlainObject(invite) && hasExactKeys(invite, inviteKeys))) {
       return fail('invite_invalid');
     }
-    const upgraded = { ...doc, schema_version: SCHEMA_VERSION, team: { ...doc.team, model: doc.team.model ?? null },
-      invites: doc.invites.map((invite) => ({ ...invite, name_refusals: 0 })) };
+    if (!Array.isArray(doc.members) || doc.members.length > LIMITS.MAX_MEMBER_RECORDS
+      || !doc.members.every((member) => isPlainObject(member) && hasExactKeys(member, KEY_SETS.member_v4))) {
+      return fail('member_invalid');
+    }
+    const upgraded = {
+      ...doc,
+      schema_version: SCHEMA_VERSION,
+      team: { ...doc.team, model: doc.team.model ?? null },
+      members: doc.members.map((member) => ({ ...member, avatar_icon: null, avatar_color: null })),
+      invites: doc.invites.map((invite) => ({ ...invite, name_refusals: invite.name_refusals ?? 0 })),
+    };
     if (doc.schema_version === 1) upgraded.projects = [];
     const checked = validateBody(upgraded);
     return checked.ok ? { ok: true, doc: upgraded, upgraded: true } : checked;

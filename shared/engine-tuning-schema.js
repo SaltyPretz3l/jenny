@@ -87,8 +87,8 @@ var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18
       rawKey: 'max_tools_per_turn',
       label: jt('engineTuning.maxToolsPerTurn.label', 'Tool calls per turn'),
       help: jt('app.engineTuning.maxToolsPerTurnHelp', 'How many tool calls (file reads, web searches, and so on) Jenny may make while answering one message. Raise it for long, tool-heavy jobs; lower it to keep replies quick.'),
-      unit: 'calls', type: 'integer', min: 1, max: 1000, step: 1, default: 500,
-      presets: [100, 500, { value: 1000, label: jt('settings.field.noLimit', 'No limit') }],
+      unit: 'calls', type: 'integer', min: 0, max: 100000, step: 1, default: 0,
+      presets: [{ value: 0, label: jt('settings.field.noLimit', 'No limit') }, 100, 500],
       scope: SCOPE_LOCAL, tier: 'A', group: 'reasoning', order: 0,
     },
     {
@@ -96,8 +96,8 @@ var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18
       rawKey: 'max_chat_loop_iterations',
       label: jt('engineTuning.maxChatLoopIterations.label', 'Reasoning rounds (chat)'),
       help: jt('app.engineTuning.maxChatLoopIterationsHelp', 'How many times Jenny may stop to think again after running tools during an ordinary chat reply.'),
-      unit: 'rounds', type: 'integer', min: 1, max: 1000, step: 1, default: 300,
-      presets: [40, 300, { value: 1000, label: jt('settings.field.noLimit', 'No limit') }],
+      unit: 'rounds', type: 'integer', min: 0, max: 10000, step: 1, default: 0,
+      presets: [{ value: 0, label: jt('settings.field.noLimit', 'No limit') }, 40, 300],
       scope: SCOPE_LOCAL, tier: 'A', group: 'reasoning', order: 1,
     },
     {
@@ -105,8 +105,8 @@ var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18
       rawKey: 'max_task_loop_iterations',
       label: jt('engineTuning.maxTaskLoopIterations.label', 'Reasoning rounds (task)'),
       help: jt('app.engineTuning.maxTaskLoopIterationsHelp', 'The same limit for task mode, where longer multi-step work is expected. Left at the default, a slow local model gets up to four times as many rounds.'),
-      unit: 'rounds', type: 'integer', min: 1, max: 1000, step: 1, default: 300,
-      presets: [100, 300, { value: 1000, label: jt('settings.field.noLimit', 'No limit') }],
+      unit: 'rounds', type: 'integer', min: 0, max: 10000, step: 1, default: 0,
+      presets: [{ value: 0, label: jt('settings.field.noLimit', 'No limit') }, 100, 300],
       scope: SCOPE_LOCAL, tier: 'A', group: 'reasoning', order: 2,
     },
     {
@@ -124,7 +124,7 @@ var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18
       label: jt('engineTuning.cloudMaxChatLoopIterations.label', 'Reasoning rounds (chat)'),
       help: jt('app.engineTuning.cloudMaxChatLoopIterationsHelp', 'How many times a cloud model may stop to think again after running tools during an ordinary chat reply.'),
       unit: 'rounds', type: 'integer', min: 1, max: 1000, step: 1, default: 300,
-      presets: [40, 300, { value: 1000, label: jt('settings.field.noLimit', 'No limit') }],
+      presets: [40, 300, 1000],
       scope: SCOPE_CLOUD, tier: 'B', group: 'reasoning', order: 1,
     },
     {
@@ -133,7 +133,7 @@ var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18
       label: jt('engineTuning.cloudMaxTaskLoopIterations.label', 'Reasoning rounds (task)'),
       help: jt('app.engineTuning.cloudMaxTaskLoopIterationsHelp', 'The same limit for task mode on a cloud model.'),
       unit: 'rounds', type: 'integer', min: 1, max: 1000, step: 1, default: 300,
-      presets: [100, 300, { value: 1000, label: jt('settings.field.noLimit', 'No limit') }],
+      presets: [100, 300, 1000],
       scope: SCOPE_CLOUD, tier: 'B', group: 'reasoning', order: 2,
     },
     {
@@ -142,7 +142,7 @@ var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18
       label: jt('engineTuning.cloudMaxToolsPerTurn.label', 'Tool calls per turn'),
       help: jt('app.engineTuning.cloudMaxToolsPerTurnHelp', 'How many tool calls a cloud model may make while answering one message.'),
       unit: 'calls', type: 'integer', min: 1, max: 1000, step: 1, default: 500,
-      presets: [100, 500, { value: 1000, label: jt('settings.field.noLimit', 'No limit') }],
+      presets: [100, 500, 1000],
       scope: SCOPE_CLOUD, tier: 'B', group: 'reasoning', order: 0,
     },
 
@@ -171,7 +171,7 @@ var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18
       label: jt('engineTuning.maxSubAgentLoopIterations.label', 'Sub-agent reasoning rounds'),
       help: jt('app.engineTuning.maxSubAgentLoopIterationsHelp', 'How many thinking rounds each helper task gets, on local and cloud models alike.'),
       unit: 'rounds', type: 'integer', min: 1, max: 200, step: 1, default: 60,
-      presets: [25, 60, { value: 200, label: jt('settings.field.noLimit', 'No limit') }],
+      presets: [25, 60, 200],
       scope: SCOPE_SHARED, tier: 'A', group: 'delegation', order: 1,
     },
 
@@ -182,8 +182,8 @@ var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18
       label: jt('engineTuning.maxToolCallsPerSession.label', 'Tool calls per session'),
       help: jt('app.engineTuning.maxToolCallsPerSessionHelp', 'A cap on tool calls across a whole conversation. Pick No limit to let a long project keep going.'),
       // The max mirrors the sidecar's _MAX_SESSION_TOOL_CALL_CEILING.
-      unit: 'calls', type: 'integer', min: 1, max: 100000, step: 10, default: 10000,
-      presets: [2000, 10000, { value: 100000, label: jt('settings.field.noLimit', 'No limit') }],
+      unit: 'calls', type: 'integer', min: 0, max: 100000, step: 10, default: 0,
+      presets: [{ value: 0, label: jt('settings.field.noLimit', 'No limit') }, 2000, 10000],
       scope: SCOPE_LOCAL, tier: 'A', group: 'limits', order: 0,
     },
     {
@@ -191,8 +191,8 @@ var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18
       rawKey: 'max_web_tool_calls_per_turn',
       label: jt('engineTuning.maxWebToolCallsPerTurn.label', 'Web calls per turn'),
       help: jt('app.engineTuning.maxWebToolCallsPerTurnHelp', 'How many web searches or page fetches one reply may use. Only successful calls count; failures are refunded.'),
-      unit: 'calls', type: 'integer', min: 1, max: 500, step: 1, default: 100,
-      presets: [30, 100, { value: 500, label: jt('settings.field.noLimit', 'No limit') }],
+      unit: 'calls', type: 'integer', min: 0, max: 1000, step: 1, default: 0,
+      presets: [{ value: 0, label: jt('settings.field.noLimit', 'No limit') }, 30, 100],
       scope: SCOPE_LOCAL, tier: 'A', group: 'limits', order: 1,
     },
     {
@@ -201,7 +201,7 @@ var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18
       label: jt('engineTuning.maxCodeIntelligenceToolCallsPerTurn.label', 'Code-intelligence calls per turn'),
       help: jt('app.engineTuning.maxCodeIntelligenceToolCallsPerTurnHelp', 'How many code-analysis tool calls one reply may use.'),
       unit: 'calls', type: 'integer', min: 1, max: 500, step: 1, default: 50,
-      presets: [16, 50, { value: 500, label: jt('settings.field.noLimit', 'No limit') }],
+      presets: [16, 50, 500],
       scope: SCOPE_SHARED, tier: 'B', group: 'limits', order: 2,
     },
     {
@@ -220,7 +220,7 @@ var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18
       // The sidecar keeps this max in lockstep with _MAX_SESSION_TOOL_CALL_CEILING.
       help: jt('app.engineTuning.cloudMaxToolCallsPerSessionHelp', 'A cap on tool calls across a whole conversation on a cloud model. Pick No limit to let a long project keep going.'),
       unit: 'calls', type: 'integer', min: 1, max: 100000, step: 50, default: 10000,
-      presets: [2000, 10000, { value: 100000, label: jt('settings.field.noLimit', 'No limit') }],
+      presets: [2000, 10000, 100000],
       scope: SCOPE_CLOUD, tier: 'B', group: 'limits', order: 0,
     },
     {
@@ -229,7 +229,7 @@ var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18
       label: jt('engineTuning.cloudMaxWebToolCallsPerTurn.label', 'Web calls per turn'),
       help: jt('app.engineTuning.cloudMaxWebToolCallsPerTurnHelp', 'How many web searches or page fetches one reply may use on a cloud model.'),
       unit: 'calls', type: 'integer', min: 1, max: 500, step: 1, default: 100,
-      presets: [30, 100, { value: 500, label: jt('settings.field.noLimit', 'No limit') }],
+      presets: [30, 100, 500],
       scope: SCOPE_CLOUD, tier: 'B', group: 'limits', order: 1,
     },
 
@@ -257,8 +257,8 @@ var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18
       rawKey: 'max_loop_wall_seconds',
       label: jt('engineTuning.maxLoopWallSeconds.label', 'Turn working-time limit'),
       help: jt('app.engineTuning.maxLoopWallSecondsHelp', 'How long a local turn may spend actively working. Time waiting for your approval or your answers does not count against this limit.'),
-      unit: 'seconds', type: 'number', min: 30, max: 86400, step: 30, default: 7200,
-      presets: [3600, 7200, 28800],
+      unit: 'seconds', type: 'number', min: 0, max: 86400, step: 30, default: 0,
+      presets: [{ value: 0, label: jt('settings.field.noLimit', 'No limit') }, 3600, 7200],
       scope: SCOPE_LOCAL, tier: 'A', group: 'timeouts', order: 1,
     },
     {

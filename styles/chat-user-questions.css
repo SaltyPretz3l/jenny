@@ -247,7 +247,7 @@
 
 .user-questions-pill--rec {
   background: color-mix(in srgb, var(--accent) 15%, transparent);
-  color: var(--accent);
+  color: var(--text-link);
 }
 
 /* The right mark: nothing at rest on a single choice, a small square on multi-select;

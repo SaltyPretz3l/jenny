@@ -1,4 +1,6 @@
-const { budgetAttachmentEntries, isTextAttachment } = require('../attachment-service');
+const { budgetAttachmentEntries } = require('../attachment-service');
+const { formatBudgetedAttachmentBlocks } = require('../attachment-metadata');
+const { estimateMessagesTokens } = require('./context-budget-trimmer');
 const { createReasoningEntry } = require('./backend-service-utils');
 const {
   buildInteractiveQuestionBatchTranscript,
@@ -25,22 +27,10 @@ function serializeMessageContent(content) {
   return String(content || '').trim();
 }
 
-function buildPromptWithAttachments(prompt, attachments) {
+function buildPromptWithAttachments(prompt, attachments, budgetOptions) {
   const basePrompt = serializeMessageContent(prompt);
-  const budgeted = budgetAttachmentEntries(attachments);
-  const acceptedTextAttachments = budgeted.accepted.filter((entry) => isTextAttachment(entry));
-  if (!acceptedTextAttachments.length) {
-    return basePrompt;
-  }
-
-  const attachmentBlocks = acceptedTextAttachments
-    .map((entry) => {
-      const promptName = String(entry.promptName || entry.displayName || 'attachment.txt').trim();
-      return `--- file: ${promptName} ---\n${String(entry.text || '').trim()}\n--- end file ---`;
-    })
-    .join('\n\n');
-
-  return `${basePrompt}\n\nAttached files:\n${attachmentBlocks}`.trim();
+  const blocks = formatBudgetedAttachmentBlocks(budgetAttachmentEntries(attachments, budgetOptions));
+  return blocks ? `${basePrompt}\n\nAttached files:\n${blocks}`.trim() : basePrompt;
 }
 
 function normalizeReasoningSentence(value) {
@@ -527,14 +517,14 @@ function buildPreparedMessages(messages, prompt, options = {}) {
     sessionMessages: options.sessionMessages, sessionHandoff: options.sessionHandoff, speakers: options.speakers,
     historyScopeFallback: options.historyScopeFallback,
   });
-  const current = {
-    role: 'user',
-    content: buildPromptWithAttachments(
-      withImagePromptPin(withSkillCommand(currentPromptText(serializeMessageContent(prompt), options.speakers), options.skillInvocation),
-        options.imagePromptPin),
-      options.attachments,
-    ),
-  };
+  const content = withImagePromptPin(
+    withSkillCommand(currentPromptText(serializeMessageContent(prompt), options.speakers), options.skillInvocation),
+    options.imagePromptPin,
+  );
+  const budget = options.attachmentBudget && typeof options.attachmentBudget === 'object'
+    ? { historyTokens: estimateMessagesTokens(folded) + estimateMessagesTokens([{ role: 'user', content }]), ...options.attachmentBudget }
+    : undefined;
+  const current = { role: 'user', content: buildPromptWithAttachments(content, options.attachments, budget) };
   // Row 223: teammate messages just before the prompt join it, so the roles still alternate.
   const last = folded[folded.length - 1];
   if (isTeamRow(last) && typeof last.content === 'string' && typeof current.content === 'string') {

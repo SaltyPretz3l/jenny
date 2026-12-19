@@ -158,11 +158,11 @@ _EXCHANGE_ERRORS = {
     "not_serializable": ("tool_resource_request_not_serializable", ToolExecutionFailure),
     "too_large": ("tool_resource_request_too_large", ToolExecutionFailure),
     "reader_unavailable": ("tool_resource_response_bridge_unavailable", ToolExecutionFailure),
-    "write_failed": ("tool_resource_request_write_failed", ToolExecutionFailure),
+    "write_failed": ("tool_resource_request_write_failed", _UnansweredExchange),
     "cancelled": ("tool_resource_admission_cancelled", _UnansweredExchange),
     "timeout": ("tool_resource_authority_timeout", _UnansweredExchange),
     "incomplete": ("tool_resource_authority_incomplete", _UnansweredExchange),
-    "read_failed": ("tool_resource_response_read_failed", ToolExecutionFailure),
+    "read_failed": ("tool_resource_response_read_failed", _UnansweredExchange),
 }
 
 

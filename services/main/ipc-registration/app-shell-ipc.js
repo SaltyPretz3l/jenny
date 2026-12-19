@@ -55,6 +55,26 @@ function registerAppShellIpcHandlers(ipcMain, {
     setWebSearchSecret: (payload) => applyWebSearchSecret({ backendService, payload }),
     authorization: workspaceAuthorization,
   });
+  registerIpcInvokeHandlers(ipcMain, {
+    'features.getDefaultsAdoptionPreview': () => (
+      typeof shellConfigService?.getDefaultsAdoptionPreview === 'function'
+        ? { ok: true, preview: shellConfigService.getDefaultsAdoptionPreview() }
+        : { ok: false, reason: 'unavailable' }
+    ),
+    'features.applyDefaultsAdoption': (_event, payload) => {
+      if (typeof shellConfigService?.applyDefaultsAdoption !== 'function') return { ok: false, reason: 'unavailable' };
+      const source = payload && typeof payload === 'object' ? payload : {};
+      return shellConfigService.applyDefaultsAdoption({
+        keys: Array.isArray(source.keys) ? source.keys : [],
+        dismiss: source.dismiss === true,
+      });
+    },
+    'features.dismissDefaultsAdoption': () => (
+      typeof shellConfigService?.dismissDefaultsAdoption === 'function'
+        ? { ok: true, preview: shellConfigService.dismissDefaultsAdoption() }
+        : { ok: false, reason: 'unavailable' }
+    ),
+  }, workspaceAuthorization || {});
   try {
     let sessionRef = spellcheckSessionRef;
     try {

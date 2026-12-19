@@ -273,6 +273,8 @@ function redeem(doc, rawInput, ctx) {
     admitted_by: null,
     revoked_at: null,
     revoked_by: null,
+    avatar_icon: null,
+    avatar_color: null,
   };
   doc.members.push(member);
   const device = newDevice(doc, input, member.member_id, ctx);

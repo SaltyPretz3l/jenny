@@ -167,3 +167,57 @@ test('an unusable setting blocks a real launch with a dialog naming the folder, 
   assert.deepEqual(launch.events, ['exit:1']);
   assert.equal(hasSeparateStorageRoot(), false);
 });
+
+
+test('resolveModelsDirectory uses modelsDownloadDir directly without a duplicate models child', (t) => {
+  const os = require('os');
+  const { resolveModelsDirectory } = require('../services/main/storage-roots');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-models-dir-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const profile = path.join(tmp, 'profile');
+  const custom = path.join(tmp, 'Jenny Models');
+  const fallback = resolveModelsDirectory({ userDataPath: profile, storageRoot: profile, modelsDownloadDir: '' });
+  assert.equal(fallback.source, 'storage_root');
+  assert.equal(fallback.dir, path.join(profile, 'models'));
+
+  const direct = resolveModelsDirectory({ userDataPath: profile, storageRoot: profile, modelsDownloadDir: custom });
+  assert.equal(direct.source, 'download_dir');
+  assert.equal(direct.problem, null);
+  assert.equal(direct.dir, path.resolve(custom));
+  assert.equal(path.basename(direct.dir), 'Jenny Models');
+});
+
+test('scanExternalModelLocations bounds, deduplicates, skips helpers/partials, and enforces containment', (t) => {
+  const os = require('os');
+  const { scanExternalModelLocations } = require('../services/main/external-model-scan');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-ext-scan-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const lms = path.join(tmp, 'lm-studio');
+  const outside = path.join(tmp, 'outside');
+  fs.mkdirSync(path.join(lms, 'vendor', 'qwen'), { recursive: true });
+  fs.mkdirSync(outside, { recursive: true });
+  // Write minimal GGUF magic header ('GGUF' + version 3)
+  const ggufHeader = Buffer.alloc(64);
+  ggufHeader.write('GGUF', 0, 'ascii');
+  ggufHeader.writeUInt32LE(3, 4);
+  const model1 = path.join(lms, 'vendor', 'qwen', 'Qwen3.8-8B-Q4_K_M.gguf');
+  const helper1 = path.join(lms, 'vendor', 'qwen', 'mmproj-model-f16.gguf');
+  const partial1 = path.join(lms, 'vendor', 'qwen', 'Qwen3.8-8B.gguf.part');
+  fs.writeFileSync(model1, ggufHeader);
+  fs.writeFileSync(helper1, ggufHeader);
+  fs.writeFileSync(partial1, ggufHeader);
+  const outsideFile = path.join(outside, 'secret.gguf');
+  fs.writeFileSync(outsideFile, ggufHeader);
+  try {
+    fs.symlinkSync(outsideFile, path.join(lms, 'vendor', 'qwen', 'escape.gguf'));
+  } catch (_error) { /* non-admin Windows without symlink privilege: skip symlink case */ }
+
+  const res = scanExternalModelLocations({
+    locations: [{ source: 'lm-studio', label: 'LM Studio', dir: lms }],
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.candidates.length, 1);
+  assert.equal(res.candidates[0].fileName, 'Qwen3.8-8B-Q4_K_M.gguf');
+  assert.ok(res.skipped.some((s) => s.reason === 'helper_or_non_chat'));
+  assert.ok(res.skipped.some((s) => s.reason === 'partial_download'));
+});

@@ -540,7 +540,7 @@
         const callId = normalizeId(job.toolCallId);
         const sessionId = normalizeId(job.sessionId);
         if (jobId && callId && sessionId) {
-          next.set(callId, { jobId, callId, sessionId, command: String(job.command || '').trim() || jt('chat.backgroundJobs.backgroundJob', 'background job'), stopping: state === 'killing' || job.stopRequested === true });
+          next.set(callId, { jobId, callId, sessionId, command: String(job.command || '').trim() || jt('chat.backgroundJobs.backgroundJob', 'background job'), stopping: !job.stopRetryable && (state === 'killing' || job.stopRequested === true) });
         }
       }
       for (const callId of [...active.keys()]) if (!next.has(callId)) removeSlotForCall(callId);

@@ -6,6 +6,7 @@ from typing import Any
 
 from sidecar.ai.tools.workspace_mutation_checkpoint import checkpoint_transition
 from sidecar.ai.tools.workspace_mutation_journal_store import WorkspaceMutationJournalStore
+from sidecar.protocol import API_VERSION
 from sidecar.runtime.continuation_codec import encode_continuation_checkpoint
 from sidecar.runtime.mutation_preparation_recovery import bound_workspace_identity
 
@@ -15,6 +16,7 @@ def release_mutation_checkpoint(
 ) -> dict[str, Any]:
     if (not isinstance(params, dict) or set(params) != {"accept_version", "schema_version",
             "checkpoint", "workspace_root", "device_id", "inode"}
+            or params["accept_version"] != API_VERSION
             or type(params["schema_version"]) is not int or params["schema_version"] != 1):
         raise ValueError("mutation_release_invalid")
     checkpoint = params["checkpoint"]

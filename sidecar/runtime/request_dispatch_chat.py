@@ -216,8 +216,12 @@ def _fresh_build_budget(plan: Any, max_loop_wall_seconds: float, task_cap: int) 
     deadline = getattr(plan, "wall_clock_deadline", None)
     if deadline is not None:
         try:
-            fresh = monotonic() + max(0.0, float(max_loop_wall_seconds))
-            updates["wall_clock_deadline"] = max(float(deadline), fresh)
+            wall_seconds = float(max_loop_wall_seconds)
+            if wall_seconds <= 0.0:
+                updates["wall_clock_deadline"] = None
+            else:
+                fresh = monotonic() + wall_seconds
+                updates["wall_clock_deadline"] = max(float(deadline), fresh)
         except (TypeError, ValueError, OverflowError):
             pass
     remaining = int(getattr(plan, "remaining_iterations", 0) or 0)
@@ -326,9 +330,13 @@ def _workspace_root_refusal(
     # that is entirely workspace-requiring: degrading would then leave the model none
     # of the tools the user asked for, so a clear "set a workspace root" card (the
     # CMP-CFG setup recovery class) beats a silently tool-less answer.
-    mode = str(params.get("mode") or "").strip().lower()
-    policy = _rd_hub.policy_for_mode(mode)
     config = brain_container.stack.config
+    from sidecar.ai.mode_policy import normalize_mode
+
+    raw_mode = params.get("mode") if isinstance(params, dict) else None
+    default_mode = getattr(config, "default_mode", None) or "assist"
+    mode = normalize_mode(raw_mode if isinstance(raw_mode, str) else None, default=default_mode)
+    policy = _rd_hub.policy_for_mode(mode)
     tools_enabled = getattr(config, "tools_enabled", True)
     if isinstance(tools_enabled, str):
         tools_enabled = tools_enabled.strip().lower() in {"true", "1", "yes"}
@@ -640,6 +648,14 @@ def _run_approval_rounds(
         )
         if outcome is not None:
             return chat_response, outcome
+    # JB-204: if the round budget ran out while another approval is still pending,
+    # discard staged mutations and return a clean denied terminal instead of
+    # falling through with an unasked awaiting_approval response.
+    if interactive_approval and chat_response.approval_request is not None:
+        return chat_response, _approval_unavailable_outcome(
+            initialized=initialized, message_id=message_id, chat_response=chat_response,
+            brain_container=brain_container, logger=logger, started_at=started_at,
+        )
     return chat_response, None
 
 
@@ -702,13 +718,6 @@ def process_chat_send_request(
     request_id = request_id_from_params(params, message_id)
     trace_id = trace_id_from_params(params, message_id)
     session_id = session_id_from_params(params)
-    # WO-26: best-effort, additive -- advances workspace-recovery active-use
-    # retention accounting from the optional `workspace_active_use_seconds`
-    # field. No-ops entirely when the field, workspace root, or recovery root
-    # is absent; never raises into the chat.send response.
-    from sidecar.ai.tools.workspace_retention import touch_workspace_active_use
-
-    touch_workspace_active_use(brain_container, params)
     started_at = perf_counter()
     phase_events_enabled = True
     canonical_seq_state = {"seq": 0}
@@ -745,6 +754,10 @@ def process_chat_send_request(
     )
     if refusal is not None:
         return refusal
+    # WO-26 / JB-213: run retention accounting only after preflight checks accept the request.
+    from sidecar.ai.tools.workspace_retention import touch_workspace_active_use
+
+    touch_workspace_active_use(brain_container, params)
 
     with (
         diagnostics_context(trace_id=trace_id, request_id=request_id, session_id=session_id),

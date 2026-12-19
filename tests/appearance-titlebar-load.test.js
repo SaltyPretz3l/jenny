@@ -20,8 +20,8 @@ function createStorage(initial = {}) {
   };
 }
 
-test('titlebarLoad defaults off for fresh, partial and garbled records', () => {
-  assert.equal(appearance.getDefaultAppearancePreferences().titlebarLoad, false);
+test('titlebarLoad defaults on for fresh profiles and off for partial/legacy records', () => {
+  assert.equal(appearance.getDefaultAppearancePreferences().titlebarLoad, true);
   assert.equal(appearance.normalizeAppearancePreferences({}).titlebarLoad, false);
   assert.equal(appearance.normalizeAppearancePreferences({ titlebarLoad: 'yes' }).titlebarLoad, false);
   assert.equal(appearance.normalizeAppearancePreferences({ titlebarLoad: 1 }).titlebarLoad, false);
@@ -58,22 +58,22 @@ test('Settings > General › Machine status offers "Show machine load in the tit
   assert.match(list.textContent, /Show machine load in the title bar/);
   assert.match(list.textContent, /GPU and VRAM as a small read-out next to the health dot\. CPU, GPU and VRAM are always in the health popover\./);
   const metricList = window.document.getElementById('metricList');
-  assert.equal(metricList.hidden, true, 'off by default: no read-out');
-
-  list.dispatchEvent(new window.CustomEvent('inv-toggle-change', {
-    bubbles: true, detail: { id: 'appearanceTitlebarLoadToggle', checked: true },
-  }));
-  await waitForUi(window);
-  assert.equal(window.__rendererState.ui.appearance.titlebarLoad, true);
-  assert.equal(JSON.parse(window.localStorage.getItem('jenny.appearance.v2')).titlebarLoad, true);
-  assert.equal(metricList.hidden, false, 'the read-out appears without a restart');
-  assert.equal(metricList.getAttribute('role'), 'group');
+  assert.equal(metricList.hidden, false, 'on by default on fresh profiles');
 
   list.dispatchEvent(new window.CustomEvent('inv-toggle-change', {
     bubbles: true, detail: { id: 'appearanceTitlebarLoadToggle', checked: false },
   }));
   await waitForUi(window);
+  assert.equal(window.__rendererState.ui.appearance.titlebarLoad, false);
+  assert.equal(JSON.parse(window.localStorage.getItem('jenny.appearance.v2')).titlebarLoad, false);
   assert.equal(metricList.hidden, true);
+
+  list.dispatchEvent(new window.CustomEvent('inv-toggle-change', {
+    bubbles: true, detail: { id: 'appearanceTitlebarLoadToggle', checked: true },
+  }));
+  await waitForUi(window);
+  assert.equal(metricList.hidden, false, 'the read-out reappears without a restart');
+  assert.equal(metricList.getAttribute('role'), 'group');
 });
 
 test('a system stats push through the booted app updates the title-bar read-out', async (t) => {

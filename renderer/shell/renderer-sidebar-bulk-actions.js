@@ -200,13 +200,95 @@
       });
       if (!scheduled) release();
     }
-    function confirmDelete(ids) {
-      try { scheduleDelete(ids); }
+    function isGeneralPersonal(item) {
+      if (!item || item.session_type === 'plugin' || item.team_id) return false;
+      const pid = String(item.project_id || '').trim();
+      return !pid || pid === 'general' || pid === 'project_general';
+    }
+    function runScheduledDelete(targetIds) {
+      if (busy || disposed) return;
+      try { scheduleDelete(targetIds); }
       catch (error) {
         if (batch) mark(batch, false);
         batch = null; setBusy(false); paint();
         callbacks.showSessionActionError(error, jt('sidebarBulkActions.bulkDeleteFailed', 'Bulk Delete Failed'));
       }
+    }
+    async function confirmDeleteWithScratchCheck(ids) {
+      const api = windowRef.jennyShell?.projects;
+      if (typeof api?.listGeneralScratch !== 'function') { scheduleDelete(ids); return; }
+      const candidates = ids.filter((id) => !isBusy(id));
+      const generalIds = candidates.filter((id) => isGeneralPersonal(summary(id)));
+      if (!generalIds.length) { scheduleDelete(ids); return; }
+      setBusy(true); paint();
+      const withScratch = [];
+      const inspectFailed = [];
+      try {
+        for (const id of generalIds) {
+          if (disposed) return;
+          try {
+            const res = await api.listGeneralScratch({ session_id: id });
+            if (res?.ok !== true) inspectFailed.push(id);
+            else if (Array.isArray(res.files) && res.files.length > 0) withScratch.push(id);
+          } catch (_) {
+            inspectFailed.push(id);
+          }
+        }
+      } finally {
+        setBusy(false); paint();
+      }
+      if (disposed) return;
+      // JB-186: fail closed on scratch inspection errors so chats with uninspected scratch files are kept.
+      const protectedSet = new Set([...withScratch, ...inspectFailed]);
+      if (!protectedSet.size) { scheduleDelete(candidates); return; }
+      const cleanIds = candidates.filter((id) => !protectedSet.has(id));
+      if (inspectFailed.length && !withScratch.length) {
+        callbacks.showToastMessage?.(
+          jt('sidebar.sessionActions.scratchInspectFailed', "Could not check this chat's scratch files; chat was kept."),
+          { tone: 'warning' }
+        );
+        if (cleanIds.length) scheduleDelete(cleanIds);
+        return;
+      }
+      const actions = [];
+      if (cleanIds.length > 0) {
+        actions.push({
+          id: 'sidebar-bulk-delete-clean',
+          label: jt('sidebarBulkActions.deleteWithoutFiles', 'Delete {count} without files', { count: String(cleanIds.length) }),
+          kind: 'primary',
+          onClick: () => runScheduledDelete(cleanIds),
+        });
+      }
+      const deletableIds = candidates.filter((id) => !inspectFailed.includes(id));
+      if (deletableIds.length > 0) {
+        actions.push({
+          id: 'sidebar-bulk-delete-all',
+          label: jt('sidebarBulkActions.deleteAnyway', 'Delete anyway'),
+          kind: 'secondary',
+          onClick: () => runScheduledDelete(deletableIds),
+        });
+      }
+      callbacks.showToastMessage?.(
+        jt('sidebarBulkActions.deleteScratchWarning', '{count} selected chat(s) have scratch files that will be permanently deleted. Open them to save files first, or choose how to proceed.', { count: String(withScratch.length) }),
+        {
+          title: jt('sidebar.sessionActions.saveFilesTitle', 'Save scratch files'),
+          tone: 'warning',
+          durationMs: 15000,
+          actions,
+        }
+      );
+    }
+    function confirmDelete(ids) {
+      const api = windowRef.jennyShell?.projects;
+      if (typeof api?.listGeneralScratch !== 'function') {
+        runScheduledDelete(ids);
+        return;
+      }
+      Promise.resolve(confirmDeleteWithScratchCheck(ids)).catch((error) => {
+        if (batch) mark(batch, false);
+        batch = null; setBusy(false); paint();
+        callbacks.showSessionActionError(error, jt('sidebarBulkActions.bulkDeleteFailed', 'Bulk Delete Failed'));
+      });
     }
 
     function show(anchor, heading, items) {

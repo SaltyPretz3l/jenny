@@ -238,10 +238,10 @@ test('a turn budget may reach the largest tools-per-turn setting plus the browse
   const largest = Math.max(...ENGINE_TUNING_FIELDS
     .filter(field => /^(cloudM|m)axToolsPerTurn$/u.test(field.key)).map(field => field.max));
   assert.equal(MAX_CONTINUATION_TOOL_CALL_LIMIT, largest + 30 + 60);
-  assert.equal(MAX_CONTINUATION_TOOL_CALL_LIMIT, 1090);
+  assert.equal(MAX_CONTINUATION_TOOL_CALL_LIMIT, 100_090);
   const atCap = fixture();
   atCap.position.tool_call_limit = MAX_CONTINUATION_TOOL_CALL_LIMIT;
-  assert.equal(normalizeContinuation(atCap).position.tool_call_limit, 1090);
+  assert.equal(normalizeContinuation(atCap).position.tool_call_limit, 100_090);
   const over = fixture();
   over.position.tool_call_limit = MAX_CONTINUATION_TOOL_CALL_LIMIT + 1;
   assertCode(() => normalizeContinuation(over), 'invalid_tool_call_limit');

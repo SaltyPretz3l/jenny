@@ -16,10 +16,9 @@ MAX_CONTINUATION_BODY_BYTES = 1024 * 1024
 # MAX_CONTINUATION_EVENTS_BYTES in services/session-runtime/continuation-events.js.
 MAX_CANONICAL_EVENTS_BYTES = 4 * 1024 * 1024
 MAX_CONTINUATION_TOOL_CALLS = 256  # calls in one batch
-# A turn's budget: the largest tools-per-turn setting (1000) plus the browser's 30 and
-# computer's 60 steps.
-MAX_CONTINUATION_TOOL_CALL_LIMIT = 1090
-MAX_CONTINUATION_ITERATIONS = 10_000
+# Row 261: raised segment ceiling (100_000 tools-per-turn + 30 browser + 60 computer headroom).
+MAX_CONTINUATION_TOOL_CALL_LIMIT = 100_090
+MAX_CONTINUATION_ITERATIONS = 100_000
 MAX_ACTIVE_BUDGET_MS = 7 * 24 * 60 * 60 * 1000
 MAX_SAFE_INTEGER = (2**53) - 1
 MIN_CONTINUATION_BODY_BYTES = 2

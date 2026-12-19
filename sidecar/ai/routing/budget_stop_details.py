@@ -84,6 +84,16 @@ def budget_stop_details(
             "Reply 'resume' to continue."
         )
         return footer, "ai.router.diminishing_returns_stop", data
+    if reason == "uncertain_progress":
+        footer = (
+            "Paused after repeated tool calls without new progress. "
+            "Reply 'resume' to continue, describe a different approach, or stop here."
+        )
+        return (
+            footer,
+            "ai.router.uncertain_progress_pause",
+            {"tool_calls_used": tool_calls_used},
+        )
     if reason == "context_budget":
         tracker = getattr(loop, "budget_tracker", None)
         footer = (

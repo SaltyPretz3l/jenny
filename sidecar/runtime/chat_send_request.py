@@ -195,7 +195,7 @@ def _effective_memory_policy(
         recall_query="\n".join(
             str(message.get("content") or "").strip()
             for message in messages
-            if message.get("role") == "user"
+            if str(message.get("role") or "").strip().lower() == "user"
             and not str(message.get("kind") or "").strip()
             and str(message.get("content") or "").strip()
         )[-600:],

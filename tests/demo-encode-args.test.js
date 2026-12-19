@@ -35,7 +35,7 @@ test('GIF builders produce the exact default ffmpeg arguments', () => {
     '-ss', '0.2',
     '-to', '12.8',
     '-i', 'clip.webm',
-    '-vf', 'fps=15,scale=1280:-2:flags=lanczos,tpad=stop_mode=clone:stop_duration=1.5,fade=t=in:st=0:d=0.3,fade=t=out:st=13.65:d=0.45,palettegen=max_colors=192:stats_mode=diff',
+    '-vf', 'fps=15,scale=1600:-2:flags=lanczos,tpad=stop_mode=clone:stop_duration=1.5,fade=t=in:st=0:d=0.3,fade=t=out:st=13.65:d=0.45,palettegen=max_colors=192:stats_mode=diff',
     'clip.palette.png',
   ]);
 
@@ -51,7 +51,7 @@ test('GIF builders produce the exact default ffmpeg arguments', () => {
     '-to', '12.8',
     '-i', 'clip.webm',
     '-i', 'clip.palette.png',
-    '-lavfi', 'fps=15,scale=1280:-2:flags=lanczos,tpad=stop_mode=clone:stop_duration=1.5,fade=t=in:st=0:d=0.3,fade=t=out:st=13.65:d=0.45[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle',
+    '-lavfi', 'fps=15,scale=1600:-2:flags=lanczos,tpad=stop_mode=clone:stop_duration=1.5,fade=t=in:st=0:d=0.3,fade=t=out:st=13.65:d=0.45[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle',
     '-loop', '0',
     'clip.gif',
   ]);

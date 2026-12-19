@@ -29,7 +29,7 @@ test('an unfocused window shows a default toast with only title, body and silent
   assert.deepEqual(harness.notifications[0].options, {
     title: 'Reply ready',
     body: 'Trip planning',
-    silent: false,
+    silent: true,
   });
   assert.equal(harness.notifications[0].showCalls, 1);
   assert.deepEqual(harness.logsFor('desktop_notifier.shown'), [{
@@ -410,7 +410,7 @@ function jennyUpdate(n, overrides = {}) {
 test('the jenny category shows with its own switch and keeps its preview', () => {
   const h = createHarness({ settings: { onlyWhenUnfocused: true, replyPreview: true } });
   assert.equal(h.notifier.notify(candidate({ category: 'jenny', key: 'turn:check', title: 'Check done: Morning PR sweep', body: 'Jenny', preview: 'Two PRs need review.' })), true);
-  assert.deepEqual(h.notifications[0].options, { title: 'Check done: Morning PR sweep', body: 'Two PRs need review.', silent: false });
+  assert.deepEqual(h.notifications[0].options, { title: 'Check done: Morning PR sweep', body: 'Two PRs need review.', silent: true });
   h.state.settings = { categories: { jenny: false } };
   assert.equal(h.notifier.notify(candidate({ category: 'jenny', key: 'turn:check-2', title: 'Check done' })), false);
   assert.equal(h.notifier.notify(candidate({ key: 'turn:own' })), true, 'replies keep their own switch');
@@ -529,7 +529,7 @@ test('item 18: the counted title and senders line are clipped to the title and b
 test('item 17: preview off shows the body; focus starts a fresh count; the counted toast opens the newest message', () => {
   const h = createHarness({ settings: { onlyWhenUnfocused: true, replyPreview: false } });
   h.notifier.notify(teamMessage(1));
-  assert.deepEqual(h.notifications[0].options, { title: 'Maya in #jenny', body: 'New message', silent: false }, 'no preview with the switch off');
+  assert.deepEqual(h.notifications[0].options, { title: 'Maya in #jenny', body: 'New message', silent: true }, 'no preview with the switch off');
   h.notifier.notify(teamMessage(2, { sender: 'Dot', threadRootId: 'msg_1' }));
   assert.deepEqual([h.notifications[1].options.title, h.notifications[1].options.body], ['2 new messages in #jenny', 'Maya, Dot']);
   h.notifications[1].click();
@@ -546,7 +546,7 @@ test('item 17: preview off shows the body; focus starts a fresh count; the count
 test('a click on a team toast sends only its routing ids back; the switch off suppresses team only', () => {
   const h = createHarness({ settings: { onlyWhenUnfocused: true, replyPreview: true } });
   assert.equal(h.notifier.notify(teamMessage(4, { threadRootId: 'msg_1' })), true);
-  assert.deepEqual(h.notifications[0].options, { title: 'Maya in #jenny', body: 'line 4', silent: false });
+  assert.deepEqual(h.notifications[0].options, { title: 'Maya in #jenny', body: 'line 4', silent: true });
   h.notifications[0].click();
   assert.deepEqual(h.bridgeEvents, [{ event: 'notifications.onOpen', payload: { sessionId: '', category: 'team', key: 'team:msg_4',
     teamId: TEAM_ID, channelId: 'chan_jenny', messageId: 'msg_4', threadRootId: 'msg_1', seq: 4 } }]);
@@ -560,7 +560,7 @@ test('team messages in one channel share one counted toast naming three senders,
   const h = createHarness();
   h.notifier.notify(teamMessage(1));
   h.notifier.notify(teamMessage(2, { sender: 'Dot' }));
-  assert.deepEqual(h.notifications[1].options, { title: '2 new messages in #jenny', body: 'Maya, Dot', silent: false });
+  assert.deepEqual(h.notifications[1].options, { title: '2 new messages in #jenny', body: 'Maya, Dot', silent: true });
   h.notifier.notify(teamMessage(3, { sender: 'Maya' }));
   h.notifier.notify(teamMessage(4, { sender: 'Ann' }));
   h.notifier.notify(teamMessage(5, { sender: 'Lee' }));

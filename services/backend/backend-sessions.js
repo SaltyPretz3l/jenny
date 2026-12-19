@@ -462,6 +462,12 @@ async function cleanupDeletedSession(
     );
   }
 
+  if (service.generalScratchService) {
+    await runDeleteCleanupStep(service, sessionId, cleanupErrors, 'general_scratch', async () => {
+      const result = await service.generalScratchService.deleteScratchForSession(sessionId, { afterCommit: true });
+      if (!result.ok) throw new Error(result.reason);
+    });
+  }
   await runSessionPurges(service, sessionId, cleanupErrors, runDeleteCleanupStep, tally, { spillRoots });
 
   return {
@@ -640,7 +646,7 @@ async function setSessionPreferences(service, sessionId, preferences = {}) {
     if (controller) delete controller.unattendedPauseRequested;
     const approvalMode = runMode === 'auto' ? 'auto_run' : 'prompt';
     const readOnly = runMode === 'plan' || runMode === 'propose' || stored.plan_mode === true;
-    service.sidecarClient.notifySessionRunModeUpdated({ sessionId, approvalMode, readOnly });
+    service.sidecarClient.notifySessionRunModeUpdated({ sessionId, approvalMode, readOnly, requestId: streamId });
     // The execution authority fails the in-flight request on its next
     // revalidation (run_mode_changed), except Ask -> Auto, which it follows;
     // this line is the log's only cause.
@@ -693,6 +699,7 @@ function pauseSessionAutoRun(service, sessionId, {
   const readOnly = runMode === 'plan' || session.plan_mode === true;
   service.sidecarClient.notifySessionRunModeUpdated({
     sessionId,
+    requestId: activeStreamId,
     approvalMode: 'prompt',
     readOnly,
     reason,

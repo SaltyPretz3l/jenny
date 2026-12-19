@@ -127,11 +127,11 @@ test('disposal during loading builds nothing and runs no queued callback', async
 test('the titlebar load switch on chat loads Settings and persists before first opening', async (t) => {
   const { window, dispose } = await loadRendererApp();
   t.after(dispose);
-  window.document.dispatchEvent(new window.CustomEvent('jenny:titlebar-load-toggle', { detail: { enabled: true } }));
+  window.document.dispatchEvent(new window.CustomEvent('jenny:titlebar-load-toggle', { detail: { enabled: false } }));
   await waitForUi(window, 100);
   assert.equal(window.__rendererState.ui.activeView, 'chat');
-  assert.equal(window.__rendererState.ui.appearance.titlebarLoad, true);
-  assert.equal(JSON.parse(window.localStorage.getItem('jenny.appearance.v2')).titlebarLoad, true);
+  assert.equal(window.__rendererState.ui.appearance.titlebarLoad, false);
+  assert.equal(JSON.parse(window.localStorage.getItem('jenny.appearance.v2')).titlebarLoad, false);
   assert.deepEqual(window.scriptLoaderUtils.requests.filter((src) => manifest.some(([entry]) => entry === src)), manifest.map(([src]) => src));
 });
 

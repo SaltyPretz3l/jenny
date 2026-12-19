@@ -40,6 +40,7 @@
   const CLAIM_SKEW_MS = 60_000;
 
   function inv() { return globalThis.inventory || {}; }
+  function avatarsApi() { return globalThis.rendererTeamAvatars || (typeof require === 'function' ? require('./renderer-team-avatars') : null); }
   // Row 223 Phase 7: the chips under a sent message and their clicks (renderer-team-composer-refs.js, resolved when used).
   function refsApi() { return globalThis.rendererTeamComposerRefs || (typeof require === 'function' ? require('./renderer-team-composer-refs') : null); }
 
@@ -210,6 +211,8 @@
   // ------------------------------------------------------------------- rows
 
   function avatarHtml(author) {
+    const api = avatarsApi();
+    if (api && typeof api.avatarHtml === 'function') return api.avatarHtml(author);
     return '<span class="team-avatar"' + (author.jenny ? ' data-jenny="true"' : '') + (author.former ? ' data-former="true"' : '')
       + ' aria-hidden="true">' + (author.former ? '' : escapeHtml(author.initial)) + '</span>';
   }

@@ -3,7 +3,7 @@
 const RESUMABLE_STOPS = new Set([
   'tool_cap',
   'max_iterations',
-  'diminishing_returns',
+  'uncertain_progress', 'diminishing_returns',
   'context_budget',
 ]);
 

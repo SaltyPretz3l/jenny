@@ -65,6 +65,26 @@ function registerSessionRuntimeIpcHandlers(ipcMainLike, {
     'projects.revealFolder': (_event, payload) => applicationService.revealProjectFolder(payload, {
       openFolder: shell && typeof shell.openPath === 'function' ? (folder) => shell.openPath(folder) : null,
     }),
+    'projects.listGeneralScratch': (_event, payload) => (
+      typeof applicationService.listGeneralScratch === 'function'
+        ? applicationService.listGeneralScratch(payload)
+        : { ok: false, reason: 'unavailable' }
+    ),
+    'projects.promoteGeneralScratch': (_event, payload) => (
+      typeof applicationService.promoteGeneralScratch === 'function'
+        ? applicationService.promoteGeneralScratch(payload, { pickFolder })
+        : { ok: false, reason: 'unavailable' }
+    ),
+    'projects.exportGeneralScratch': (_event, payload) => (
+      typeof applicationService.exportGeneralScratch === 'function'
+        ? applicationService.exportGeneralScratch(payload, { pickFolder })
+        : { ok: false, reason: 'unavailable' }
+    ),
+    'projects.deleteGeneralScratch': (_event, payload) => (
+      typeof applicationService.deleteGeneralScratch === 'function'
+        ? applicationService.deleteGeneralScratch(payload)
+        : { ok: false, reason: 'unavailable' }
+    ),
     'permissionReview.getState': (_event, payload) => (
       applicationService.getPermissionReviewState(payload)
     ),

@@ -137,11 +137,12 @@ def restore_quota_or_refuse(
         ) from error
 
 
-def _approval_resume_deadline(plan: Any, *, max_loop_wall_seconds: float) -> float:
+def _approval_resume_deadline(plan: Any, *, max_loop_wall_seconds: float) -> float | None:
     existing = getattr(plan, "wall_clock_deadline", None)
     if existing is not None:
         return float(existing)
-    return time.monotonic() + max(0.0, float(max_loop_wall_seconds))
+    wall_seconds = float(max_loop_wall_seconds)
+    return None if wall_seconds <= 0.0 else time.monotonic() + wall_seconds
 
 
 def _approval_resume_exhausted_factory(

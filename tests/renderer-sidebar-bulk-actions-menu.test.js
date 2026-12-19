@@ -218,3 +218,40 @@ test('the Delete key on a row outside the selection does nothing', t => {
   assert.equal(event.defaultPrevented, false);
   assert.equal(h.doc.querySelector('.inv-context-menu'), null);
 });
+
+test('JB-186: bulk delete warns before removing General chats with scratch files and fails closed on inspection error', async t => {
+  const richToasts = [];
+  const h = harness(t, {
+    overrides: { showToastMessage: (message, options) => richToasts.push({ message, options }) },
+  });
+  h.W.jennyShell = {
+    projects: {
+      listGeneralScratch: async ({ session_id }) => {
+        if (session_id === 'a') return { ok: true, files: [{ relPath: 'notes.md' }] };
+        if (session_id === 'b') return { ok: true, files: [] };
+        return { ok: false, reason: 'io_error' };
+      },
+    },
+  };
+  h.ctrl('a'); h.ctrl('b'); h.ctrl('c');
+  h.key('a', 'Delete');
+  h.pick('Delete 3 chats');
+  await settle();
+
+  // Neither the scratch chat 'a' nor the uninspected chat 'c' is deleted automatically.
+  assert.equal(h.scheduled(), undefined, 'must not schedule delete immediately when scratch files exist');
+  const warning = richToasts.at(-1);
+  assert.ok(warning, 'warning toast shown');
+  assert.match(warning.message, /scratch files/i);
+  const cleanBtn = warning.options.actions.find((act) => act.id === 'sidebar-bulk-delete-clean');
+  assert.ok(cleanBtn, 'offers Delete without files action');
+  cleanBtn.onClick();
+  assert.deepEqual(h.state.ui.pendingSessionDeletes, ['b'], 'only clean chat b is scheduled');
+  h.scheduled().onUndo();
+
+  // Choosing "Delete anyway" still keeps uninspected chat 'c' (fail-closed) while deleting 'a' and 'b'.
+  const allBtn = warning.options.actions.find((act) => act.id === 'sidebar-bulk-delete-all');
+  assert.ok(allBtn);
+  allBtn.onClick();
+  assert.deepEqual(h.state.ui.pendingSessionDeletes, ['a', 'b']);
+});

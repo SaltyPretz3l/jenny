@@ -28,7 +28,7 @@ _REQUIRED_FIELDS = frozenset({
 })
 # ``spill_tag``: the chat's 12-hex tag, added by the sidecar after admission so the tool
 # process names its spills for that chat (JB-038); never the chat id itself.
-_OPTIONAL_FIELDS = frozenset({"skills_config", "spill_tag"})
+_OPTIONAL_FIELDS = frozenset({"skills_config", "spill_tag", "general_scratch_root"})
 _MAX_KNOWLEDGE_ROOTS = 32
 _SPILL_TAG_CHARS = 12
 # One journal store per (recovery root, workspace root): its commit hook is bound
@@ -227,7 +227,8 @@ def _journal_store(recovery_root: str, root: Path) -> Any:
 
 
 def builtin_request_scope(
-    arguments: object, *, legacy_workspace: WorkspaceGuard, host_config: Any
+    arguments: object, *, legacy_workspace: WorkspaceGuard, host_config: Any,
+    scratch_file_tool: bool = False,
 ) -> BuiltinRequestScope | None:
     if not isinstance(arguments, dict) or TRUSTED_EXECUTION_CONTEXT_KEY not in arguments:
         return None
@@ -240,6 +241,20 @@ def builtin_request_scope(
     ):
         raise _invalid()
     workspace, device_id, inode = _bound_workspace(value, host_config)
+    scratch = value.get("general_scratch_root")
+    if scratch is not None:
+        if (
+            _hosted(host_config) or _boundary(host_config)[0] or workspace.root is not None
+            or value.get("project_id") != "project_general" or not isinstance(scratch, str)
+            or not Path(scratch).is_absolute() or Path(scratch).parent.name != "general-scratch"
+            or Path(scratch).name in {"", ".", ".."}
+        ):
+            raise _invalid()
+        # Electron creates the directory only after admitting a typed file operation.
+        if scratch_file_tool:
+            workspace, device_id, inode = _bound_workspace(
+                {**value, "root_path": scratch, "root_id": _root_id(Path(scratch))}, host_config,
+            )
     _attach_recovery_owner(workspace, host_config)
     raw_roots = value.get("knowledge_roots")
     if (
@@ -273,8 +288,11 @@ _WORKSPACE_MUTATION_LOCKS: dict[str, threading.RLock] = {}
 def acquire_mutation_lock_interruptible(
     workspace: WorkspaceGuard, *, abort_event: threading.Event | None = None
 ):
-    """Serialize side-effecting calls per workspace root while honoring cancel (JB-115)."""
-    key = normalized_path(workspace.root.resolve()) if workspace.root is not None else "<no-root>"
+    """Serialize workspace mutations while honoring cancellation."""
+    if workspace.root is None:
+        yield
+        return
+    key = normalized_path(workspace.root.resolve())
     with _WORKSPACE_MUTATION_LOCKS_GUARD:
         lock = _WORKSPACE_MUTATION_LOCKS.get(key)
         if lock is None:

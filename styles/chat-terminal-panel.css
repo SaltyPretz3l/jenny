@@ -253,7 +253,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--text-link);
   font: inherit;
   cursor: pointer;
 }
@@ -286,11 +286,11 @@
   padding: 0 var(--space-1);
   border: 0;
   background: transparent;
-  color: var(--accent);
+  color: var(--text-link);
   font: inherit;
   font-size: var(--font-size-caption);
   cursor: pointer;
 }
 .tool-terminal-open:hover { text-decoration: underline; }
-.tool-terminal-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-sm, 4px); }
+.tool-terminal-open:focus-visible { outline: 2px solid var(--focus-outline); outline-offset: 2px; border-radius: var(--radius-sm, 4px); }
 .approval-gap-row:has(.tool-terminal-open) { display: flex; align-items: center; flex-wrap: wrap; }

@@ -182,10 +182,24 @@
       showToastMessage(degraded ? jt('sidebar.sessionActions.deletedPartial', 'Chat deleted. Some of its files could not be removed.') : jt('sidebar.sessionActions.deletedFreed', 'Chat deleted. Freed {size}.', { size: windowRef.dataLifecycleUtils?.formatBytes?.(bytes) || `${bytes} B` }), { tone: degraded ? 'warning' : 'info', source: TOAST_SOURCE.sessionAction, ...(degraded && openYourData ? { actions: [{ id: 'open-your-data', label: jt('sidebar.sessionActions.openYourData', 'Your data'), kind: 'secondary', onClick: openYourData }] } : {}) });
     }
 
-    function requestDeleteSession(sessionId) {
+    const scratchActions = windowRef.rendererLifecycleSessionActions
+      || (typeof require === 'function' ? require('./renderer-lifecycle-session-actions') : null);
+    const isGeneralPersonalSession = (summary) => Boolean(scratchActions?.isGeneralPersonalSession(summary, isPrimary));
+    const makeProjectFromSession = (sessionId) => scratchActions?.makeProjectFromSession({
+      sessionId, windowRef, getProjectSwitcher, refreshSessions, showToastMessage, showSessionActionError, TOAST_SOURCE, jt,
+    });
+
+    function requestDeleteSession(sessionId, options = {}) {
       const summary = getSummary(sessionId);
       if (!summary || isPrimary(summary) || state.ui.sidebarBulkBusy || metaPending.has(sessionId) || isSessionPendingDelete(sessionId)) {
         return false;
+      }
+      if (!options.skipScratchPrompt && isGeneralPersonalSession(summary)
+        && scratchActions?.promptScratchBeforeDelete({
+          sessionId, windowRef, showToastMessage, TOAST_SOURCE, jt,
+          proceedDelete: (nextOpts) => requestDeleteSession(sessionId, nextOpts),
+        })) {
+        return true;
       }
       const title = clipTitle(summary.title);
       const activityStamp = buildActivityStamp(summary);
@@ -213,7 +227,8 @@
               return;
             }
             try {
-              reportDeleteOutcome(await hardDeleteSession(sessionId));
+              const outcome = await hardDeleteSession(sessionId);
+              reportDeleteOutcome(outcome);
             } finally {
               state.ui.pendingSessionDeletes = getPendingDeleteIds().filter((id) => id !== sessionId);
             }
@@ -424,9 +439,13 @@
           }, { separator: true }]
         : [];
       // Plugin sessions belong to their provider, not to a project.
-      const moveItems = typeof getProjectSwitcher === 'function' && summary.session_type !== 'plugin' && !primary
-        ? [{ label: jt('sidebar.sessionActions.moveToProject', 'Move to project ›'), action: () => openMoveToProject(sessionId, trigger) }]
+      const makeProjectItems = isGeneralPersonalSession(summary) && summary.general_scratch_enabled === true
+        && typeof windowRef.jennyShell?.projects?.promoteGeneralScratch === 'function'
+        ? [{ label: jt('sidebar.sessionActions.makeProject', 'Make project'), action: () => makeProjectFromSession(sessionId) }]
         : [];
+      const moveItems = typeof getProjectSwitcher === 'function' && summary.session_type !== 'plugin' && !primary
+        ? [...makeProjectItems, { label: jt('sidebar.sessionActions.moveToProject', 'Move to project ›'), action: () => openMoveToProject(sessionId, trigger) }]
+        : makeProjectItems;
       // Linking is reachable from here even with one open chat (the rail's
       // tab menu needs two tabs to exist). Same labels as the tab menu.
       const linkedCount = (summary.linked_session_ids || []).filter(Boolean).length;
@@ -491,64 +510,9 @@
       return true;
     }
 
-    /* Sweep is two-step: a dry run sizes the batch, then a toast action
-       performs the actual deletes — no window.confirm, mirroring the
-       undo-toast posture of single deletes. */
-    async function sweepEmptyChats() {
-      let dryRun;
-      try {
-        dryRun = await windowRef.jennyShell.sessions.sweepEmpty({
-          dryRun: true,
-          currentSessionId: state.currentSessionId || null,
-        });
-      } catch (error) {
-        showSessionActionError(error, jt('sidebar.sessionActions.sweepFailed', 'Sweep Failed'));
-        return;
-      }
-      const candidateCount = Array.isArray(dryRun?.candidateIds) ? dryRun.candidateIds.length : 0;
-      if (!candidateCount) {
-        showToastMessage(jt('sidebar.sessionActions.noEmptyChats', 'No empty chats to sweep.'), {
-          title: jt('sidebar.sessionActions.sweepEmptyChatsTitle', 'Sweep Empty Chats'),
-          tone: 'info',
-          source: TOAST_SOURCE.sessionAction,
-          dedupeKey: `${TOAST_SOURCE.sessionAction}:sweep-empty`,
-        });
-        return;
-      }
-      showToastMessage(
-        jtn('sidebar.sessionActions.sweepConfirmMessage', candidateCount, { count: candidateCount }, 'Sweeping will delete {count} empty chat (untitled, no messages).', 'Sweeping will delete {count} empty chats (untitled, no messages).'),
-        {
-          title: jt('sidebar.sessionActions.sweepEmptyChatsTitle', 'Sweep Empty Chats'),
-          tone: 'warning',
-          durationMs: 10000,
-          source: TOAST_SOURCE.sessionAction,
-          actions: [
-            {
-              id: 'session-sweep-confirm',
-              label: jt('sidebar.sessionActions.deleteCount', 'Delete {count}', { count: candidateCount }),
-              kind: 'primary',
-              onClick: () => {
-                runSweep().catch((error) => showSessionActionError(error, jt('sidebar.sessionActions.sweepFailed', 'Sweep Failed')));
-              },
-            },
-          ],
-        }
-      );
-    }
-
-    async function runSweep() {
-      const result = await windowRef.jennyShell.sessions.sweepEmpty({
-        dryRun: false,
-        currentSessionId: state.currentSessionId || null,
-      });
-      const deleted = Number(result?.deleted || 0);
-      await refreshSessions();
-      renderSessions();
-      appendClientLog('INFO', 'sessions.swept_empty', { deleted });
-      showToastMessage(jtn('sidebar.sessionActions.sweptEmptyChats', deleted, { count: deleted }, 'Swept {count} empty chat.', 'Swept {count} empty chats.'), {
-        tone: 'success',
-        source: TOAST_SOURCE.sessionAction,
-        dedupeKey: `${TOAST_SOURCE.sessionAction}:sweep-done`,
+    function sweepEmptyChats() {
+      return scratchActions?.sweepEmptyChats({
+        state, windowRef, refreshSessions, renderSessions, appendClientLog, showToastMessage, showSessionActionError, TOAST_SOURCE, jt, jtn,
       });
     }
 

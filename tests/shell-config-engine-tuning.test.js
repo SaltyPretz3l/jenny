@@ -42,7 +42,7 @@ test('normalizeEngineTuning keeps only in-bounds non-default overrides', () => {
 test('normalizeEngineTuning drops out-of-bounds values instead of clamping', () => {
   // Clamping here would show the user a value the sidecar never received:
   // config.py's _as_bounded_int falls back to its default for out-of-range input.
-  const normalized = normalizeEngineTuning({ maxToolsPerTurn: 5000, maxSubAgentConcurrency: 0 });
+  const normalized = normalizeEngineTuning({ maxToolsPerTurn: 200000, maxSubAgentConcurrency: 0 });
   assert.deepEqual(normalized, {});
 });
 
@@ -141,7 +141,7 @@ test('updateEngineTuning clears rather than retains on an invalid value', () => 
   // Retaining the old override would leave the UI and the engine disagreeing
   // about a field the user just tried to change.
   const host = createHost({ maxToolsPerTurn: 7 });
-  const next = host.updateEngineTuning({ maxToolsPerTurn: 5000 });
+  const next = host.updateEngineTuning({ maxToolsPerTurn: 200000 });
   assert.ok(!('maxToolsPerTurn' in next));
 });
 
@@ -200,9 +200,12 @@ test('v61/v62 drop stored work-budget overrides in [originalDefault, newDefault)
     },
   });
   assert.equal(state.version, CONFIG_VERSION);
+  // v61/v62 dropped overrides in [originalDefault, newDefault); v64 preserves legacy defaults for unset local budgets.
   assert.deepEqual(state.engineTuning, {
     maxCodeIntelligenceToolCallsPerTurn: 8,
     maxToolCallsPerSession: 1500,
+    maxTaskLoopIterations: 300,
+    maxLoopWallSeconds: 7200,
   });
 });
 
@@ -264,10 +267,24 @@ test('v61/v62 keep a lowered value below the original default and values at or a
       maxChatLoopIterations: '120',
     },
   });
-  assert.deepEqual(state.engineTuning, { maxToolsPerTurn: 700, maxSubAgentLoopIterations: 12 });
+  assert.deepEqual(state.engineTuning, {
+    maxToolsPerTurn: 700,
+    maxSubAgentLoopIterations: 12,
+    maxTaskLoopIterations: 300,
+    maxToolCallsPerSession: 10000,
+    maxWebToolCallsPerTurn: 100,
+    maxLoopWallSeconds: 7200,
+  });
 });
 
 test('a config already at v62 is not migrated again', () => {
   const state = normalizeState({ version: 62, engineTuning: { maxToolsPerTurn: 100, maxChatLoopIterations: 40 } });
-  assert.deepEqual(state.engineTuning, { maxToolsPerTurn: 100, maxChatLoopIterations: 40 });
+  assert.deepEqual(state.engineTuning, {
+    maxToolsPerTurn: 100,
+    maxChatLoopIterations: 40,
+    maxTaskLoopIterations: 300,
+    maxToolCallsPerSession: 10000,
+    maxWebToolCallsPerTurn: 100,
+    maxLoopWallSeconds: 7200,
+  });
 });

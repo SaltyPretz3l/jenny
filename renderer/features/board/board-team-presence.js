@@ -101,10 +101,17 @@
     }
 
     const inside = (n) => typeof n === 'number' && Math.abs(n) <= COORD_MAX; // not NaN, not infinite
-    // A member's hue: their place among the team's member ids (the same on every screen, and apart for the eight a team has); an id no roster names is hashed.
+    // A member's hue: their chosen personal avatar color when set (matching data-hue="0".."7"), else their place among sorted member ids; an unlisted id is hashed.
+    const COLOR_ORDER = ['indigo', 'cyan', 'amber', 'emerald', 'coral', 'violet', 'lime', 'orange'];
     function hues() {
-      const roster = data.ctxOf(source.scope.teamId).roster.map((member) => member.member_id).sort();
-      return (id) => (roster.includes(id) ? roster.indexOf(id) : hashOf(id)) % MEMBERS_MAX;
+      const members = data.ctxOf(source.scope.teamId).roster || [];
+      const chosen = new Map();
+      for (const m of members) {
+        const idx = m && typeof m.avatar_color === 'string' ? COLOR_ORDER.indexOf(m.avatar_color) : -1;
+        if (idx >= 0) chosen.set(m.member_id, idx);
+      }
+      const roster = members.map((member) => member.member_id).sort();
+      return (id) => (chosen.has(id) ? chosen.get(id) : (roster.includes(id) ? roster.indexOf(id) : hashOf(id)) % MEMBERS_MAX);
     }
     function drawPointers(state, self) {
       const seen = new Set();

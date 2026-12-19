@@ -76,11 +76,11 @@ test('without a notifications block the reminder toast keeps its sound', () => {
   harness.notifier.tick();
   assert.equal(harness.notifications.length, 1);
   assert.deepEqual(harness.logs.filter((entry) => entry.event === 'reminder_notifier.shown').map((entry) => entry.details),
-    [{ silent: false }]);
+    [{ silent: true }]);
   assert.deepEqual(harness.notifications[0].options, {
     title: 'Stretch',
     body: 'Stand up and stretch.',
-    silent: false,
+    silent: true,
   });
 });
 
@@ -170,7 +170,7 @@ test('a throwing settings read falls back to defaults and logs once', () => {
   });
   assert.doesNotThrow(() => harness.notifier.tick());
   assert.equal(harness.notifications.length, 1);
-  assert.equal(harness.notifications[0].options.silent, false);
+  assert.equal(harness.notifications[0].options.silent, true);
   assert.equal(
     harness.logs.filter((entry) => entry.event === 'reminder_notifier.settings_failed').length,
     1

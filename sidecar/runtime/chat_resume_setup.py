@@ -89,7 +89,7 @@ def build_resume_runtime(  # noqa: PLR0913 - the closure's request inputs, passe
     *,
     plan: ApprovalPlan,
     stack: Any,
-    resume_deadline: float,
+    resume_deadline: float | None,
     seq_state: dict[str, int],
     stream_notifications: bool,
     notification_writer: Any | None,

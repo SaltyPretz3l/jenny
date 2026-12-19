@@ -59,7 +59,7 @@
   const NO_THREADS = { rootOfItem: () => null, threadOf: () => null, mayReply: () => false, replyButton: () => '' };
   // `refChips`: { rowHtml(message) } (renderer-team-project-refs.js), the chips under a sent teammate message, or null.
   // `files`: { html(ownerKey, attachments) } (renderer-team-project-attachments.js), the files of a sent ask, under its text, or null.
-  function createRows({ nameOf, markdown, liveMarkdown = markdown, timeText, dayLabel, roleOf = () => '', marks = () => null, online = () => true, threads = () => NO_THREADS, refChips = null, files = null, versionsOpen = () => false }) {
+  function createRows({ nameOf, avatarOf = () => null, markdown, liveMarkdown = markdown, timeText, dayLabel, roleOf = () => '', marks = () => null, online = () => true, threads = () => NO_THREADS, refChips = null, files = null, versionsOpen = () => false }) {
     const cache = new Map(); // 'm:' or 't:' + id -> { key, html }
     const bodies = new Map(); // the same key -> { text, html }
     const leadBodies = new Map(); // turn key -> { text, html }
@@ -68,9 +68,15 @@
 
     // As renderer-team-channels.js resolves an author, with the person's name ("Maya", not "You", as #team).
     function author(a) {
-      if (a && a.kind === 'jenny') return { name: jt('team.conv.jenny', 'Jenny'), initial: 'J', jenny: true };
-      const name = a && str(a.member_id) ? nameFor(a.member_id) : '';
-      return name ? { name, initial: Array.from(name)[0] || '' } : { name: jt('team.chat.formerMember', 'Former member'), initial: '', former: true };
+      if (a && a.kind === 'jenny') return { name: jt('team.conv.jenny', 'Jenny'), initial: 'J', jenny: true, avatarIcon: null, avatarColor: null, avatarKey: '' };
+      const id = a && str(a.member_id) ? a.member_id : '';
+      const name = id ? nameFor(id) : '';
+      if (!name) return { name: jt('team.chat.formerMember', 'Former member'), initial: '', former: true, avatarIcon: null, avatarColor: null, avatarKey: '' };
+      const av = typeof avatarOf === 'function' ? avatarOf(id) : null;
+      const avatarIcon = (av && av.icon) || null;
+      const avatarColor = (av && av.color) || null;
+      const avatarKey = avatarIcon || avatarColor ? (avatarIcon || '') + ':' + (avatarColor || '') : '';
+      return { name, initial: Array.from(name)[0] || '', avatarIcon, avatarColor, avatarKey };
     }
     const ctx = { author, nameOf: nameFor, get online() { return online(); } };
 
@@ -236,7 +242,7 @@
           const histOpen = Boolean(s.team && !s.message.deleted && s.message.edited_at && versionsOpen(s.id));
           const editsSig = histOpen && Array.isArray(s.raw && s.raw.edits) ? s.raw.edits.map((e) => (e ? e.edited_at : '')).join(',') : '';
           const streamKey = s.turn && s.live && s.finalText && typeof streamKeyOf === 'function' ? str(streamKeyOf(item)) : '';
-          const key = [first, who.name, who.former ? 1 : 0, role, s.message.created_at, timeText(s.message.created_at), streamKey ? '' : s.message.text, s.leadIn || '', streamKey ? '' : (s.finalText || ''), s.copyId, beforeHtml, afterHtml, foot, s.mentions.join(','),
+          const key = [first, who.name, who.former ? 1 : 0, who.avatarKey || '', role, s.message.created_at, timeText(s.message.created_at), streamKey ? '' : s.message.text, s.leadIn || '', streamKey ? '' : (s.finalText || ''), s.copyId, beforeHtml, afterHtml, foot, s.mentions.join(','),
             s.message.edited_at || '', histOpen ? 1 : 0, editsSig, s.message.deleted ? s.message.deleted.by : '', mark ? mark.sig + '|' + (mark.smiley || '') : '', online(),
             s.message.reply_count, s.message.last_reply_at || '', s.thread ? s.thread.reply : '', links, sent, streamKey].join(SEP);
           const hit = cache.get(s.key);

@@ -139,6 +139,23 @@ def _outside_workspace_failure(*, home_expanded: bool) -> ToolExecutionFailure:
     )
 
 
+_JOURNAL_LOCKS_GUARD = threading.Lock()
+_JOURNAL_LOCKS: dict[str, threading.RLock] = {}
+
+
+def _shared_journal_lock(root: Path | None) -> threading.RLock:
+    """Share one journal lock across all WorkspaceGuard instances for the same root (JB-146)."""
+    if root is None:
+        return threading.RLock()
+    key = os.path.normcase(os.path.normpath(str(root)))
+    with _JOURNAL_LOCKS_GUARD:
+        lock = _JOURNAL_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _JOURNAL_LOCKS[key] = lock
+        return lock
+
+
 class WorkspaceGuard:
     def __init__(
         self,
@@ -150,7 +167,7 @@ class WorkspaceGuard:
         self._root, self._root_error = self._resolve_root(workspace_root)
         self.pre_change_snapshot_root = pre_change_snapshot_root
         self.mutation_journal = mutation_journal
-        self._journal_lock = threading.RLock()
+        self._journal_lock = _shared_journal_lock(self._root)
 
     @property
     def root(self) -> Path | None:

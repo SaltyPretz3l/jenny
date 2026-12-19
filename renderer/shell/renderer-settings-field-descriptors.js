@@ -47,8 +47,14 @@
     const list = typeof source === 'function' ? source() : source;
     return Array.isArray(list) ? list : null;
   }
+  function flattenSettingOptions(options) {
+    if (!Array.isArray(options)) return null;
+    return options.flatMap((item) => (item && Array.isArray(item.options)
+      ? item.options.filter(Boolean).map((child) => ({ group: String(item.label || ''), value: child.value, label: child.label }))
+      : (item ? [{ group: '', value: item.value, label: item.label }] : [])));
+  }
   function optionValues(descriptor) {
-    const options = resolveSettingOptions(descriptor);
+    const options = flattenSettingOptions(resolveSettingOptions(descriptor));
     return options ? options.map((option) => String(option.value)) : null;
   }
 
@@ -153,7 +159,7 @@
     if (d.kind === 'boolean' || d.noMeta) return '';
     const value = d.defaultSource === 'adapter' ? liveDefault : d.default;
     if (value == null || (d.kind === 'text' && value === '')) return d.defaultLabel || '';
-    const options = resolveSettingOptions(d);
+    const options = flattenSettingOptions(resolveSettingOptions(d));
     const option = options ? options.find((entry) => String(entry.value) === String(value)) : null;
     if (option) return option.label;
     const choice = d.presentation.choices.find((entry) => entry.value === value);
@@ -280,7 +286,7 @@
       choices: [5, 10, 15, 30].map((n) => ({ value: n, label: guardMinutesLabel(n) })).concat([
         { value: 60, label: jt('settings.unattendedGuard.choice.oneHour', '1 hour') }, { value: 120, label: jt('settings.unattendedGuard.choice.twoHours', '2 hours') },
       ]) } });
-  def({ id: 'autoApproveStreakCapInput', sectionId: 'permissions', kind: 'optionalInteger', offValue: 0, default: 250, adapterId: 'chatUi', key: 'autoApproveStreakCap', validation: { min: 1, max: 500, step: 1 }, presentation: { offLabel: jt('settings.field.noLimit', 'No limit') } });
+  def({ id: 'autoApproveStreakCapInput', sectionId: 'permissions', kind: 'optionalInteger', offValue: 0, default: 1000, adapterId: 'chatUi', key: 'autoApproveStreakCap', validation: { min: 1, max: 10000, step: 1 }, presentation: { offLabel: jt('settings.field.noLimit', 'No limit') } });
   // Tool toggles: the only place their copy is written (renderer-settings-support.js reads label, help and detail here).
   const TOOL_COPY = {
     imageRead: [jt('settings.tools.imageRead.label', 'Image and PDF page reads'), jt('settings.tools.imageRead.description', 'Let the model look at images and PDF pages.')],
@@ -334,14 +340,15 @@
   // Appearance (renderer-local appearance store, chatUi scalars, windowUi zoom, managed spellcheck flag)
   def({ id: 'appearanceThemeBundleSelect', sectionId: 'appearance', kind: 'enum', default: 'jenny-default', noMeta: true, adapterId: 'appearance', key: 'themeBundleId', options: 'source:themeBundles' });
   def({ id: 'appearancePaletteSelect', sectionId: 'appearance', kind: 'enum', default: 'slate', adapterId: 'appearance', key: 'paletteId', options: 'source:palettes' });
+  bool('appearanceFollowSystemThemeToggle', 'appearance', 'appearance', 'followSystemTheme', true, { copy: { label: jt('settings.appearance.followSystemTheme.label', 'Follow system light/dark theme'), description: jt('settings.appearance.followSystemTheme.description', 'Automatically switch between Slate (dark) and Chalk (light) to match your OS theme. Picking a palette turns this off.'), keywords: ['system', 'theme', jt('settings.fieldCopy.appearancePaletteSelect.keywords.darkMode', 'dark mode'), jt('settings.fieldCopy.appearancePaletteSelect.keywords.lightMode', 'light mode'), 'slate', 'chalk'] } });
   def({ id: 'appearanceTypographySelect', sectionId: 'appearance', kind: 'enum', default: 'technical', adapterId: 'appearance', key: 'typographyId', options: 'source:typography' });
   def({ id: 'appearanceFontScaleSelect', sectionId: 'appearance', kind: 'enum', default: 'default', adapterId: 'appearance', key: 'fontScaleId', options: 'source:fontScales', control: 'segmented', controlReason: SOURCE_SEGMENTED });
   def({ id: 'appearanceChatWidthSelect', sectionId: 'chat', kind: 'enum', default: 'standard', adapterId: 'appearance', key: 'chatWidthId', options: 'source:chatWidths', control: 'segmented', controlReason: SOURCE_SEGMENTED });
   def({ id: 'appearanceSurfaceEffectSelect', sectionId: 'appearance', kind: 'enum', default: 'none', adapterId: 'appearance', key: 'surfaceEffectId', options: 'source:surfaceEffects' });
   bool('appearanceComposerHoloToggle', 'appearance', 'appearance', 'composerHoloId', true);
   bool('appearanceStartupAnimationToggle', 'appearance', 'appearance', 'startupAnimation', true);
-  bool('appearanceTitlebarLoadToggle', 'general', 'appearance', 'titlebarLoad', false);
-  bool('appearanceArtifactAutoOpenToggle', 'chat', 'appearance', 'artifactAutoOpen', false);
+  bool('appearanceTitlebarLoadToggle', 'general', 'appearance', 'titlebarLoad', true);
+  bool('appearanceArtifactAutoOpenToggle', 'chat', 'appearance', 'artifactAutoOpen', true);
   // Row 59 checkpoint 6: shell-config performanceTelemetry through window.jennyShell.performance (wire names).
   bool('performanceShowCounterToggle', 'general', 'performance', 'show_counter', false);
   bool('performanceGpuWarningsToggle', 'general', 'performance', 'gpu_warnings_enabled', true);
@@ -373,7 +380,7 @@
   def({ id: 'editorTabSizeSelect', sectionId: 'editor', kind: 'enum', default: 2, adapterId: 'workspaceIde', key: 'tabSize', options: 'source:editorTabSizes', control: 'select', controlReason: 'runtime-options:S5-decides' });
   def({ id: 'editorRenderWhitespaceSelect', sectionId: 'editor', kind: 'enum', default: 'selection', adapterId: 'workspaceIde', key: 'renderWhitespace', options: 'source:editorWhitespace' });
   def({ id: 'editorRulersSelect', sectionId: 'editor', kind: 'enum', default: '', adapterId: 'workspaceIde', key: 'rulers', options: 'source:editorRulers' });
-  def({ id: 'editorTerminalScrollbackInput', sectionId: 'editor', kind: 'integer', default: 1000, adapterId: 'workspaceIde', key: 'terminalScrollback',
+  def({ id: 'editorTerminalScrollbackInput', sectionId: 'editor', kind: 'integer', default: 5000, adapterId: 'workspaceIde', key: 'terminalScrollback',
     validation: { min: 500, max: 25000, step: 100 }, presentation: { unit: jt('settings.editor.terminalScrollbackUnit', 'lines') },
     copy: { label: jt('settings.editor.terminalScrollback', 'Terminal scrollback'), description: jt('settings.editor.terminalScrollbackHelpCost', 'How many lines each terminal keeps to scroll back through, up to 25,000. Each terminal uses about 1.5 MB per 1,000 lines.'), keywords: [jt('settings.editor.terminalScrollbackKeyword', 'terminal history')] } });
   def({ id: 'editorTerminalProfileSelect', sectionId: 'editor', kind: 'enum', default: '', adapterId: 'workspaceIde', key: 'terminalDefaultProfile', options: 'source:terminalProfiles',
@@ -420,7 +427,7 @@
   // Notifications (windowUi.notifications object; S0 pilot)
   bool('notificationsEnabledToggle', 'notifications', 'windowUi.notifications', 'enabled', true);
   bool('notificationsBackgroundOnlyToggle', 'notifications', 'windowUi.notifications', 'onlyWhenUnfocused', true);
-  bool('notificationsSoundToggle', 'notifications', 'windowUi.notifications', 'sound', true);
+  bool('notificationsSoundToggle', 'notifications', 'windowUi.notifications', 'sound', false);
   // Dictation (row 84): the feature flag, through the features adapter like spell check.
   bool('dictationEnabledToggle', 'dictation', 'features', 'featureFlags.dictation', true);
   // Jenny chat (row 86, pick S1): digests are the primary_digests flag (features adapter, default off); quiet
@@ -530,24 +537,24 @@
   };
   // [key, scope, default, unit, min, max, step, schema type, presets, row id] — mirrors renderer/shared/engine-tuning-schema.js (held by test).
   const ENGINE_TUNING_STUBS = [
-    ['maxToolsPerTurn', 'local', 500, '', 1, 1000, 1, 'integer', [[100, '100'], [500, '500'], [1000, jt('settings.field.noLimit', 'No limit')]], 'toolCallsPerReply'],
-    ['maxChatLoopIterations', 'local', 300, '', 1, 1000, 1, 'integer', [[40, '40'], [300, '300'], [1000, jt('settings.field.noLimit', 'No limit')]], 'chatRounds'],
-    ['maxTaskLoopIterations', 'local', 300, '', 1, 1000, 1, 'integer', [[100, '100'], [300, '300'], [1000, jt('settings.field.noLimit', 'No limit')]], 'taskRounds'],
-    ['cloudMaxChatLoopIterations', 'cloud', 300, '', 1, 1000, 1, 'integer', [[40, '40'], [300, '300'], [1000, jt('settings.field.noLimit', 'No limit')]], 'chatRounds'],
-    ['cloudMaxTaskLoopIterations', 'cloud', 300, '', 1, 1000, 1, 'integer', [[100, '100'], [300, '300'], [1000, jt('settings.field.noLimit', 'No limit')]], 'taskRounds'],
-    ['cloudMaxToolsPerTurn', 'cloud', 500, '', 1, 1000, 1, 'integer', [[100, '100'], [500, '500'], [1000, jt('settings.field.noLimit', 'No limit')]], 'toolCallsPerReply'],
+    ['maxToolsPerTurn', 'local', 0, '', 0, 100000, 1, 'integer', [[0, jt('settings.field.noLimit', 'No limit')], [100, '100'], [500, '500']], 'toolCallsPerReply'],
+    ['maxChatLoopIterations', 'local', 0, '', 0, 10000, 1, 'integer', [[0, jt('settings.field.noLimit', 'No limit')], [40, '40'], [300, '300']], 'chatRounds'],
+    ['maxTaskLoopIterations', 'local', 0, '', 0, 10000, 1, 'integer', [[0, jt('settings.field.noLimit', 'No limit')], [100, '100'], [300, '300']], 'taskRounds'],
+    ['cloudMaxChatLoopIterations', 'cloud', 300, '', 1, 1000, 1, 'integer', [[40, '40'], [300, '300'], [1000, '1000']], 'chatRounds'],
+    ['cloudMaxTaskLoopIterations', 'cloud', 300, '', 1, 1000, 1, 'integer', [[100, '100'], [300, '300'], [1000, '1000']], 'taskRounds'],
+    ['cloudMaxToolsPerTurn', 'cloud', 500, '', 1, 1000, 1, 'integer', [[100, '100'], [500, '500'], [1000, '1000']], 'toolCallsPerReply'],
     ['maxSubAgentConcurrency', 'local', 1, '', 1, 8, 1, 'integer', [[1, '1'], [2, '2'], [4, '4']], 'helpersAtOnce'],
     ['maxCloudSubAgentConcurrency', 'cloud', 3, '', 1, 3, 1, 'integer', [[1, '1'], [2, '2'], [3, '3']], 'helpersAtOnce'],
-    ['maxSubAgentLoopIterations', 'shared', 60, '', 1, 200, 1, 'integer', [[25, '25'], [60, '60'], [200, jt('settings.field.noLimit', 'No limit')]], 'helperRounds'],
-    ['maxToolCallsPerSession', 'local', 10000, '', 1, 100000, 10, 'integer', [[2000, '2000'], [10000, '10000'], [100000, jt('settings.field.noLimit', 'No limit')]], 'conversationToolCalls'],
-    ['maxWebToolCallsPerTurn', 'local', 100, '', 1, 500, 1, 'integer', [[30, '30'], [100, '100'], [500, jt('settings.field.noLimit', 'No limit')]], 'webCalls'],
-    ['maxCodeIntelligenceToolCallsPerTurn', 'shared', 50, '', 1, 500, 1, 'integer', [[16, '16'], [50, '50'], [500, jt('settings.field.noLimit', 'No limit')]], 'codeIntelCalls'],
+    ['maxSubAgentLoopIterations', 'shared', 60, '', 1, 200, 1, 'integer', [[25, '25'], [60, '60'], [200, '200']], 'helperRounds'],
+    ['maxToolCallsPerSession', 'local', 0, '', 0, 100000, 10, 'integer', [[0, jt('settings.field.noLimit', 'No limit')], [2000, '2000'], [10000, '10000']], 'conversationToolCalls'],
+    ['maxWebToolCallsPerTurn', 'local', 0, '', 0, 1000, 1, 'integer', [[0, jt('settings.field.noLimit', 'No limit')], [30, '30'], [100, '100']], 'webCalls'],
+    ['maxCodeIntelligenceToolCallsPerTurn', 'shared', 50, '', 1, 500, 1, 'integer', [[16, '16'], [50, '50'], [500, '500']], 'codeIntelCalls'],
     ['maxInlinePayloadBytes', 'shared', 65536, UNIT.kb, 4096, 2097152, 4096, 'integer', [[16384, '16 ' + UNIT.kb], [65536, '64 ' + UNIT.kb], [262144, '256 ' + UNIT.kb]], 'inlinePayload'],
-    ['cloudMaxToolCallsPerSession', 'cloud', 10000, '', 1, 100000, 50, 'integer', [[2000, '2000'], [10000, '10000'], [100000, jt('settings.field.noLimit', 'No limit')]], 'conversationToolCalls'],
-    ['cloudMaxWebToolCallsPerTurn', 'cloud', 100, '', 1, 500, 1, 'integer', [[30, '30'], [100, '100'], [500, jt('settings.field.noLimit', 'No limit')]], 'webCalls'],
+    ['cloudMaxToolCallsPerSession', 'cloud', 10000, '', 1, 100000, 50, 'integer', [[2000, '2000'], [10000, '10000'], [100000, '100000']], 'conversationToolCalls'],
+    ['cloudMaxWebToolCallsPerTurn', 'cloud', 100, '', 1, 500, 1, 'integer', [[30, '30'], [100, '100'], [500, '500']], 'webCalls'],
     ['toolsExecutionTimeoutSeconds', 'local', 120, UNIT.sec, 5, 600, 5, 'number', [[60, '60'], [120, '120'], [300, '300']], 'toolTimeout'],
     ['cloudToolsExecutionTimeoutSeconds', 'cloud', 1800, UNIT.sec, 5, 3600, 30, 'number', [[600, '600'], [1800, '1800'], [3600, '3600']], 'toolTimeout'],
-    ['maxLoopWallSeconds', 'local', 7200, UNIT.min, 30, 86400, 30, 'number', [[3600, '60'], [7200, '120'], [28800, '480']], 'replyWorkingTime'],
+    ['maxLoopWallSeconds', 'local', 0, UNIT.min, 0, 86400, 30, 'number', [[0, jt('settings.field.noLimit', 'No limit')], [3600, '60'], [7200, '120']], 'replyWorkingTime'],
     ['modelLoadGraceSeconds', 'local', 300, UNIT.sec, 60, 1800, 30, 'number', [[120, '120'], [300, '300'], [600, '600']], 'modelLoading'],
     ['ollamaRequestTimeoutSeconds', 'local', 300, UNIT.sec, 30, 3600, 30, 'integer', [[120, '120'], [300, '300'], [900, '900']], 'ollamaRequest'],
     ['toolsPythonRuntimeTimeoutSeconds', 'shared', 30, UNIT.sec, 1, 600, 5, 'integer', [[15, '15'], [30, '30'], [120, '120']], 'pythonRun'],
@@ -587,6 +594,6 @@
   return {
     KINDS, LIMITS_PAGE_GROUPS, defineSettingDescriptor, getSettingDescriptor, getSettingDescriptorByControlId,
     listSettingDescriptors, listDescriptorCopyEntries, resolveControlKind, registerOptionSource, resolveSettingOptions,
-    normalizeSettingValue, validateSettingValue, isSettingModified, describeSettingDefaultValue,
+    flattenSettingOptions, normalizeSettingValue, validateSettingValue, isSettingModified, describeSettingDefaultValue,
   };
 });

@@ -99,7 +99,7 @@
 
 /* Collapsed, the "N off" count becomes an amber icon. */
 .composer[data-toolbar-compact] .composer-toolbar-left .composer-tools-chip--off .inv-chip-icon {
-  color: var(--accent-amber);
+  color: var(--state-warning);
 }
 
 .composer[data-toolbar-compact] .composer-settings-summary {
@@ -123,7 +123,7 @@
 }
 
 .composer-settings-summary-mode {
-  color: var(--accent-amber);
+  color: var(--state-warning);
 }
 
 .composer-settings-summary-mode-icon,
@@ -133,7 +133,7 @@
 }
 
 .composer-settings-summary-mode-icon {
-  color: var(--accent-amber);
+  color: var(--state-warning);
 }
 
 .composer-settings-summary-mode-icon svg {

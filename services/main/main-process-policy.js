@@ -16,6 +16,7 @@ const MANAGED_CONFIG_REFRESH_REASONS = new Set([
   // The sidecar parses ui_language from the managed config. Safety mode and the
   // auto-approve streak cap are NOT here: they ride every chat.send (owner D3).
   'ui_language_updated',
+  'defaults_adoption_applied',
   // Model/context tuning uses ModelTuningService's awaited transaction so the
   // renderer gets a truthful applied/rolled-back acknowledgement. Do not also
   // trigger this fire-and-forget policy refresh for those writes.

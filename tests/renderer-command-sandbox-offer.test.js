@@ -50,18 +50,20 @@ function setup({ state = { offer: true }, getState, storage = makeStorage(), set
   return { offer, calls, storage, push: (value) => push && push(value), hasPush: () => push !== null };
 }
 
-test('offer true from getState shows one sticky toast with two actions, storage written first', async () => {
+test('offer true from getState shows one non-sticky notice with Turn on and Settings actions, storage written first', async () => {
   const { offer, calls, storage } = setup();
   await offer.start();
   await flush();
   assert.equal(calls.toasts.length, 1);
   const { message, options } = calls.toasts[0];
-  assert.equal(typeof message, 'string');
-  assert.equal(options.title, 'Run commands in a sandbox?');
+  assert.equal(message, 'Commands can run offline inside Docker instead of directly on this PC.');
+  assert.equal(options.title, 'Docker sandbox available');
   assert.equal(options.tone, 'info');
-  assert.equal(options.sticky, true);
+  assert.equal(options.sticky, false);
   assert.equal(options.dedupeKey, 'command-sandbox-offer');
-  assert.deepEqual(options.actions.map((a) => a.id), ['command_sandbox_offer_turn_on', 'command_sandbox_offer_keep']);
+  assert.equal(typeof options.onExpire, 'function');
+  assert.deepEqual(options.actions.map((a) => a.id), ['command_sandbox_offer_turn_on', 'command_sandbox_offer_settings']);
+  assert.equal(options.actions[0].kind, 'secondary');
   assert.equal(storage.data.get(KEY), '1');
   assert.deepEqual(storage.log, ['set', 'toast']);
 });
@@ -121,20 +123,38 @@ test('Turn it on enables the sandbox and opens Settings only when that fails', a
   assert.deepEqual(thrown.calls.sections, ['tools']);
 });
 
-test('Keep commands on this computer answers with enabled false and swallows a failure', async () => {
+test('Open Settings > Tools marks intro done and opens Tools; onExpire marks intro done unless Turn on was clicked', async () => {
   const enabled = [];
   const t = setup({ setEnabled: async (payload) => { enabled.push(payload); return { ok: true }; } });
   await t.offer.start();
   await flush();
-  const keep = t.calls.toasts[0].options.actions[1];
-  assert.equal(keep.label, 'Keep commands on this computer');
-  await keep.onClick();
+  const settingsAction = t.calls.toasts[0].options.actions[1];
+  assert.equal(settingsAction.label, 'Open Settings \u203A Tools');
+  await settingsAction.onClick();
   assert.deepEqual(enabled, [{ enabled: false }]);
+  assert.deepEqual(t.calls.sections, ['tools']);
+  await t.calls.toasts[0].options.onExpire();
+  assert.deepEqual(enabled, [{ enabled: false }], 'idempotent after answering');
+
+  const dismissedCalls = [];
+  const dismissed = setup({ setEnabled: async (payload) => { dismissedCalls.push(payload); return { ok: true }; } });
+  await dismissed.offer.start();
+  await flush();
+  await dismissed.calls.toasts[0].options.onExpire();
+  assert.deepEqual(dismissedCalls, [{ enabled: false }], 'closing or fading marks intro done');
+
+  const turnedOnCalls = [];
+  const turnedOn = setup({ setEnabled: async (payload) => { turnedOnCalls.push(payload); return { ok: true }; } });
+  await turnedOn.offer.start();
+  await flush();
+  await turnedOn.calls.toasts[0].options.actions[0].onClick();
+  await turnedOn.calls.toasts[0].options.onExpire();
+  assert.deepEqual(turnedOnCalls, [{ enabled: true }], 'onExpire does not disable after Turn on');
 
   const failing = setup({ setEnabled: async () => { throw new Error('nope'); } });
   await failing.offer.start();
   await flush();
-  await assert.doesNotReject(async () => failing.calls.toasts[0].options.actions[1].onClick());
+  await assert.doesNotReject(async () => failing.calls.toasts[0].options.onExpire());
   assert.deepEqual(failing.calls.sections, []);
 });
 

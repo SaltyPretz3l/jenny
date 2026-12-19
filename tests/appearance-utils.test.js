@@ -10,6 +10,7 @@ const {
   TYPE_SCALE_VERSION,
   applyAppearanceToDocument,
   getDefaultAppearancePreferences,
+  getPaletteGroups,
   getPalettePresets,
   getSurfaceEffectPresets,
   getThemeBundles,
@@ -18,6 +19,7 @@ const {
   loadAppearancePreferences,
   migrateStoredAppearancePreferences,
   normalizeAppearancePreferences,
+  resolveEffectivePaletteId,
   resolvePaletteBootColors,
   resolvePaletteScheme,
   detectActiveThemeBundle,
@@ -28,6 +30,7 @@ const {
 // The non-theme appearance axes at their defaults: every expected record
 // below ends with them.
 const DEFAULT_TAIL = {
+  followSystemTheme: false,
   fontScaleId: 'default',
   chatWidthId: 'standard',
   teamDensityId: 'comfortable',
@@ -251,6 +254,61 @@ test('normalizeAppearancePreferences coerces legacy composer holo presets to on'
   assert.equal(normalizeAppearancePreferences({}).composerHoloId, 'on');
 });
 
+test('palette presets expose curated Essentials, Signature, and Expressive groups covering all 13 palettes', () => {
+  const groups = getPaletteGroups();
+  assert.deepEqual(
+    groups.map((group) => group.id),
+    ['essentials', 'signature', 'expressive']
+  );
+  const groupIds = new Set(groups.map((group) => group.id));
+  const byGroup = Object.fromEntries(groups.map((group) => [group.id, [...group.paletteIds]]));
+  assert.deepEqual(byGroup, {
+    essentials: ['slate', 'chalk', 'pewter', 'obsidian', 'darkroom', 'paper'],
+    signature: ['midnight', 'aurora', 'lexicon'],
+    expressive: ['woolly', 'rocko', 'jenny-day', 'jenny-night'],
+  });
+  const presetMap = new Map(getPalettePresets().map((preset) => [preset.id, preset]));
+  const seen = new Set();
+  for (const group of groups) {
+    for (const id of group.paletteIds) {
+      assert.equal(seen.has(id), false, `duplicate palette ${id} in PALETTE_GROUPS`);
+      seen.add(id);
+      const preset = presetMap.get(id);
+      assert.ok(preset, `${id} exists in PALETTE_PRESETS`);
+      assert.equal(preset.group, group.id, `${id} group matches ${group.id}`);
+    }
+  }
+  assert.equal(seen.size, presetMap.size, 'every registered palette belongs to one group');
+  for (const preset of getPalettePresets()) {
+    assert.ok(groupIds.has(preset.group), `${preset.id} carries a valid group (${preset.group})`);
+  }
+});
+
+test('applyAppearanceToDocument lets palette CSS own holo opacity when composerHoloId is on, and zeroes it when off', () => {
+  const style = new Map();
+  const root = {
+    dataset: {},
+    style: {
+      setProperty(name, value) { style.set(name, String(value)); },
+      removeProperty(name) { style.delete(name); },
+    },
+  };
+
+  applyAppearanceToDocument(root, { paletteId: 'slate', composerHoloId: 'off' });
+  assert.equal(root.dataset.composerHolo, 'off');
+  assert.equal(style.get('--composer-holo-opacity-active'), '0');
+  assert.equal(style.get('--composer-holo-opacity-streaming'), '0');
+  assert.equal(style.get('--composer-holo-draw-glow-alpha-scale'), '0');
+
+  applyAppearanceToDocument(root, { paletteId: 'slate', composerHoloId: 'on' });
+  assert.equal(root.dataset.composerHolo, 'on');
+  assert.equal(style.has('--composer-holo-opacity-active'), false, 'palette CSS owns active holo opacity');
+  assert.equal(style.has('--composer-holo-opacity-streaming'), false, 'palette CSS owns streaming holo opacity');
+  assert.equal(style.has('--composer-holo-draw-glow-alpha-scale'), false, 'palette CSS owns glow alpha scale');
+  assert.equal(style.get('--composer-holo-opacity-idle'), '1');
+  assert.equal(style.get('--composer-holo-draw-enabled'), '1');
+});
+
 test('normalizeAppearancePreferences falls back to none for retired surface effects and still matches Lexicon', () => {
   const normalized = normalizeAppearancePreferences({
     paletteId: 'lexicon',
@@ -354,7 +412,13 @@ test('failed v1 migration retains legacy storage while returning bounded normali
 test('fresh-install default is Slate + Technical at the rebased Default text size (owner review 2026-09-28)', () => {
   const fresh = getDefaultAppearancePreferences();
   assert.equal(fresh.paletteId, 'slate');
+  assert.equal(fresh.followSystemTheme, true);
+  assert.equal(fresh.titlebarLoad, true);
+  assert.equal(fresh.artifactAutoOpen, true);
   assert.equal(fresh.typographyId, 'technical');
+  assert.equal(resolveEffectivePaletteId(fresh, () => ({ matches: true })), 'chalk');
+  assert.equal(resolveEffectivePaletteId(fresh, () => ({ matches: false })), 'slate');
+  assert.equal(resolveEffectivePaletteId({ paletteId: 'obsidian', followSystemTheme: false }, () => ({ matches: true })), 'obsidian');
   // The 2026-09-28 role-scale rebase made Default ~17-20% larger, retiring the
   // Extra Large fresh-install workaround.
   assert.equal(fresh.fontScaleId, 'default');
@@ -454,6 +518,7 @@ test('applyAppearanceToDocument writes appearance ids onto the root dataset', ()
   assert.deepEqual(root.dataset, {
     palette: 'paper',
     scheme: 'light',
+    followSystemTheme: 'off',
     typography: 'editorial',
     motion: 'standard',
     surfaceEffect: 'none',
@@ -799,4 +864,16 @@ test('Chats and Settings share a flat rail visual contract without reviving acti
   assertDeclares(chats, '.session-row.active', { background: 'Highlight', color: 'HighlightText' }, { at: FORCED });
   assertDeclares(settingsNav, '.settings-nav-item.active', { 'border-color': 'Highlight', background: 'Highlight' }, { at: FORCED });
   assert.match(searchAsset, /Copyright \(c\) 2020-2026 Paweł Kuna/);
+});
+
+test('followSystemTheme maps OS light/dark to chalk/slate and participates in Reset Appearance', () => {
+  const { APPEARANCE_PAGE_KEYS } = require('../shared/appearance-utils');
+  assert.equal(APPEARANCE_PAGE_KEYS.includes('followSystemTheme'), true);
+  const darkMatcher = () => ({ matches: false });
+  const lightMatcher = () => ({ matches: true });
+  const following = { paletteId: 'slate', followSystemTheme: true };
+  assert.equal(resolveEffectivePaletteId(following, darkMatcher), 'slate');
+  assert.equal(resolveEffectivePaletteId(following, lightMatcher), 'chalk');
+  const pinned = { paletteId: 'obsidian', followSystemTheme: false };
+  assert.equal(resolveEffectivePaletteId(pinned, lightMatcher), 'obsidian');
 });

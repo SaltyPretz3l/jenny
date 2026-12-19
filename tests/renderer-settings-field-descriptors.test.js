@@ -59,9 +59,9 @@ test('the Off/On selects and the personality search ghost are gone; the 24-hour 
 
 test('hydration normalizes without clamping and preserves zero, Off and Auto', () => {
   const cap = descriptors.getSettingDescriptor('autoApproveStreakCapInput');
-  assert.equal(descriptors.normalizeSettingValue(cap, 999), 250, 'out of range falls back to the default, never clamps');
+  assert.equal(descriptors.normalizeSettingValue(cap, 10001), 1000, 'out of range falls back to the default, never clamps');
   assert.equal(descriptors.normalizeSettingValue(cap, 0), 0, 'zero is a value, not a missing one');
-  assert.equal(descriptors.normalizeSettingValue(cap, '7'), 250, 'strings are not numbers');
+  assert.equal(descriptors.normalizeSettingValue(cap, '7'), 1000, 'strings are not numbers');
   const guard = descriptors.getSettingDescriptor('unattendedGuardMinutesInput');
   assert.equal(descriptors.normalizeSettingValue(guard, 0), 0, 'Off survives');
   assert.equal(descriptors.normalizeSettingValue(guard, 45), 45);
@@ -70,8 +70,8 @@ test('hydration normalizes without clamping and preserves zero, Off and Auto', (
   assert.equal(descriptors.normalizeSettingValue(mode, 'bogus'), 'normal');
   assert.equal(descriptors.normalizeSettingValue(mode, 'strict'), 'strict');
   const flag = descriptors.getSettingDescriptor('notificationsSoundToggle');
-  assert.equal(descriptors.normalizeSettingValue(flag, 'yes'), true);
-  assert.equal(descriptors.normalizeSettingValue(flag, false), false);
+  assert.equal(descriptors.normalizeSettingValue(flag, 'yes'), false);
+  assert.equal(descriptors.normalizeSettingValue(flag, true), true);
   const ratio = descriptors.getSettingDescriptor('advancedTuningField-tokenBudgetWarningRatio');
   assert.equal(descriptors.normalizeSettingValue(ratio, null), null, 'Auto stays Auto');
   assert.equal(descriptors.normalizeSettingValue(ratio, 0.5), 0.5);
@@ -80,9 +80,10 @@ test('hydration normalizes without clamping and preserves zero, Off and Auto', (
 test('edits validate and are rejected with a field error, never coerced', () => {
   const cap = descriptors.getSettingDescriptor('autoApproveStreakCapInput');
   assert.deepEqual(descriptors.validateSettingValue(cap, 75), { ok: true, value: 75 });
-  const tooBig = descriptors.validateSettingValue(cap, 501);
+  assert.deepEqual(descriptors.validateSettingValue(cap, 1000), { ok: true, value: 1000 });
+  const tooBig = descriptors.validateSettingValue(cap, 10001);
   assert.equal(tooBig.ok, false);
-  assert.match(tooBig.error, /1 to 500/);
+  assert.match(tooBig.error, /1 to 10000/);
   assert.equal(descriptors.validateSettingValue(cap, 7.5).ok, false, 'integers reject fractions');
   assert.equal(descriptors.validateSettingValue(cap, NaN).ok, false);
   const ratio = descriptors.getSettingDescriptor('advancedTuningField-tokenBudgetWarningRatio');
@@ -97,15 +98,15 @@ test('edits validate and are rejected with a field error, never coerced', () => 
 
 test('Modified and the default meta follow the owner semantics', () => {
   const cap = descriptors.getSettingDescriptor('autoApproveStreakCapInput');
-  assert.equal(descriptors.isSettingModified(cap, 250), false);
+  assert.equal(descriptors.isSettingModified(cap, 1000), false);
   assert.equal(descriptors.isSettingModified(cap, 0), true);
-  assert.equal(descriptors.describeSettingDefaultValue(cap), '250');
+  assert.equal(descriptors.describeSettingDefaultValue(cap), '1000');
   const auto = descriptors.getSettingDescriptor('advancedTuningField-tokenBudgetWarningRatio');
   assert.equal(descriptors.isSettingModified(auto, null), false, 'no override means not modified');
   assert.equal(descriptors.isSettingModified(auto, 0.7), true, 'an override present means modified');
   assert.equal(descriptors.describeSettingDefaultValue(auto), 'Auto');
   assert.equal(descriptors.getSettingDescriptor('advancedTuningField-maxBudgetUsd'), null);
-  assert.equal(descriptors.describeSettingDefaultValue(descriptors.getSettingDescriptor('advancedTuningField-maxToolsPerTurn')), '500');
+  assert.equal(descriptors.describeSettingDefaultValue(descriptors.getSettingDescriptor('advancedTuningField-maxToolsPerTurn')), '0');
   assert.equal(descriptors.describeSettingDefaultValue(descriptors.getSettingDescriptor('safetyModeSelect')), 'Normal', 'enum defaults show the option label');
   assert.equal(descriptors.describeSettingDefaultValue(descriptors.getSettingDescriptor('notificationsSoundToggle')), '', 'booleans carry no meta');
   const limit = descriptors.getSettingDescriptor('runtime_limit_local_runnable_turns');
@@ -378,7 +379,7 @@ function freshAdapterReaders(fresh) {
 
 // Reads every record the way the binding does: registry.read(descriptor) over the adapter's fresh read().
 function readFreshValues() {
-  const fresh = normalizeState({});
+  const fresh = normalizeState({}, { isFreshProfile: true });
   const readers = freshAdapterReaders(fresh);
   const registry = fieldBinding.createSettingsAdapterRegistry();
   Object.keys(readers).forEach((id) => registry.register({

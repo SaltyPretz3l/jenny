@@ -102,7 +102,7 @@ def schedule_delegate_tasks(  # noqa: PLR0913 - the scheduler boundary is explic
         runtime=runtime,
         fallback_ms=max(
             1,
-            int(effective_max_loop_wall_seconds(getattr(router, "_config", None)) * 1_000),
+            int((effective_max_loop_wall_seconds(getattr(router, "_config", None)) or 7_200.0) * 1_000),
         ),
     )
     if not valid_tasks:

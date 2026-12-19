@@ -65,23 +65,16 @@ const STEP_TYPES = Object.freeze([
 ]);
 
 // Recording geometry shared by every scene so clips match cleanly: the window
-// opens maximized at device scale 1.75 so a 2560-wide display lays out at
-// ~1460 CSS px and the 1280-wide capture keeps text crisp.
+// opens maximized at device scale 1.35 so a 2560-wide display lays out at
+// ~1896x1067 CSS px (typical 1080p desktop density) and the 1600-wide capture
+// keeps code, diffs, and chat text sharp without going full native 1440p.
 const RECORDING = Object.freeze({
   maximized: true,
   appZoomPercent: 100,
-  deviceScaleFactor: 1.75,
-  captureWidth: 1280,
+  deviceScaleFactor: 1.35,
+  captureWidth: 1600,
   minViewportWidth: 1200,
   minViewportHeight: 640,
-});
-
-// Chrome the scripted engine cannot drive itself, pinned by the presentation
-// layer for every scene: representative local GPU load and the local model
-// label featured in launch material. Disclosed in docs/media/README.md.
-const PRESENTATION_DEFAULTS = Object.freeze({
-  telemetry: Object.freeze({ cpu: 28, gpu: 86, vramUsedGb: 18.4, vramTotalGb: 24, seed: 5, intervalMs: 1500 }),
-  modelLabel: 'qwen4 · 35b-a3b',
 });
 
 // Env pins every replay scene needs so the replay call index stays deterministic.
@@ -187,6 +180,8 @@ const DEMO_SCENES = Object.freeze([
       { type: 'wait-selector', selector: EDIT_ROW_COMPLETED, timeoutMs: SETTLE_TIMEOUT_MS },
       { type: 'wait-idle', timeoutMs: SETTLE_TIMEOUT_MS },
       { type: 'pause', ms: 500 },
+      { type: 'click', selector: '[data-wb-tab="chat"]', optional: true },
+      { type: 'pause', ms: 300 },
       { type: 'click', selector: EDIT_ROW_TOGGLE },
       { type: 'wait-selector', selector: `${EXPANDED_ROW} .file-diff-body`, timeoutMs: UI_TIMEOUT_MS },
       { type: 'screenshot', output: 'hero-workbench.png' },
@@ -212,8 +207,9 @@ const DEMO_SCENES = Object.freeze([
     presentation: Object.freeze({ crossfade: false }),
     steps: Object.freeze([
       ...FRESH_CHAT_PREROLL,
-      { type: 'setup-team' },
       { type: 'dom-click', selector: '#teamTopRailTab' },
+      { type: 'pause', ms: 400 },
+      { type: 'setup-team' },
       { type: 'wait-selector', selector: '[data-team-region="composer"] textarea', timeoutMs: UI_TIMEOUT_MS },
       { type: 'pause', ms: 700 },
       { type: 'record-start' },
@@ -365,27 +361,10 @@ function outputFileName(scene, extension) {
   return `${String(scene.outputBasename)}.${String(extension).replace(/^\./, '')}`;
 }
 
-function assertPresentationDefaultsValid(defaults = PRESENTATION_DEFAULTS) {
-  const telemetry = defaults && defaults.telemetry;
-  for (const key of ['cpu', 'gpu', 'vramUsedGb', 'vramTotalGb', 'seed', 'intervalMs']) {
-    if (!(Number.isFinite(telemetry?.[key]) && telemetry[key] > 0)) {
-      throw new Error(`presentation defaults: telemetry.${key} must be a positive number`);
-    }
-  }
-  if (!(telemetry.cpu <= 100 && telemetry.gpu <= 100 && telemetry.vramUsedGb < telemetry.vramTotalGb)) {
-    throw new Error('presentation defaults: telemetry percentages must be <= 100 and VRAM used below total');
-  }
-  if (typeof defaults.modelLabel !== 'string' || !defaults.modelLabel.trim()) {
-    throw new Error('presentation defaults: modelLabel must be a non-empty string');
-  }
-  return true;
-}
-
 function assertScenesValid(scenes = DEMO_SCENES) {
   if (!Array.isArray(scenes) || scenes.length === 0) {
     throw new Error('demo scenes must be a non-empty array');
   }
-  assertPresentationDefaultsValid();
   const paletteIds = new Set(getPalettePresets().map((preset) => preset.id));
   const ids = new Set();
   const basenames = new Set();
@@ -451,7 +430,6 @@ module.exports = {
   DEMO_SCENES,
   STEP_TYPES,
   RECORDING,
-  PRESENTATION_DEFAULTS,
   REPLAY_ENV_PINS,
   REPLAY_SCRIPT_DIR,
   TARGET_SECONDS_MIN,
@@ -462,5 +440,4 @@ module.exports = {
   replayScriptPath,
   outputFileName,
   assertScenesValid,
-  assertPresentationDefaultsValid,
 };

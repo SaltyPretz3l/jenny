@@ -55,7 +55,7 @@ test('an older stored record without the field loads losslessly with the animati
   const loaded = appearance.loadAppearancePreferences(storage);
   const { typeScaleVersion: _stamp, ...olderFields } = older;
   assert.deepEqual(loaded, {
-    ...olderFields, teamDensityId: 'comfortable', startupAnimation: true, titlebarLoad: false, artifactAutoOpen: false,
+    ...olderFields, followSystemTheme: false, teamDensityId: 'comfortable', startupAnimation: true, titlebarLoad: false, artifactAutoOpen: false,
   });
 
   const legacy = { paletteId: 'midnight', fontScaleId: 'xlarge' };

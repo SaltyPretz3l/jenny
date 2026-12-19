@@ -25,6 +25,7 @@ const {
 const {
   LIMITS: MEMBER_LIMITS, ROLES, hasExactKeys, isCleanText, isPlainObject,
 } = require('../../server/team/member-schema');
+const { readAvatarColor, readAvatarIcon } = require('../../shared/team-avatar-constants');
 
 // The team's live member bound (server/team/member-schema.js LIMITS.MAX_LIVE_MEMBERS).
 const MEMBERS_MAX = MEMBER_LIMITS.MAX_LIVE_MEMBERS;
@@ -34,6 +35,7 @@ const PRESENCE_REPORTS = Object.freeze(['active', 'idle']);
 // The host drops repeats inside 3 s per device; the client sends at most one per 3 s per channel and thread.
 const TYPING_WINDOW_MS = 3000;
 const MEMBER_KEYS = Object.freeze(['member_id', 'display_name', 'role', 'state', 'last_seen_at']);
+const MEMBER_KEYS_AVATAR = Object.freeze([...MEMBER_KEYS, 'avatar_icon', 'avatar_color']);
 
 const isSeen = (value) => value === null || isIso(value);
 const hasExactly = (value, keys) => isPlainObject(value) && hasExactKeys(value, keys);
@@ -43,10 +45,18 @@ const isAuthor = (value) => hasExactly(value, ['kind', 'member_id']) && AUTHOR_K
   && isMemberId(value.member_id);
 
 function checkedMember(value) {
-  if (!hasExactly(value, MEMBER_KEYS) || !isMemberId(value.member_id) || !isCleanText(value.display_name)
+  if (!isPlainObject(value)) return null;
+  const withAvatar = hasExactKeys(value, MEMBER_KEYS_AVATAR);
+  if (!withAvatar && !hasExactKeys(value, MEMBER_KEYS)) return null;
+  if (!isMemberId(value.member_id) || !isCleanText(value.display_name)
     || !ROLES.includes(value.role) || !PRESENCE_STATES.includes(value.state) || !isSeen(value.last_seen_at)) return null;
-  return { member_id: value.member_id, display_name: value.display_name, role: value.role, state: value.state,
-    last_seen_at: value.last_seen_at };
+  const avatarIcon = withAvatar ? readAvatarIcon(value.avatar_icon) : null;
+  const avatarColor = withAvatar ? readAvatarColor(value.avatar_color) : null;
+  if (avatarIcon === undefined || avatarColor === undefined) return null;
+  return {
+    member_id: value.member_id, display_name: value.display_name, role: value.role, state: value.state,
+    last_seen_at: value.last_seen_at, avatar_icon: avatarIcon, avatar_color: avatarColor,
+  };
 }
 
 /** The overview's members as copies of checked fields, or null when the list or any member fails. */
@@ -68,6 +78,18 @@ function checkedPresence(event) {
   if (!isPlainObject(event) || !isMemberId(event.member_id) || !PRESENCE_STATES.includes(event.state)
     || !isSeen(event.last_seen_at)) return null;
   return { member_id: event.member_id, state: event.state, last_seen_at: event.last_seen_at };
+}
+
+/** A `team_member_profile` event as { member_id, display_name, avatar_icon, avatar_color }, or null. */
+function checkedMemberProfile(event) {
+  if (!isPlainObject(event) || !isMemberId(event.member_id) || !isCleanText(event.display_name)) return null;
+  const avatarIcon = readAvatarIcon(event.avatar_icon === undefined ? null : event.avatar_icon);
+  const avatarColor = readAvatarColor(event.avatar_color === undefined ? null : event.avatar_color);
+  if (avatarIcon === undefined || avatarColor === undefined) return null;
+  return {
+    member_id: event.member_id, display_name: event.display_name,
+    avatar_icon: avatarIcon, avatar_color: avatarColor,
+  };
 }
 
 /** A `team_chat_typing` event as { channel_id, thread_root_id, member_id }, or null. */
@@ -159,6 +181,6 @@ function createPresenceHold() {
 }
 
 module.exports = {
-  MEMBERS_MAX, PRESENCE_REPORTS, PRESENCE_STATES, TYPING_WINDOW_MS, byMemberId, checkedMembers, checkedPresence,
+  MEMBERS_MAX, PRESENCE_REPORTS, PRESENCE_STATES, TYPING_WINDOW_MS, byMemberId, checkedMemberProfile, checkedMembers, checkedPresence,
   checkedRead, checkedReads, checkedTyping, createPresenceHold, createTypingGate, isAuthor, isPinCount,
 };

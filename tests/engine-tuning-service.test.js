@@ -80,7 +80,7 @@ test('update rejects an unknown field', async () => {
 
 test('update rejects an out-of-bounds value rather than clamping it', async () => {
   const { service, shellConfigService, backendService } = createService();
-  const result = await service.update({ key: 'maxToolsPerTurn', value: 5000 });
+  const result = await service.update({ key: 'maxToolsPerTurn', value: 200000 });
   assert.equal(result.status, 'rejected');
   assert.equal(result.reason, 'invalid_value');
   assert.equal(shellConfigService.writes, 0);

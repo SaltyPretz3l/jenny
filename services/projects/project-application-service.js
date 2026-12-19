@@ -190,6 +190,7 @@ class ProjectApplicationService {
     onSessionProjectChanged = null,
     onProjectRootChanged = null,
     onProjectDeleted = null,
+    generalScratchService = null,
   } = {}) {
     if (!projectService || typeof projectService.list !== 'function') {
       throw new TypeError('ProjectApplicationService requires projectService.');
@@ -216,6 +217,7 @@ class ProjectApplicationService {
     this._authority = projectAuthority;
     this._sessions = sessionStore;
     this._permissions = permissionStore;
+    this._generalScratch = generalScratchService || null;
     this._isSessionBusy = isSessionBusy;
     this._resolveWorkspaceProject = typeof resolveWorkspaceProject === 'function'
       ? resolveWorkspaceProject
@@ -556,6 +558,65 @@ class ProjectApplicationService {
     if (!projectId) return projectFailure('invalid_project_id');
     if (projectId === GENERAL_PROJECT_ID) return projectFailure('general_protected');
     return this._deleter.run(projectId);
+  }
+
+  // Row 261 (Section 3): General per-chat scratch inspection, promotion, export, and cleanup.
+  listGeneralScratch(payload) {
+    if (!hasExactKeys(payload, ['session_id'])) return projectFailure('invalid_project_request');
+    if (!this._generalScratch) return { ok: true, exists: false, files: [], totalBytes: 0 };
+    try {
+      return { ok: true, ...this._generalScratch.listScratchFiles(payload.session_id) };
+    } catch (error) {
+      return flatFailure(projectFailure(error?.code || 'invalid_project_request'));
+    }
+  }
+
+  async promoteGeneralScratch(payload, { pickFolder } = {}) {
+    if (!isPlainRecord(payload) || typeof payload.session_id !== 'string' || !payload.session_id.trim()) {
+      return flatFailure(projectFailure('invalid_project_request'));
+    }
+    const keys = Object.keys(payload);
+    if (keys.some((k) => k !== 'session_id' && k !== 'name')) {
+      return flatFailure(projectFailure('invalid_project_request'));
+    }
+    if (!this._generalScratch) return flatFailure(projectFailure('project_update_failed'));
+    const ready = this._generalScratch.checkPromotionReady(payload.session_id);
+    if (!ready.ok) return ready;
+    const picked = await this._pickFolderOnce(pickFolder, {});
+    if (!picked.ok) return picked;
+    const result = await this._generalScratch.promoteScratchToProject({
+      sessionId: payload.session_id,
+      destinationPath: picked.path,
+      projectName: typeof payload.name === 'string' ? payload.name : '',
+    });
+    if (!result.ok) return result;
+    if (result.project?.id) {
+      this._notifySessionProjectChanged(payload.session_id, result.project.id);
+    }
+    return {
+      ...result,
+      project: result.project
+        ? { ...this._projectProjection(result.project), is_current: await this._isCurrentProject(result.project) }
+        : null,
+    };
+  }
+
+  async exportGeneralScratch(payload, { pickFolder } = {}) {
+    if (!hasExactKeys(payload, ['session_id'])) return flatFailure(projectFailure('invalid_project_request'));
+    if (!this._generalScratch) return flatFailure(projectFailure('project_update_failed'));
+    const picked = await this._pickFolderOnce(pickFolder, {});
+    if (!picked.ok) return picked;
+    return this._generalScratch.exportScratchFiles(payload.session_id, picked.path);
+  }
+
+  async deleteGeneralScratch(payload) {
+    if (!hasExactKeys(payload, ['session_id'])) return flatFailure(projectFailure('invalid_project_request'));
+    if (!this._generalScratch) return { ok: true, deleted: false };
+    try {
+      return await this._generalScratch.deleteScratchForSession(payload.session_id);
+    } catch (error) {
+      return flatFailure(projectFailure(error?.code || 'project_update_failed'));
+    }
   }
 
   assignSessionProject(payload) {

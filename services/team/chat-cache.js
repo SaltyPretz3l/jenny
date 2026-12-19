@@ -303,6 +303,19 @@ function createChatCache({ memberId }) {
       return true;
     },
 
+    /** Patches one listed member's display name and avatar; false when unlisted or unchanged. */
+    patchMemberProfile({ member_id: id, display_name: name, avatar_icon: icon, avatar_color: color }) {
+      const member = members.find((entry) => entry.member_id === id);
+      if (!member) return false;
+      if (member.display_name === name && (member.avatar_icon ?? null) === icon && (member.avatar_color ?? null) === color) {
+        return false;
+      }
+      member.display_name = name;
+      member.avatar_icon = icon;
+      member.avatar_color = color;
+      return true;
+    },
+
     hasMember: listed,
     memberList: () => members.map((member) => ({ ...member })),
 

@@ -35,6 +35,7 @@ const PRE_MOVE_ORDER = Object.freeze([
   'renderer/features/setup-scenes/first-run-route-ollama.js',
   'renderer/features/setup-scenes/first-run-route-builtin.js',
   'renderer/features/setup-scenes/first-run-route-server.js',
+  'renderer/features/setup-scenes/first-run-sandbox-row.js',
   'renderer/features/setup-scenes/scene-first-run-sheet.js',
   'renderer/shell/renderer-model-tuning-ninfer.js',
   'renderer/shell/renderer-model-tuning-drawer-view.js',
@@ -70,6 +71,8 @@ const SPLIT_PARTS = {
   'renderer/features/renderer-dashboard-manager-chat.js': 'renderer/features/renderer-dashboard-manager.js',
   'renderer/features/renderer-dashboard-manager-layout.js': 'renderer/features/renderer-dashboard-manager.js',
   'renderer/features/renderer-dashboard-manager-widgets.js': 'renderer/features/renderer-dashboard-manager.js',
+  'renderer/features/setup-scenes/first-run-model-ranking.js': 'renderer/features/setup-scenes/ollama-setup-model.js',
+  'renderer/features/setup-scenes/first-run-route-builtin-helpers.js': 'renderer/features/setup-scenes/first-run-route-builtin.js',
 };
 
 function fakeWindow({ fail = '', hold = false } = {}) {

@@ -45,12 +45,12 @@
   --accent-strong: #7a8bff;
   --text-link: var(--accent-strong);
   --text-active: var(--accent-strong);
-  --accent-cyan: #16e9ff;
+  --accent-cyan: #48d6f0;
   --accent-amber: #f3b537;
   /* Editor colours read by the Monaco theme bridge; every palette sheet sets its own eight. */
   --syntax-keyword: #8b9dff;
   --syntax-string: #7be0b0;
-  --syntax-comment: #7b7a92;
+  --syntax-comment: #8c8ba3;
   --syntax-number: #f3b537;
   --syntax-function: #16e9ff;
   --syntax-type: #c4a6ff;
@@ -537,21 +537,21 @@
   /* Semantic state aliases. Components reference --state-* once instead of
      reinventing fg/bg/border triples per feature file. Mapped onto existing
      palette so a future light-theme pass only swaps the source tokens. */
-  --state-success: var(--widget-tool-success-color);
-  --state-success-bg: color-mix(in srgb, var(--widget-tool-success-color) 14%, transparent);
-  --state-success-border: color-mix(in srgb, var(--widget-tool-success-color) 38%, transparent);
-  --state-warning: var(--accent-amber);
-  --state-warning-bg: color-mix(in srgb, var(--accent-amber) 14%, transparent);
-  --state-warning-border: color-mix(in srgb, var(--accent-amber) 40%, transparent);
-  --state-danger: var(--text-danger-emphasis);
-  --state-danger-bg: color-mix(in srgb, var(--text-danger-emphasis) 14%, transparent);
-  --state-danger-border: color-mix(in srgb, var(--text-danger-emphasis) 40%, transparent);
-  --state-info: var(--accent-cyan);
-  --state-info-bg: color-mix(in srgb, var(--accent-cyan) 14%, transparent);
-  --state-info-border: color-mix(in srgb, var(--accent-cyan) 40%, transparent);
-  --state-pending: color-mix(in srgb, var(--accent) 60%, var(--text-muted));
-  --state-pending-bg: color-mix(in srgb, var(--accent) 12%, transparent);
-  --state-pending-border: color-mix(in srgb, var(--accent) 32%, transparent);
+  --state-success: #64dc8c;
+  --state-success-bg: color-mix(in srgb, var(--state-success) 14%, transparent);
+  --state-success-border: color-mix(in srgb, var(--state-success) 38%, transparent);
+  --state-warning: #f3b537;
+  --state-warning-bg: color-mix(in srgb, var(--state-warning) 14%, transparent);
+  --state-warning-border: color-mix(in srgb, var(--state-warning) 40%, transparent);
+  --state-danger: #ff9ea7;
+  --state-danger-bg: color-mix(in srgb, var(--state-danger) 14%, transparent);
+  --state-danger-border: color-mix(in srgb, var(--state-danger) 40%, transparent);
+  --state-info: #48d6f0;
+  --state-info-bg: color-mix(in srgb, var(--state-info) 14%, transparent);
+  --state-info-border: color-mix(in srgb, var(--state-info) 40%, transparent);
+  --state-pending: #8b9dff;
+  --state-pending-bg: color-mix(in srgb, var(--state-pending) 12%, transparent);
+  --state-pending-border: color-mix(in srgb, var(--state-pending) 32%, transparent);
   --state-muted: var(--text-muted);
   /* Washes/tints stay on the decorative token (UIUX-022): brightening the
      readable muted TEXT must not brighten these background derivations. */

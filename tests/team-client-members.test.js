@@ -35,8 +35,8 @@ test('the overview carries every member rebuilt from checked fields', async (t) 
   assert.equal(answer.ok, true, JSON.stringify(answer));
   assert.deepEqual(Object.keys(answer).sort(), ['channels', 'members', 'ok', 'outbox', 'reaction_emoji']);
   assert.deepEqual(answer.members, [
-    { member_id: ME.member_id, display_name: 'Mika Member', role: 'member', state: 'offline', last_seen_at: null },
-    { member_id: OTHER.member_id, display_name: 'Oona Other', role: 'member', state: 'offline', last_seen_at: null },
+    { member_id: ME.member_id, display_name: 'Mika Member', role: 'member', state: 'offline', last_seen_at: null, avatar_icon: null, avatar_color: null },
+    { member_id: OTHER.member_id, display_name: 'Oona Other', role: 'member', state: 'offline', last_seen_at: null, avatar_icon: null, avatar_color: null },
   ]);
   await settleChats(s.chats, s.teamId, s.timers);
   assert.deepEqual(ofType(s, 'members').at(-1), { team_id: s.teamId, type: 'members', members: answer.members });

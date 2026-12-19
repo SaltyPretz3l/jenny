@@ -29,6 +29,7 @@
     team_display_name_invalid: () => jt('settings.team.reason.nameInvalid', 'Use 1 to 40 characters with no hidden characters.'),
     team_display_name_taken: () => jt('settings.team.reason.nameTaken', 'That name is already taken in this team. Try another.'),
     team_label_invalid: () => jt('settings.team.reason.nameInvalid', 'Use 1 to 40 characters with no hidden characters.'),
+    team_avatar_invalid: () => jt('settings.team.reason.avatarInvalid', 'That chat icon or color isn’t supported on this team.'),
     team_role_invalid: () => jt('settings.team.reason.roleInvalid', 'Pick Member or Read-only.'),
     team_invite_malformed: () => jt('settings.team.reason.inviteMalformed', 'That invite code is not valid. Check that you pasted all of it.'),
     team_public_key_invalid: () => jt('settings.team.reason.keyInvalid', 'The team server refused this device’s key. Ask the owner for a new invite.'),

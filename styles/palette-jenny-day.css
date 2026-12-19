@@ -24,11 +24,11 @@
   --text-decorative: #6c8690;
   --text-bright: #0a2329;
   --text-accent-soft: #1f4a52;
-  --text-danger-soft: #b53d34;
-  --text-success-soft: #1e6b44;
-  --text-danger-emphasis: #b53d34;
+  --text-danger-soft: #962720;
+  --text-success-soft: #155e3a;
+  --text-danger-emphasis: #962720;
 
-  /* ── Accents — Jenny body teal leads; cyan pop, pigtail amber, Brad red as accents ── */
+  /* ── Accents — Jenny body teal leads; cyan pop, pigtail amber, Brad red as accents; semantic states use readable inks ── */
   --accent: #4fa9b0;
   --accent-primary: var(--accent);
   --accent-strong: #1f4a52;
@@ -36,6 +36,11 @@
   --text-active: #1f4a52;
   --accent-cyan: #5fc6cd;
   --accent-amber: #d2a82c;
+  --state-info: #0d5b66;
+  --state-warning: #6c4700;
+  --state-success: #155e3a;
+  --state-danger: #962720;
+  --state-pending: #164b54;
   /* File-map language tints: darker inks for a light canvas. */
   --atlas-lang-js: #8a6d00;
   --atlas-lang-ts: #2f6aa3;
@@ -49,7 +54,7 @@
   /* ── Editor colours ── dark teal-leaning inks for the icy ground ── */
   --syntax-keyword: #0b6b78;
   --syntax-string: #7a5200;
-  --syntax-comment: #587480;
+  --syntax-comment: #435e69;
   --syntax-number: #a8352c;
   --syntax-function: #245f9c;
   --syntax-type: #1e6b44;
@@ -109,8 +114,8 @@
   --border-subtle: rgba(10, 35, 41, 0.10);
   --border-default: rgba(10, 35, 41, 0.18);
   --border-strong: rgba(10, 35, 41, 0.28);
-  --border-focus: rgba(79, 169, 176, 0.46);
-  --focus-outline: rgba(79, 169, 176, 0.72);
+  --border-focus: rgba(13, 91, 102, 0.55);
+  --focus-outline: rgba(13, 91, 102, 0.88);
 
   /* ── Surface backgrounds — solid icy slate-teal fields; no washes, glows, or vignettes ── */
   --surface-body-background:
@@ -183,7 +188,7 @@
   --widget-button-secondary-color: #0a2329;
   --widget-button-danger-bg: rgba(200, 69, 60, 0.12);
   --widget-button-danger-border: rgba(200, 69, 60, 0.28);
-  --widget-button-danger-color: #a8352c;
+  --widget-button-danger-color: #962720;
   --widget-close-hover-bg: #b53d34;
 
   /* Sidebar & item states */
@@ -215,8 +220,8 @@
     radial-gradient(circle at left center, rgba(79, 169, 176, 0.08), transparent 55%);
   --widget-tool-border: rgba(10, 35, 41, 0.20);
   --widget-tool-color: #0a2329;
-  --widget-tool-success-color: rgba(34, 140, 80, 0.92);
-  --widget-tool-error-color: rgba(168, 53, 44, 0.9);
+  --widget-tool-success-color: #155e3a;
+  --widget-tool-error-color: #962720;
   --widget-tool-denied-color: rgba(108, 134, 144, 0.7);
   --widget-tool-code-bg: rgba(10, 35, 41, 0.06);
   --widget-tool-code-color: rgba(10, 35, 41, 0.88);
@@ -276,18 +281,18 @@
   --widget-attachment-bg: rgba(220, 232, 234, 0.88);
   --widget-attachment-border: rgba(10, 35, 41, 0.18);
   --widget-attachment-color: #0a2329;
-  --widget-attachment-meta-color: #6c8690;
+  --widget-attachment-meta-color: #425962;
   --widget-attachment-remove-color: #3a5860;
-  --widget-attachment-clear-color: #6c8690;
+  --widget-attachment-clear-color: #425962;
 
   /* Popover badge & stop */
   --widget-stop-bg: rgba(200, 69, 60, 0.14);
-  --widget-stop-color: #a8352c;
+  --widget-stop-color: #962720;
 
-  /* Composer holo draw */
-  --composer-holo-opacity-active: 0.62;
-  --composer-holo-opacity-streaming: 0.54;
-  --composer-holo-draw-glow-alpha-scale: 1.6;
+  /* Composer holo draw — expressive daytime sparkle (row 260 D4 A) */
+  --composer-holo-opacity-active: 0.68;
+  --composer-holo-opacity-streaming: 0.60;
+  --composer-holo-draw-glow-alpha-scale: 1.85;
 }
 
 @supports not (backdrop-filter: blur(1px)) {

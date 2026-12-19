@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Sequence
 
 from sidecar.ai.config import resolve_operation_ledger_root
-from sidecar.ai.error_codes import CMP_TOOL_DISABLED
+from sidecar.ai.error_codes import CMP_TOOL_COMMAND_ABORTED, CMP_TOOL_DISABLED
 from sidecar.ai.execution_policy import (
     DesktopExecutionPolicyError,
     desktop_policy_from_cli,
@@ -25,10 +25,7 @@ from sidecar.ai.host_policy import (
 )
 from sidecar.ai.mcp import builtin_server_arguments as _call_arguments
 from sidecar.ai.mcp.builtin_request_scope import (
-    TRUSTED_EXECUTION_CONTEXT_KEY,
-    acquire_mutation_lock_interruptible,
-    builtin_request_scope,
-    split_call_overlay,
+    TRUSTED_EXECUTION_CONTEXT_KEY, builtin_request_scope, split_call_overlay,
 )
 from sidecar.ai.mcp.builtin_server_cli import (
     build_argument_parser,
@@ -43,9 +40,11 @@ from sidecar.ai.mcp.builtin_server_hosted import (
 )
 from sidecar.ai.mcp.builtin_server_io import (
     CANCEL_NOTIFICATION_METHOD,  # noqa: F401 - stable public re-export.
+    MutationQueue,
     configure_stdio,
     install_termination_handler,
     start_stdin_pump,
+    workspace_mutation_scope,
 )
 from sidecar.ai.mcp.builtin_server_ledger import (
     LedgerBracket,
@@ -69,10 +68,8 @@ from sidecar.ai.mcp.builtin_server_protocol import (
     _write_tool_started,
 )
 from sidecar.ai.mcp.builtin_server_responses import (
-    ToolCallState,
-    failure_response,
-    success_response,
-    unexpected_failure_response,
+    ToolCallState, failure_response, queued_cancelled_response,
+    success_response, unexpected_failure_response,
 )
 from sidecar.ai.mcp.builtin_server_startup import _build_workspace_guard, _configure_logging
 from sidecar.ai.mcp.circuit_breaker import raise_if_breaker_open
@@ -82,7 +79,11 @@ from sidecar.ai.mcp.exceptions import (
 )
 from sidecar.ai.semantic.reader import configure_catalog_reader_from_cli
 from sidecar.ai.semantic.vectors import configure_vector_matrix_cache
-from sidecar.ai.tools.assembly import ToolAssemblyContext, assemble_tool_contract
+from sidecar.ai.tools.assembly import (
+    GENERAL_SCRATCH_ALLOWED_TOOLS,
+    ToolAssemblyContext,
+    assemble_tool_contract,
+)
 from sidecar.ai.tools.builtins import cancellation, output_chunk_slot
 from sidecar.ai.tools.builtins.owned_process_observation import observe_owned_process_invocation
 from sidecar.ai.tools.builtins.shell_background_changes import run_with_change_observation
@@ -296,7 +297,7 @@ def _run_tool_call(  # noqa: PLR0913 - keyword-only call context.
     # Row 252: the one outside file a granted read may open, for this call only.
     external_read = split_call_overlay(scope_carrier, host_config, split_external_read)
     request_scope = builtin_request_scope(
-        scope_carrier,
+        scope_carrier, scratch_file_tool=tool.name in GENERAL_SCRATCH_ALLOWED_TOOLS,
         legacy_workspace=state.workspace,
         host_config=host_config,
     )
@@ -360,31 +361,27 @@ def _execute_handler(
     # emit live tool/output_chunk notifications tagged with message_id.
     output_chunk_slot.begin_tool_call(_make_output_chunk_writer(message_id))
     try:
-        _write_tool_started(message_id, state.operation_id or "")
-        use_lock = tool.side_effecting if side_effecting is None else side_effecting
         abort = cancellation.current_abort_event()
-        mutation_lock = (
-            acquire_mutation_lock_interruptible(workspace, abort_event=abort)
-            if use_lock else nullcontext()
-        )
-        with trace.phase("execute"), mutation_lock, observe_owned_process_invocation(
-            tool.name
-        ) as process_observation:
-            state.process_observation = process_observation
-            output = run_with_change_observation(
-                side_effecting=tool.side_effecting,
-                tool_name=tool.name,
-                arguments=validated_arguments,
-                workspace=workspace,
-                handler=lambda: tool.handler(validated_arguments, workspace),
-                logger=logger,
-            )
-            workspace.observe_mutation_tool_result(
-                tool.name, validated_arguments, _workspace_changed_evidence(output)
-            )
-            output = _call_arguments._postprocess_call_output(
-                tool_name=tool.name, scope=scope, arguments=validated_arguments, output=output,
-            )
+        with workspace_mutation_scope(tool, workspace, side_effecting, abort, arguments=validated_arguments):
+            _write_tool_started(message_id, state.operation_id or "")
+            with trace.phase("execute"), observe_owned_process_invocation(
+                tool.name
+            ) as process_observation:
+                state.process_observation = process_observation
+                output = run_with_change_observation(
+                    side_effecting=tool.side_effecting,
+                    tool_name=tool.name,
+                    arguments=validated_arguments,
+                    workspace=workspace,
+                    handler=lambda: tool.handler(validated_arguments, workspace),
+                    logger=logger,
+                )
+                workspace.observe_mutation_tool_result(
+                    tool.name, validated_arguments, _workspace_changed_evidence(output)
+                )
+                output = _call_arguments._postprocess_call_output(
+                    tool_name=tool.name, scope=scope, arguments=validated_arguments, output=output,
+                )
     finally:
         output_chunk_slot.end_tool_call()
         cancellation.end_tool_call(message_id)
@@ -558,9 +555,13 @@ def main(argv: Sequence[str] | None = None) -> None:
         _write_response(response)
 
     executor = ThreadPoolExecutor(max_workers=16, thread_name_prefix="builtin-tool-call")
+    mutations = MutationQueue(
+        executor, _dispatch_and_write,
+        on_cancelled=lambda i: _write_response(queued_cancelled_response(i, code=CMP_TOOL_COMMAND_ABORTED)),
+    )
     clean_eof = False
     try:
-        inbox = start_stdin_pump()
+        inbox = start_stdin_pump(on_cancel=mutations.cancel_request)
         while True:
             stripped = inbox.get()
             if stripped is None:
@@ -577,11 +578,12 @@ def main(argv: Sequence[str] | None = None) -> None:
                 _write_response(err)
                 continue
             if payload.get("method") == "tools/call":
-                executor.submit(_dispatch_and_write, payload)
+                mutations.submit(payload, tools, workspace)
             else:
                 _dispatch_and_write(payload)
     finally:
         if not clean_eof:
+            mutations.cancel_pending()
             cancellation.cancel_all()
         executor.shutdown(wait=clean_eof, cancel_futures=not clean_eof)
         try:

@@ -21,7 +21,7 @@ const NOTIFICATION_CATEGORIES = Object.freeze([
 const DEFAULT_NOTIFICATION_SETTINGS = Object.freeze({
   enabled: true,
   onlyWhenUnfocused: true,
-  sound: true,
+  sound: false,
   replyPreview: false,
   categories: Object.freeze({
     replies: true,

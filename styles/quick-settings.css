@@ -98,7 +98,7 @@
 }
 
 .quick-settings-close:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-outline);
   outline-offset: 2px;
 }
 
@@ -194,7 +194,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--text-link);
   font: inherit;
   font-size: var(--font-size-body);
   cursor: pointer;
@@ -216,7 +216,7 @@
 }
 
 .quick-settings-link:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-outline);
   outline-offset: 2px;
   border-radius: var(--radius-xs);
 }

@@ -31,6 +31,7 @@ function loadAsBrowserScript() {
     rendererSettingsControlTowerUtils: require('../renderer/shell/renderer-settings-control-tower-utils'),
     rendererSettingsLazyRenderers: require('../renderer/shell/renderer-settings-lazy-renderers'),
     rendererSettingsV2Surfaces: require('../renderer/shell/renderer-settings-v2-surfaces'),
+    rendererSettingsAppearancePicker: require('../renderer/shell/renderer-settings-appearance-picker'),
     rendererSettingsNavUtils: require('../renderer/shell/renderer-settings-nav-utils'),
   };
   sandbox.globalThis = sandbox;

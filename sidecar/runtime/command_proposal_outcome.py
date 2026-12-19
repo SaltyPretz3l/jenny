@@ -69,19 +69,28 @@ class _ProbedLease:
         return getattr(self._lease, name)
 
 
+class _ProbedAdmission:
+    """Delegating admission callback that wraps ``acquire_resource`` and preserves other attrs."""
+
+    def __init__(self, admit: Any, acquire: Any, probe: CleanupProbe) -> None:
+        self._admit, self._acquire, self._probe = admit, acquire, probe
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        return self._admit(*args, **kwargs)
+
+    def acquire_resource(self, *args: Any, **kwargs: Any) -> Any:
+        return _ProbedLease(self._acquire(*args, **kwargs), self._probe)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._admit, name)
+
+
 def probed_admission(admit: Any, probe: CleanupProbe) -> Any:
     """Wrap an operation-admission callback so its leases report to ``probe``."""
     acquire = getattr(admit, "acquire_resource", None)
     if not callable(admit) or not callable(acquire):
         return admit
-
-    def _admit(**kwargs: Any) -> Any:
-        return admit(**kwargs)
-
-    _admit.acquire_resource = (  # type: ignore[attr-defined]
-        lambda **kwargs: _ProbedLease(acquire(**kwargs), probe)
-    )
-    return _admit
+    return _ProbedAdmission(admit, acquire, probe)
 
 
 @dataclass(frozen=True, slots=True)

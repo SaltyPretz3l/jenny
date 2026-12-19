@@ -208,3 +208,17 @@
   font-size: var(--font-size-base);
   line-height: 1.4;
 }
+
+/* Optional Docker command sandbox toggle row in "How Jenny works" (row 214 D1 A). */
+.fr-sandbox-row {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-subtle);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-2) var(--space-3);
+}
+.fr-sandbox-title { margin: 0; font-size: var(--font-size-body); font-weight: 500; color: var(--text-primary); }
+.fr-sandbox-help { margin: 3px 0 0; font-size: var(--font-size-base); line-height: 1.45; color: var(--text-secondary); }
+.fr-sandbox-note { grid-column: 1 / -1; margin: 0; font-size: var(--font-size-caption); color: var(--text-muted); }

@@ -47,7 +47,7 @@
     return parsed <= 0 ? 0 : Math.min(max, Math.max(fallback === 0 ? 1 : 0, Math.trunc(parsed)));
   }
   const normalizeUnattendedGuardMinutes = (value) => normalizeBoundedCount(value, 120, 0);
-  const normalizeAutoApproveStreakCap = (value) => normalizeBoundedCount(value, 500, 250);
+  const normalizeAutoApproveStreakCap = (value) => normalizeBoundedCount(value, 10000, 250);
   // Row 86 digest quiet hours: the one normalizer main uses too (renderer/shared/string-utils.js).
   const { normalizeDigestQuietStart, normalizeDigestQuietEnd } = globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : {});
 

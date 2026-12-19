@@ -201,5 +201,186 @@
     return { handleCreateSession, handleRenameSession, handleDeleteSession, forgetDeletedSession };
   }
 
-  return { createLifecycleSessionActions };
+  function isGeneralPersonalSession(summary, isPrimary) {
+    if (!summary || isPrimary(summary) || summary.session_type === 'plugin' || summary.team_id) return false;
+    const pid = String(summary.project_id || '').trim();
+    return !pid || pid === 'general' || pid === 'project_general';
+  }
+
+  async function makeProjectFromSession({
+    sessionId, windowRef, getProjectSwitcher, refreshSessions, showToastMessage, showSessionActionError, TOAST_SOURCE, jt,
+  }) {
+    const api = windowRef.jennyShell?.projects;
+    if (typeof api?.promoteGeneralScratch !== 'function') return;
+    const runPromote = async () => {
+      try {
+        const result = await api.promoteGeneralScratch({ session_id: sessionId });
+        if (!result || result.canceled || result.reason === 'canceled') return;
+        if (!result.ok) {
+          showToastMessage(
+            result.message || result.error?.message || jt('sidebar.sessionActions.makeProjectFailed', 'Could not turn this chat into a project.'),
+            { tone: 'warning', source: TOAST_SOURCE.sessionAction }
+          );
+          return;
+        }
+        await Promise.resolve(getProjectSwitcher?.()?.refresh?.()).catch(() => {});
+        await Promise.resolve(refreshSessions?.()).catch(() => {});
+        const projectName = result.project?.name || jt('common.project', 'Project');
+        const message = result.recoveryDir
+          ? jt('sidebar.sessionActions.makeProjectDoneRecovery', 'Moved into project “{name}”. Some modified files were kept safely in scratch.', { name: projectName })
+          : jt('sidebar.sessionActions.makeProjectDone', 'Moved into project “{name}”.', { name: projectName });
+        showToastMessage(message, { tone: 'info', source: TOAST_SOURCE.sessionAction });
+      } catch (error) {
+        showSessionActionError(error, jt('sidebar.sessionActions.makeProjectFailedTitle', 'Make Project Failed'));
+      }
+    };
+    if (typeof api.listGeneralScratch === 'function') {
+      try {
+        const scratch = await api.listGeneralScratch({ session_id: sessionId });
+        const count = Array.isArray(scratch?.files) ? scratch.files.length : 0;
+        if (count > 0) {
+          const preview = scratch.files.slice(0, 3).map((f) => f.relPath).join(', ');
+          const suffix = count > 3 ? ` (+${count - 3})` : '';
+          showToastMessage(
+            jt('sidebar.sessionActions.makeProjectPreview', 'Move {count} scratch file(s) ({files}) into a new project folder?', { count, files: `${preview}${suffix}` }),
+            {
+              title: jt('sidebar.sessionActions.makeProject', 'Make project'),
+              tone: 'info',
+              durationMs: 12000,
+              source: TOAST_SOURCE.sessionAction,
+              dedupeKey: `${TOAST_SOURCE.sessionAction}:make-project:${sessionId}`,
+              actions: [{
+                id: 'scratch-make-project-choose',
+                label: jt('sidebar.sessionActions.chooseProjectFolder', 'Choose folder'),
+                kind: 'primary',
+                onClick: () => { void runPromote(); },
+              }],
+            }
+          );
+          return;
+        }
+      } catch (_previewErr) {
+        // Fall through to folder picker if preview lookup fails.
+      }
+    }
+    await runPromote();
+  }
+
+  function promptScratchBeforeDelete({ sessionId, windowRef, showToastMessage, TOAST_SOURCE, jt, proceedDelete }) {
+    const api = windowRef.jennyShell?.projects;
+    if (typeof api?.listGeneralScratch !== 'function') return false;
+    void Promise.resolve(api.listGeneralScratch({ session_id: sessionId }))
+      .then((scratch) => {
+        if (scratch?.ok !== true) {
+          showToastMessage(
+            jt('sidebar.sessionActions.scratchInspectFailed', 'Could not check this chat\'s scratch files; chat was kept.'),
+            { tone: 'warning', source: TOAST_SOURCE.sessionAction }
+          );
+          return;
+        }
+        const count = Array.isArray(scratch?.files) ? scratch.files.length : 0;
+        if (count <= 0) { proceedDelete({ skipScratchPrompt: true }); return; }
+        const preview = scratch.files.slice(0, 3).map((f) => f.relPath).join(', ');
+        const suffix = count > 3 ? ` (+${count - 3})` : '';
+        showToastMessage(
+          jt('sidebar.sessionActions.deleteScratchConfirm', 'This chat has {count} scratch file(s) ({files}). Save them before deleting?', { count, files: `${preview}${suffix}` }),
+          {
+            title: jt('sidebar.sessionActions.saveFilesTitle', 'Save scratch files'),
+            tone: 'warning',
+            source: TOAST_SOURCE.sessionAction,
+            dedupeKey: `${TOAST_SOURCE.sessionAction}:scratch-delete:${sessionId}`,
+            actions: [
+              {
+                id: 'scratch-export',
+                label: jt('sidebar.sessionActions.saveFiles', 'Save files'),
+                kind: 'primary',
+                onClick: async () => {
+                  const exported = await api.exportGeneralScratch?.({ session_id: sessionId });
+                  if (!exported?.ok) {
+                    if (!exported?.canceled && exported?.reason !== 'canceled') {
+                      showToastMessage(exported?.message || jt('sidebar.sessionActions.saveFilesFailed', 'Could not save files; chat was kept.'), { tone: 'warning', source: TOAST_SOURCE.sessionAction });
+                    }
+                    return;
+                  }
+                  showToastMessage(jt('sidebar.sessionActions.saveFilesDone', 'Saved {count} file(s).', { count: exported.exportedCount || count }), {
+                    tone: 'info',
+                    source: TOAST_SOURCE.sessionAction,
+                    actions: [{
+                      id: 'scratch-delete-after-save',
+                      label: jt('sidebar.sessionActions.deleteChat', 'Delete chat'),
+                      kind: 'secondary',
+                      onClick: () => proceedDelete({ skipScratchPrompt: true }),
+                    }],
+                  });
+                },
+              },
+              {
+                id: 'scratch-delete-anyway',
+                label: jt('sidebar.sessionActions.deleteChat', 'Delete chat'),
+                kind: 'secondary',
+                onClick: () => proceedDelete({ skipScratchPrompt: true }),
+              },
+            ],
+          }
+        );
+      })
+      .catch(() => {
+        showToastMessage(
+          jt('sidebar.sessionActions.scratchCheckFailed', 'Could not check scratch files for this chat; chat was kept.'),
+          { tone: 'warning', source: TOAST_SOURCE.sessionAction }
+        );
+      });
+    return true;
+  }
+
+  async function sweepEmptyChats({
+    state, windowRef, refreshSessions, renderSessions, appendClientLog, showToastMessage, showSessionActionError, TOAST_SOURCE, jt, jtn,
+  }) {
+    let dryRun;
+    try {
+      dryRun = await windowRef.jennyShell.sessions.sweepEmpty({ dryRun: true, currentSessionId: state.currentSessionId || null });
+    } catch (error) {
+      showSessionActionError(error, jt('sidebar.sessionActions.sweepFailed', 'Sweep Failed'));
+      return;
+    }
+    const candidateCount = Array.isArray(dryRun?.candidateIds) ? dryRun.candidateIds.length : 0;
+    if (!candidateCount) {
+      showToastMessage(jt('sidebar.sessionActions.noEmptyChats', 'No empty chats to sweep.'), {
+        title: jt('sidebar.sessionActions.sweepEmptyChatsTitle', 'Sweep Empty Chats'),
+        tone: 'info', source: TOAST_SOURCE.sessionAction, dedupeKey: `${TOAST_SOURCE.sessionAction}:sweep-empty`,
+      });
+      return;
+    }
+    const runSweep = async () => {
+      const result = await windowRef.jennyShell.sessions.sweepEmpty({ dryRun: false, currentSessionId: state.currentSessionId || null });
+      const deleted = Number(result?.deleted || 0);
+      await refreshSessions();
+      renderSessions();
+      appendClientLog('INFO', 'sessions.swept_empty', { deleted });
+      showToastMessage(jtn('sidebar.sessionActions.sweptEmptyChats', deleted, { count: deleted }, 'Swept {count} empty chat.', 'Swept {count} empty chats.'), {
+        tone: 'success', source: TOAST_SOURCE.sessionAction, dedupeKey: `${TOAST_SOURCE.sessionAction}:sweep-done`,
+      });
+    };
+    showToastMessage(
+      jtn('sidebar.sessionActions.sweepConfirmMessage', candidateCount, { count: candidateCount }, 'Sweeping will delete {count} empty chat (untitled, no messages).', 'Sweeping will delete {count} empty chats (untitled, no messages).'),
+      {
+        title: jt('sidebar.sessionActions.sweepEmptyChatsTitle', 'Sweep Empty Chats'),
+        tone: 'warning', durationMs: 10000, source: TOAST_SOURCE.sessionAction,
+        actions: [{
+          id: 'session-sweep-confirm',
+          label: jt('sidebar.sessionActions.deleteCount', 'Delete {count}', { count: candidateCount }),
+          kind: 'primary',
+          onClick: () => { runSweep().catch((error) => showSessionActionError(error, jt('sidebar.sessionActions.sweepFailed', 'Sweep Failed'))); },
+        }],
+      }
+    );
+  }
+
+  return {
+    createLifecycleSessionActions,
+    isGeneralPersonalSession,
+    makeProjectFromSession,
+    promptScratchBeforeDelete,
+    sweepEmptyChats,
+  };
 });

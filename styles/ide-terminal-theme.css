@@ -157,7 +157,7 @@ input.ide-terminal-find__input {
 
 .ide-terminal-find__input .inv-text-field-control:focus-visible,
 input.ide-terminal-find__input:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-outline);
   outline-offset: -1px;
 }
 
@@ -183,6 +183,6 @@ input.ide-terminal-find__input:focus-visible {
 }
 
 .ide-terminal-find__button:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-outline);
   outline-offset: -2px;
 }

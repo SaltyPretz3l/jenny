@@ -82,42 +82,43 @@ function introService(setup, { launcher = fakeLauncher(), intro, env = {}, docke
   return { service, launcher };
 }
 
-test('a new profile starts in the sandbox when Docker answers, and is not offered the choice again', async (t) => {
-  const setup = await fixture(t);
-  const launcher = fakeLauncher();
-  let builds = 0;
-  const build = launcher.build;
-  launcher.build = async (...args) => { builds += 1; return build.apply(launcher, args); };
-  const { service } = introService(setup, { intro: 'new', launcher });
-  t.after(() => service.close().catch(() => {}));
-  const state = await service.start();
-  assert.equal(builds, 1, 'prepared once, not again on the way out of start()');
-  assert.equal(state.enabled, true);
-  assert.equal(state.state, 'ready');
-  assert.equal(state.mode, 'synced');
-  assert.equal(state.offer, false);
-  assert.equal(setup.config.state.commandSandbox.enabled, true);
-  assert.equal(service.intro, 'done');
-});
-
-test('a new profile stays on the host when Docker does not answer or the sandbox cannot be prepared', async (t) => {
-  const cases = {
-    no_docker: { launcher: fakeLauncher({ detectError: sandboxError('docker_missing') }) },
-    build_fails: { launcher: Object.assign(fakeLauncher(), { build: async () => { throw sandboxError('docker_operation_failed'); } }) },
-    chat_running: { getBackend: () => ({ activeStreams: new Map([['stream', {}]]) }) },
-  };
-  for (const [name, options] of Object.entries(cases)) {
+test('a new profile waits for first-run setup instead of probing Docker on start (D1 A)', async (t) => {
+  for (const installed of [true, false]) {
     const setup = await fixture(t);
-    const { service } = introService(setup, { intro: 'new', ...options });
+    const launcher = fakeLauncher();
+    const { service } = introService(setup, { intro: 'new', launcher, dockerInstalled: () => installed });
     t.after(() => service.close().catch(() => {}));
     const state = await service.start();
-    assert.equal(state.enabled, false, name);
-    assert.equal(state.state, 'disabled', name);
-    assert.equal(setup.config.state.commandSandbox.enabled, false, name);
-    // The owner is offered the choice once instead: Docker is installed here.
-    assert.equal(setup.config.state.commandSandbox.intro, 'offer', name);
-    assert.equal(service.getState().offer, true, name);
+    assert.deepEqual(launcher.calls, [], 'Docker is not probed or built before setup completes');
+    assert.equal(state.enabled, false);
+    assert.equal(state.state, 'disabled');
+    assert.equal(state.offer, false, 'returning-user notice is not shown for a new profile');
+    assert.equal(state.setupOffer, installed, 'first-run toggle appears only when Docker is on disk');
+    assert.equal(setup.config.state.commandSandbox.intro, 'new');
   }
+});
+
+test('a new profile answering the first-run toggle sets intro to done and applies the choice', async (t) => {
+  const offSetup = await fixture(t);
+  const offLauncher = fakeLauncher();
+  const off = introService(offSetup, { intro: 'new', launcher: offLauncher });
+  t.after(() => off.service.close().catch(() => {}));
+  const offState = await off.service.setEnabled({ enabled: false });
+  assert.equal(offState.enabled, false);
+  assert.equal(offState.setupOffer, false);
+  assert.equal(offState.offer, false);
+  assert.equal(offSetup.config.state.commandSandbox.intro, 'done');
+  assert.deepEqual(offLauncher.calls, []);
+
+  const onSetup = await fixture(t);
+  const on = introService(onSetup, { intro: 'new' });
+  t.after(() => on.service.close().catch(() => {}));
+  const onState = await on.service.setEnabled({ enabled: true });
+  assert.equal(onState.enabled, true);
+  assert.equal(onState.state, 'ready');
+  assert.equal(onState.setupOffer, false);
+  assert.equal(on.service.intro, 'done');
+  assert.equal(onSetup.config.state.commandSandbox.enabled, true);
 });
 
 test('an existing profile is never changed: it is offered the choice only while Docker is installed', async (t) => {
@@ -153,4 +154,15 @@ test('the kill switch leaves a new profile on the host and offers nothing', asyn
     assert.deepEqual(launcher.calls, []);
     assert.equal(setup.config.state.commandSandbox.intro, intro, 'nothing is decided while the switch is off');
   }
+});
+
+test('a returning profile that skipped setup can answer the Docker offer later', async (t) => {
+  const setup = await fixture(t);
+  setup.config.isFreshInstall = () => false;
+  const { service } = introService(setup, { intro: 'new' });
+  t.after(() => service.close().catch(() => {}));
+  const state = await service.start();
+  assert.equal(state.offer, true);
+  assert.equal(state.enabled, false);
+  assert.equal(state.setupOffer, false);
 });

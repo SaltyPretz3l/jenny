@@ -561,3 +561,44 @@ def test_jb069_jb108_release_workflow_pins_all_actions_and_gates_macos_signing(t
     violations = module.validate_release_version_policy(tmp_path)
     assert any("setup-node@v4" in v and "full commit SHA" in v for v in violations)
     assert any("CSC_LINK" in v and "JENNY_ENABLE_MACOS_SIGNING" in v for v in violations)
+
+
+@pytest.mark.parametrize(
+    ("expr", "should_flag"),
+    [
+        # JB-193 / JB-153: negated gate and gate placed after secrets.* must both be rejected.
+        ("${{ !(vars.JENNY_ENABLE_MACOS_SIGNING == 'true') && secrets.CSC_LINK || '' }}", True),
+        ("${{ secrets.CSC_LINK && vars.JENNY_ENABLE_MACOS_SIGNING == 'true' || '' }}", True),
+        ("${{ vars.JENNY_ENABLE_MACOS_SIGNING == 'true' && secrets.CSC_LINK || '' }}", False),
+    ],
+)
+def test_jb193_macos_signing_gate_rejects_negated_and_trailing_gates(
+    tmp_path, expr: str, should_flag: bool
+) -> None:
+    module = _load_script_module("scripts/checks/check_release_version_policy.py")
+    _write_release_policy_fixture(tmp_path)
+    sha = "0" * 40
+    _write(
+        tmp_path / ".github" / "workflows" / "release.yml",
+        (
+            "name: Release\npermissions: {contents: read}\n"
+            "on:\n  push:\n    tags: ['v*']\n"
+            "concurrency:\n  group: release-${{ github.ref }}\n  cancel-in-progress: false\n"
+            "jobs:\n"
+            "  prepare:\n"
+            "    if: github.event_name == 'push' && github.repository == 'SaltyPretz3l/jenny'\n"
+            "    steps:\n"
+            "      - run: python scripts/packaging/release_assets.py prepare --tag v0.1.0\n"
+            "  build:\n"
+            "    runs-on: macos-15\n"
+            "    steps:\n"
+            f"      - uses: actions/setup-node@{sha}\n"
+            "      - name: Build\n"
+            "        env:\n"
+            f"          CSC_LINK: {expr}\n"
+            "        run: npm run release:windows\n"
+        ),
+    )
+    violations = module.validate_release_version_policy(tmp_path)
+    flagged = any("CSC_LINK" in v and "JENNY_ENABLE_MACOS_SIGNING" in v for v in violations)
+    assert flagged is should_flag

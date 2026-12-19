@@ -339,7 +339,7 @@ CHAT_QUESTION_BATCH_METHOD = "chat.question_batch"
 # unaffected. The same
 # snapshot also travels mid-turn on CHAT_PLAN_USAGE_METHOD below.
 # ``chat.done.params.resumable_stop`` is an additive optional scalar naming a
-# resumable budget stop: ``tool_cap``, ``diminishing_returns``,
+# resumable budget stop: ``uncertain_progress``, ``tool_cap``, ``diminishing_returns``,
 # ``context_budget``, or ``max_iterations``. The key is omitted when absent;
 # this is not a new notification method and needs no allowlist change.
 # ``chat.done.params.completion_reason`` + ``proposal_id`` are an additive optional

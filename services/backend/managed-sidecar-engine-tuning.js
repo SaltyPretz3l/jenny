@@ -73,6 +73,7 @@ function getConfiguredOptional(service, key) {
 function getConfiguredWithDefault(service, key) {
   const field = requireField(key);
   const rawValue = resolveEngineTuningOverride(service, aliasesFor(field));
+  if (rawValue == null) return field.default;
   const parsed = Number(rawValue);
   if (!Number.isFinite(parsed)) return field.default;
   const normalized = field.type === 'integer' ? Math.trunc(parsed) : parsed;

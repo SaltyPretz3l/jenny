@@ -235,19 +235,22 @@
   }
   const stateText = (vm, member, known) => (known && member.state === 'away' ? '' : '<span class="sr-only">, ' + escapeHtml(stateWords(vm, member, known)) + '</span>');
 
-  // The dot (once presence is read), the name and the one quiet fact: away in words, when an offline person was last seen,
-  // else a role that is not Member. `known`: the chat's member list is in (the roster before it has no presence).
+  // The mini-avatar with presence pip (D4 A, falling back to plain dot if avatars helper absent), the name and the one quiet fact.
+  function avatarsApi() { return globalThis.rendererTeamAvatars || (typeof require === 'function' ? require('./renderer-team-avatars') : null); }
   function personInner(vm, member, known, withState = false) {
     let fact = member.role === 'member' ? '' : words.roleText(member.role);
     if (known && member.state === 'away') fact = jt('team.chat.presence.away', 'away');
     else if (known && member.state === 'offline' && member.last_seen_at) fact = vm.lastSeen(member.last_seen_at) || fact;
-    return (known ? '<span class="team-dot" data-p="' + stateOf(member) + '" aria-hidden="true"></span>' : '')
-      + '<span class="team-row__name" dir="auto">' + escapeHtml(personName(vm, member)) + '</span><span class="team-row__meta">' + escapeHtml(fact) + '</span>' + (withState ? stateText(vm, member, known) : '');
+    const av = avatarsApi();
+    const lead = av && typeof av.miniAvatarHtml === 'function'
+      ? av.miniAvatarHtml(member, { presence: known ? stateOf(member) : '' })
+      : (known ? '<span class="team-dot" data-p="' + stateOf(member) + '" aria-hidden="true"></span>' : '');
+    return lead + '<span class="team-row__name" dir="auto">' + escapeHtml(personName(vm, member)) + '</span><span class="team-row__meta">' + escapeHtml(fact) + '</span>' + (withState ? stateText(vm, member, known) : '');
   }
 
   // A person's plain row (the Overview's, and this member's own); offline names are muted by `data-off`.
-  function personRow(vm, member, known) {
-    return '<li class="team-row team-row--member"' + (known && !live(member) ? ' data-off="true"' : '') + '>' + personInner(vm, member, known, true) + '</li>';
+  function personRow(vm, member, known, extraHtml = '') {
+    return '<li class="team-row team-row--member"' + (known && !live(member) ? ' data-off="true"' : '') + '>' + personInner(vm, member, known, true) + extraHtml + '</li>';
   }
 
   // The column's row for someone else: a button that opens the conversation with them. A member who may not start one
@@ -349,11 +352,20 @@
       + '<div class="team-head__actions">' + tabButton('open-settings', jt('team.tab.teamSettings', 'Team settings')) + '</div></header>';
   }
 
-  // The Overview's People rows (the same dot, name and quiet fact as the column's), online first; null before any list is read.
+  // The Overview's People rows (the same mini-avatar, name and quiet fact as the column's), online first; null before any list is read.
+  // D1 B (TEAM_SPRITES_OVERVIEW_SPEC): the current member's row includes a "Change icon" link (disabled with reason offline).
   function peopleRows(vm) {
     const members = peopleOf(vm);
     if (!members) return null;
-    return members.map((member) => ({ key: member.member_id, html: withAttrs(personRow(vm, member, Boolean(vm.presence)), { 'data-ov-key': member.member_id }) }));
+    const offline = vm.team.state !== 'online';
+    const reason = offline ? jt('settings.team.profile.offline', 'Connect to the team to change this.') : '';
+    return members.map((member) => {
+      const edit = member.member_id === vm.team.member_id
+        ? inv().actionButton({ plain: true, className: 'team-ov__link team-ov-people__edit', label: jt('team.ov.changeIcon', 'Change icon'),
+          disabled: offline, ...(reason ? { title: reason } : {}), dataset: { 'team-action': 'ov-avatar' } })
+        : '';
+      return { key: member.member_id, html: withAttrs(personRow(vm, member, Boolean(vm.presence), edit), { 'data-ov-key': member.member_id }) };
+    });
   }
 
   // ------------------------------------------------------------ main area

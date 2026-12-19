@@ -138,6 +138,8 @@
       renderLogs = function noopRenderLogs() {},
       renderSessions = function noopRenderSessions() {},
       applyAppearancePreferences,
+      previewAppearancePalette,
+      clearAppearancePalettePreview,
       applyChatZoomPercent,
       appearanceUtils,
       getDefaultAppearancePreferences,
@@ -538,6 +540,8 @@
         getCurrentRuntimePreferences, getRuntimePreferencesFromSession, appendClientLog,
         normalizeAppearancePreferences,
         getPalettePresets,
+        previewAppearancePalette,
+        clearAppearancePalettePreview,
         getTypographyPresets,
         getSurfaceEffectPresets,
         getThemeBundles,
@@ -680,6 +684,7 @@
         // Leaving Limits re-reads it, so the rail's count includes what was changed there.
         // Leaving Limits re-reads it for the rail's number; opening Changed settings re-reads through its own refresher.
         if (normalizeSettingsSectionId(previousSection) === 'advanced' && !['advanced', 'changes'].includes(normalizeSettingsSectionId(nextSection))) void changedSettings?.refreshLimits?.();
+        if (normalizeSettingsSectionId(nextSection) !== 'appearance') clearAppearancePalettePreview?.();
         if (nextSection !== 'usage') usageController?.deactivate?.();
         ensureSettingsSectionReady(nextSection);
         if (state.ui.activeView === 'settings') {
@@ -816,6 +821,7 @@
         return;
       }
       bound = false;
+      clearAppearancePalettePreview?.();
       globalDocument?.removeEventListener?.('jenny:titlebar-load-toggle', replayTitlebarLoadToggle);
       globalDocument?.removeEventListener?.('jenny:settings-limits-changed', onLimitsChanged);
       settingsEventBindings?.dispose?.();

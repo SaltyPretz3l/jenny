@@ -185,7 +185,9 @@ def _resolve_loop_runtime(
             agent_surface=getattr(request_context, "agent_surface", "main"),
         ),
         wall_clock_deadline=(
-            time.monotonic() + _iteration_limits.effective_max_loop_wall_seconds(kernel._config)
+            (time.monotonic() + _wall_s)
+            if (_wall_s := _iteration_limits.effective_max_loop_wall_seconds(kernel._config)) > 0
+            else None
         ),
         chunk_inactivity_seconds=_iteration_limits.effective_chunk_inactivity_seconds(
             kernel._config

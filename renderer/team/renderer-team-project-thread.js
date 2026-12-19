@@ -127,8 +127,13 @@
     // ---------------------------------------------------------- drawing
 
     function author(a) {
-      const name = a && a.kind === 'member' ? nameFor(str(a.member_id)) : '';
-      return name ? { name, initial: Array.from(name)[0] || '' } : { name: jt('team.chat.formerMember', 'Former member'), initial: '', former: true };
+      const id = a && a.kind === 'member' ? str(a.member_id) : '';
+      const name = id ? nameFor(id) : '';
+      if (!name) return { name: jt('team.chat.formerMember', 'Former member'), initial: '', former: true, avatarIcon: null, avatarColor: null, avatarKey: '' };
+      const av = typeof o.avatarOf === 'function' ? o.avatarOf(id) : null;
+      const avatarIcon = (av && av.icon) || null;
+      const avatarColor = (av && av.color) || null;
+      return { name, initial: Array.from(name)[0] || '', avatarIcon, avatarColor, avatarKey: avatarIcon || avatarColor ? (avatarIcon || '') + ':' + (avatarColor || '') : '' };
     }
     const ctx = { author, nameOf: (id) => nameFor(id) || jt('team.chat.formerMember', 'Former member'), online: true };
 

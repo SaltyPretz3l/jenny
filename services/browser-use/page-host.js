@@ -346,6 +346,7 @@ function createPageHost({
     listen('render-process-gone', () => onCrash?.());
     listen('enter-html-full-screen', () => {
       if (isUserHolding() && !isModelActing()) fullScreen.enter();
+      else fullScreen.leave(true, { force: true });
     });
     listen('leave-html-full-screen', () => fullScreen.leave(false));
     listen('before-input-event', (event, input) => watch.onKey(event, input));
@@ -549,6 +550,7 @@ function createPageHost({
       setBounds(homeRect);
     },
     stopLoading: () => { if (!isDestroyed()) attempt(() => webContents.stop()); },
+    leaveFullScreen: () => { fullScreen.leave(true); },
     // Timers only run at full speed for the length of a step, so a parked page is not left working beside the model.
     setStepActive: (active) => { if (!isDestroyed()) attempt(() => webContents.setBackgroundThrottling(active !== true)); },
     setBackground: (color) => { attempt(() => view.setBackgroundColor(color)); },

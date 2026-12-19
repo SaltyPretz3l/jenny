@@ -1,7 +1,7 @@
 {
   "v1": {
     "normalized": {
-      "version": 63,
+      "version": 64,
       "commandSandbox": {
         "enabled": false,
         "mode": "synced",
@@ -84,7 +84,11 @@
         "generationProfilesByModel": {}
       },
       "engineTuning": {
-        "maxChatLoopIterations": 5
+        "maxChatLoopIterations": 5,
+        "maxTaskLoopIterations": 300,
+        "maxToolCallsPerSession": 10000,
+        "maxWebToolCallsPerTurn": 100,
+        "maxLoopWallSeconds": 7200
       },
       "compactionTuning": {
         "ratioByModel": {},
@@ -229,7 +233,20 @@
         }
       },
       "storage": {
-        "modelsFolder": ""
+        "modelsFolder": "",
+        "modelsDownloadDir": ""
+      },
+      "defaultsAdoption": {
+        "inheritedBudgets": [
+          "maxTaskLoopIterations",
+          "maxToolCallsPerSession",
+          "maxWebToolCallsPerTurn",
+          "maxLoopWallSeconds"
+        ],
+        "available": true,
+        "dismissed": false,
+        "appliedKeys": [],
+        "fromVersion": 1
       },
       "remoteControl": {
         "enabled": false,
@@ -441,7 +458,7 @@
       }
     },
     "serialized": {
-      "version": 63,
+      "version": 64,
       "commandSandbox": {
         "enabled": false,
         "mode": "synced",
@@ -529,7 +546,11 @@
         "customPrompt": ""
       },
       "engineTuning": {
-        "maxChatLoopIterations": 5
+        "maxChatLoopIterations": 5,
+        "maxTaskLoopIterations": 300,
+        "maxToolCallsPerSession": 10000,
+        "maxWebToolCallsPerTurn": 100,
+        "maxLoopWallSeconds": 7200
       },
       "tools": {
         "imageRead": true,
@@ -667,7 +688,20 @@
         }
       },
       "storage": {
-        "modelsFolder": ""
+        "modelsFolder": "",
+        "modelsDownloadDir": ""
+      },
+      "defaultsAdoption": {
+        "inheritedBudgets": [
+          "maxTaskLoopIterations",
+          "maxToolCallsPerSession",
+          "maxWebToolCallsPerTurn",
+          "maxLoopWallSeconds"
+        ],
+        "available": true,
+        "dismissed": false,
+        "appliedKeys": [],
+        "fromVersion": 1
       },
       "remoteControl": {
         "enabled": false,
@@ -881,7 +915,7 @@
   },
   "v20": {
     "normalized": {
-      "version": 63,
+      "version": 64,
       "commandSandbox": {
         "enabled": false,
         "mode": "synced",
@@ -963,7 +997,14 @@
         "pendingLegacyStreamInactivitySeconds": null,
         "generationProfilesByModel": {}
       },
-      "engineTuning": {},
+      "engineTuning": {
+        "maxToolsPerTurn": 500,
+        "maxChatLoopIterations": 300,
+        "maxTaskLoopIterations": 300,
+        "maxToolCallsPerSession": 10000,
+        "maxWebToolCallsPerTurn": 100,
+        "maxLoopWallSeconds": 7200
+      },
       "compactionTuning": {
         "ratioByModel": {},
         "compactTokensByModel": {},
@@ -1107,7 +1148,22 @@
         }
       },
       "storage": {
-        "modelsFolder": ""
+        "modelsFolder": "",
+        "modelsDownloadDir": ""
+      },
+      "defaultsAdoption": {
+        "inheritedBudgets": [
+          "maxToolsPerTurn",
+          "maxChatLoopIterations",
+          "maxTaskLoopIterations",
+          "maxToolCallsPerSession",
+          "maxWebToolCallsPerTurn",
+          "maxLoopWallSeconds"
+        ],
+        "available": true,
+        "dismissed": false,
+        "appliedKeys": [],
+        "fromVersion": 20
       },
       "remoteControl": {
         "enabled": false,
@@ -1298,7 +1354,7 @@
       }
     },
     "serialized": {
-      "version": 63,
+      "version": 64,
       "commandSandbox": {
         "enabled": false,
         "mode": "synced",
@@ -1385,7 +1441,14 @@
         "contextLengthByModel": {},
         "customPrompt": ""
       },
-      "engineTuning": {},
+      "engineTuning": {
+        "maxToolsPerTurn": 500,
+        "maxChatLoopIterations": 300,
+        "maxTaskLoopIterations": 300,
+        "maxToolCallsPerSession": 10000,
+        "maxWebToolCallsPerTurn": 100,
+        "maxLoopWallSeconds": 7200
+      },
       "tools": {
         "imageRead": true,
         "fileTools": true,
@@ -1522,7 +1585,22 @@
         }
       },
       "storage": {
-        "modelsFolder": ""
+        "modelsFolder": "",
+        "modelsDownloadDir": ""
+      },
+      "defaultsAdoption": {
+        "inheritedBudgets": [
+          "maxToolsPerTurn",
+          "maxChatLoopIterations",
+          "maxTaskLoopIterations",
+          "maxToolCallsPerSession",
+          "maxWebToolCallsPerTurn",
+          "maxLoopWallSeconds"
+        ],
+        "available": true,
+        "dismissed": false,
+        "appliedKeys": [],
+        "fromVersion": 20
       },
       "remoteControl": {
         "enabled": false,
@@ -1715,7 +1793,7 @@
   },
   "v33": {
     "normalized": {
-      "version": 63,
+      "version": 64,
       "commandSandbox": {
         "enabled": false,
         "mode": "synced",
@@ -1797,7 +1875,14 @@
         "pendingLegacyStreamInactivitySeconds": null,
         "generationProfilesByModel": {}
       },
-      "engineTuning": {},
+      "engineTuning": {
+        "maxToolsPerTurn": 500,
+        "maxChatLoopIterations": 300,
+        "maxTaskLoopIterations": 300,
+        "maxToolCallsPerSession": 10000,
+        "maxWebToolCallsPerTurn": 100,
+        "maxLoopWallSeconds": 7200
+      },
       "compactionTuning": {
         "ratioByModel": {},
         "compactTokensByModel": {},
@@ -1941,7 +2026,22 @@
         }
       },
       "storage": {
-        "modelsFolder": ""
+        "modelsFolder": "",
+        "modelsDownloadDir": ""
+      },
+      "defaultsAdoption": {
+        "inheritedBudgets": [
+          "maxToolsPerTurn",
+          "maxChatLoopIterations",
+          "maxTaskLoopIterations",
+          "maxToolCallsPerSession",
+          "maxWebToolCallsPerTurn",
+          "maxLoopWallSeconds"
+        ],
+        "available": true,
+        "dismissed": false,
+        "appliedKeys": [],
+        "fromVersion": 33
       },
       "remoteControl": {
         "enabled": false,
@@ -2157,7 +2257,7 @@
       }
     },
     "serialized": {
-      "version": 63,
+      "version": 64,
       "commandSandbox": {
         "enabled": false,
         "mode": "synced",
@@ -2244,7 +2344,14 @@
         "contextLengthByModel": {},
         "customPrompt": ""
       },
-      "engineTuning": {},
+      "engineTuning": {
+        "maxToolsPerTurn": 500,
+        "maxChatLoopIterations": 300,
+        "maxTaskLoopIterations": 300,
+        "maxToolCallsPerSession": 10000,
+        "maxWebToolCallsPerTurn": 100,
+        "maxLoopWallSeconds": 7200
+      },
       "tools": {
         "imageRead": true,
         "fileTools": true,
@@ -2381,7 +2488,22 @@
         }
       },
       "storage": {
-        "modelsFolder": ""
+        "modelsFolder": "",
+        "modelsDownloadDir": ""
+      },
+      "defaultsAdoption": {
+        "inheritedBudgets": [
+          "maxToolsPerTurn",
+          "maxChatLoopIterations",
+          "maxTaskLoopIterations",
+          "maxToolCallsPerSession",
+          "maxWebToolCallsPerTurn",
+          "maxLoopWallSeconds"
+        ],
+        "available": true,
+        "dismissed": false,
+        "appliedKeys": [],
+        "fromVersion": 33
       },
       "remoteControl": {
         "enabled": false,
@@ -2599,7 +2721,7 @@
   },
   "v41": {
     "normalized": {
-      "version": 63,
+      "version": 64,
       "commandSandbox": {
         "enabled": false,
         "mode": "synced",
@@ -2681,7 +2803,14 @@
         "pendingLegacyStreamInactivitySeconds": null,
         "generationProfilesByModel": {}
       },
-      "engineTuning": {},
+      "engineTuning": {
+        "maxToolsPerTurn": 500,
+        "maxChatLoopIterations": 300,
+        "maxTaskLoopIterations": 300,
+        "maxToolCallsPerSession": 10000,
+        "maxWebToolCallsPerTurn": 100,
+        "maxLoopWallSeconds": 7200
+      },
       "compactionTuning": {
         "ratioByModel": {},
         "compactTokensByModel": {},
@@ -2825,7 +2954,22 @@
         }
       },
       "storage": {
-        "modelsFolder": ""
+        "modelsFolder": "",
+        "modelsDownloadDir": ""
+      },
+      "defaultsAdoption": {
+        "inheritedBudgets": [
+          "maxToolsPerTurn",
+          "maxChatLoopIterations",
+          "maxTaskLoopIterations",
+          "maxToolCallsPerSession",
+          "maxWebToolCallsPerTurn",
+          "maxLoopWallSeconds"
+        ],
+        "available": true,
+        "dismissed": false,
+        "appliedKeys": [],
+        "fromVersion": 41
       },
       "remoteControl": {
         "enabled": false,
@@ -3009,7 +3153,7 @@
       }
     },
     "serialized": {
-      "version": 63,
+      "version": 64,
       "commandSandbox": {
         "enabled": false,
         "mode": "synced",
@@ -3096,7 +3240,14 @@
         "contextLengthByModel": {},
         "customPrompt": ""
       },
-      "engineTuning": {},
+      "engineTuning": {
+        "maxToolsPerTurn": 500,
+        "maxChatLoopIterations": 300,
+        "maxTaskLoopIterations": 300,
+        "maxToolCallsPerSession": 10000,
+        "maxWebToolCallsPerTurn": 100,
+        "maxLoopWallSeconds": 7200
+      },
       "tools": {
         "imageRead": true,
         "fileTools": true,
@@ -3233,7 +3384,22 @@
         }
       },
       "storage": {
-        "modelsFolder": ""
+        "modelsFolder": "",
+        "modelsDownloadDir": ""
+      },
+      "defaultsAdoption": {
+        "inheritedBudgets": [
+          "maxToolsPerTurn",
+          "maxChatLoopIterations",
+          "maxTaskLoopIterations",
+          "maxToolCallsPerSession",
+          "maxWebToolCallsPerTurn",
+          "maxLoopWallSeconds"
+        ],
+        "available": true,
+        "dismissed": false,
+        "appliedKeys": [],
+        "fromVersion": 41
       },
       "remoteControl": {
         "enabled": false,
@@ -3419,7 +3585,7 @@
   },
   "v47": {
     "normalized": {
-      "version": 63,
+      "version": 64,
       "commandSandbox": {
         "enabled": false,
         "mode": "synced",
@@ -3502,7 +3668,11 @@
         "generationProfilesByModel": {}
       },
       "engineTuning": {
-        "maxChatLoopIterations": 5
+        "maxChatLoopIterations": 5,
+        "maxTaskLoopIterations": 300,
+        "maxToolCallsPerSession": 10000,
+        "maxWebToolCallsPerTurn": 100,
+        "maxLoopWallSeconds": 7200
       },
       "compactionTuning": {
         "ratioByModel": {},
@@ -3647,7 +3817,20 @@
         }
       },
       "storage": {
-        "modelsFolder": ""
+        "modelsFolder": "",
+        "modelsDownloadDir": ""
+      },
+      "defaultsAdoption": {
+        "inheritedBudgets": [
+          "maxTaskLoopIterations",
+          "maxToolCallsPerSession",
+          "maxWebToolCallsPerTurn",
+          "maxLoopWallSeconds"
+        ],
+        "available": true,
+        "dismissed": false,
+        "appliedKeys": [],
+        "fromVersion": 47
       },
       "remoteControl": {
         "enabled": false,
@@ -3821,7 +4004,7 @@
       }
     },
     "serialized": {
-      "version": 63,
+      "version": 64,
       "commandSandbox": {
         "enabled": false,
         "mode": "synced",
@@ -3909,7 +4092,11 @@
         "customPrompt": ""
       },
       "engineTuning": {
-        "maxChatLoopIterations": 5
+        "maxChatLoopIterations": 5,
+        "maxTaskLoopIterations": 300,
+        "maxToolCallsPerSession": 10000,
+        "maxWebToolCallsPerTurn": 100,
+        "maxLoopWallSeconds": 7200
       },
       "tools": {
         "imageRead": true,
@@ -4047,7 +4234,20 @@
         }
       },
       "storage": {
-        "modelsFolder": ""
+        "modelsFolder": "",
+        "modelsDownloadDir": ""
+      },
+      "defaultsAdoption": {
+        "inheritedBudgets": [
+          "maxTaskLoopIterations",
+          "maxToolCallsPerSession",
+          "maxWebToolCallsPerTurn",
+          "maxLoopWallSeconds"
+        ],
+        "available": true,
+        "dismissed": false,
+        "appliedKeys": [],
+        "fromVersion": 47
       },
       "remoteControl": {
         "enabled": false,
@@ -4223,7 +4423,7 @@
   },
   "v59": {
     "normalized": {
-      "version": 63,
+      "version": 64,
       "commandSandbox": {
         "enabled": false,
         "mode": "synced",
@@ -4305,7 +4505,12 @@
         "pendingLegacyStreamInactivitySeconds": null,
         "generationProfilesByModel": {}
       },
-      "engineTuning": {},
+      "engineTuning": {
+        "maxTaskLoopIterations": 300,
+        "maxToolCallsPerSession": 10000,
+        "maxWebToolCallsPerTurn": 100,
+        "maxLoopWallSeconds": 7200
+      },
       "compactionTuning": {
         "ratioByModel": {},
         "compactTokensByModel": {},
@@ -4449,7 +4654,20 @@
         }
       },
       "storage": {
-        "modelsFolder": ""
+        "modelsFolder": "",
+        "modelsDownloadDir": ""
+      },
+      "defaultsAdoption": {
+        "inheritedBudgets": [
+          "maxTaskLoopIterations",
+          "maxToolCallsPerSession",
+          "maxWebToolCallsPerTurn",
+          "maxLoopWallSeconds"
+        ],
+        "available": true,
+        "dismissed": false,
+        "appliedKeys": [],
+        "fromVersion": 59
       },
       "remoteControl": {
         "enabled": false,
@@ -4633,7 +4851,7 @@
       }
     },
     "serialized": {
-      "version": 63,
+      "version": 64,
       "commandSandbox": {
         "enabled": false,
         "mode": "synced",
@@ -4720,7 +4938,12 @@
         "contextLengthByModel": {},
         "customPrompt": ""
       },
-      "engineTuning": {},
+      "engineTuning": {
+        "maxTaskLoopIterations": 300,
+        "maxToolCallsPerSession": 10000,
+        "maxWebToolCallsPerTurn": 100,
+        "maxLoopWallSeconds": 7200
+      },
       "tools": {
         "imageRead": true,
         "fileTools": true,
@@ -4857,7 +5080,20 @@
         }
       },
       "storage": {
-        "modelsFolder": ""
+        "modelsFolder": "",
+        "modelsDownloadDir": ""
+      },
+      "defaultsAdoption": {
+        "inheritedBudgets": [
+          "maxTaskLoopIterations",
+          "maxToolCallsPerSession",
+          "maxWebToolCallsPerTurn",
+          "maxLoopWallSeconds"
+        ],
+        "available": true,
+        "dismissed": false,
+        "appliedKeys": [],
+        "fromVersion": 59
       },
       "remoteControl": {
         "enabled": false,
@@ -5043,7 +5279,7 @@
   },
   "v61": {
     "normalized": {
-      "version": 63,
+      "version": 64,
       "commandSandbox": {
         "enabled": false,
         "mode": "synced",
@@ -5126,7 +5362,10 @@
         "generationProfilesByModel": {}
       },
       "engineTuning": {
-        "maxChatLoopIterations": 5
+        "maxChatLoopIterations": 5,
+        "maxTaskLoopIterations": 300,
+        "maxWebToolCallsPerTurn": 100,
+        "maxLoopWallSeconds": 7200
       },
       "compactionTuning": {
         "ratioByModel": {},
@@ -5271,7 +5510,18 @@
         }
       },
       "storage": {
-        "modelsFolder": ""
+        "modelsFolder": "",
+        "modelsDownloadDir": ""
+      },
+      "defaultsAdoption": {
+        "inheritedBudgets": [
+          "maxTaskLoopIterations",
+          "maxWebToolCallsPerTurn"
+        ],
+        "available": true,
+        "dismissed": false,
+        "appliedKeys": [],
+        "fromVersion": 61
       },
       "remoteControl": {
         "enabled": false,
@@ -5445,7 +5695,7 @@
       }
     },
     "serialized": {
-      "version": 63,
+      "version": 64,
       "commandSandbox": {
         "enabled": false,
         "mode": "synced",
@@ -5533,7 +5783,10 @@
         "customPrompt": ""
       },
       "engineTuning": {
-        "maxChatLoopIterations": 5
+        "maxChatLoopIterations": 5,
+        "maxTaskLoopIterations": 300,
+        "maxWebToolCallsPerTurn": 100,
+        "maxLoopWallSeconds": 7200
       },
       "tools": {
         "imageRead": true,
@@ -5671,7 +5924,18 @@
         }
       },
       "storage": {
-        "modelsFolder": ""
+        "modelsFolder": "",
+        "modelsDownloadDir": ""
+      },
+      "defaultsAdoption": {
+        "inheritedBudgets": [
+          "maxTaskLoopIterations",
+          "maxWebToolCallsPerTurn"
+        ],
+        "available": true,
+        "dismissed": false,
+        "appliedKeys": [],
+        "fromVersion": 61
       },
       "remoteControl": {
         "enabled": false,

@@ -7,8 +7,10 @@ const {
   REMOTE_BROWSER_OFF_NOTE,
   COMPUTER_OFF_NOTE,
   REMOTE_COMPUTER_OFF_NOTE,
+  WEB_SEARCH_OFF_NOTE,
   browserOffNote,
   computerOffNote,
+  webSearchOffNote,
   chatToolOffNotes,
 } = require('../services/backend/browser-off-note');
 const { prepareLocalEngineChatRequest } = require('../services/backend/local-engine-requests');
@@ -151,4 +153,27 @@ test('prepareLocalEngineChatRequest accepts remoteControl only from trusted host
   assert.equal(fromHost.remoteControl, true);
   const forged = await prepareLocalEngineChatRequest(svc, { sessionId: 's1', prompt: 'hi', preferredModel: 'mock', remoteControl: true });
   assert.equal(Object.hasOwn(forged, 'remoteControl'), false);
+});
+
+test('webSearchOffNote surfaces when web search is explicitly off and stays silent under Force local, strict safety, or lockdown', () => {
+  const makeWebSvc = ({ web = false, localOnlyService = false, localOnlyConfig = false, safetyMode = 'normal', lockdown = false, overrides = {} } = {}) => ({
+    offlineIntelligenceService: localOnlyService ? { getMode: () => 'local_only' } : { getMode: () => 'hybrid' },
+    configService: {
+      getChatUiState: () => ({ safetyMode }),
+      getState: () => ({
+        offlineIntelligence: { mode: localOnlyConfig ? 'local_only' : 'hybrid' },
+        tools: { web },
+      }),
+    },
+    sessionStore: { peekSession: () => ({ lockdown, tool_category_overrides: overrides }) },
+  });
+  assert.equal(webSearchOffNote(makeWebSvc({ web: false }), 's1'), WEB_SEARCH_OFF_NOTE);
+  assert.equal(webSearchOffNote(makeWebSvc({ web: true, overrides: { web: false } }), 's1'), WEB_SEARCH_OFF_NOTE);
+  assert.equal(webSearchOffNote(makeWebSvc({ web: true }), 's1'), '', 'already enabled');
+  assert.equal(webSearchOffNote(makeWebSvc({ web: false, localOnlyService: true }), 's1'), '', 'Force local service suppresses offer');
+  assert.equal(webSearchOffNote(makeWebSvc({ web: false, localOnlyConfig: true }), 's1'), '', 'Force local config suppresses offer');
+  assert.equal(webSearchOffNote(makeWebSvc({ web: false, safetyMode: 'strict' }), 's1'), '', 'strict safety suppresses offer');
+  assert.equal(webSearchOffNote(makeWebSvc({ web: false, lockdown: true }), 's1'), '', 'session lockdown suppresses offer');
+  assert.equal(webSearchOffNote(makeWebSvc({ web: false }), 's1', { planMode: true }), '', 'Plan mode suppresses offer');
+  assert.equal(webSearchOffNote(makeWebSvc({ web: false }), 's1', { remoteControl: true }), '', 'Remote Control suppresses offer');
 });

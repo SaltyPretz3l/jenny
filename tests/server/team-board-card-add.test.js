@@ -268,8 +268,9 @@ test('RC-01: pinning a selected excerpt keeps only the excerpt and never disclos
 });
 
 test('JB-109: DM channels and another project channel cannot be pinned onto a project board', async (t) => {
+  const { dmChannelId } = require('../../services/host/team-chat-schema');
   const s = await setup(t);
-  const dmChannel = `chan_dm_${'a'.repeat(64)}`;
+  const dmChannel = dmChannelId([s.id('carl'), s.id('alice')]);
   const prevGet = s.h.state.chat.getMessage;
   s.h.state.chat.getMessage = (channelId, messageId) => {
     if (channelId === dmChannel && messageId === 'm_dm') {
@@ -279,9 +280,26 @@ test('JB-109: DM channels and another project channel cannot be pinned onto a pr
   };
   s.say(s.Y, 'm_y_only', 'Project Y channel text');
   const beforeX = await s.rev(s.X);
-  // Direct DM source is rejected by schema/board-card-add even if caller writes on X.
+  // Router schema refuses DM channel ids before dispatch.
   const dmRes = await s.pin('carl', s.X, { kind: 'message', channel_id: dmChannel, message_id: 'm_dm' });
   assert.equal(dmRes.ok, false);
+  assert.equal(dmRes.error?.reason, 'invalid_command_parameters');
+  // JB-197: defense-in-depth in createBoardCardAdd refuses DM channels with team_board_chat_outside_project
+  // even when authorize grants chat.read on the DM channel.
+  const directAdd = createBoardCardAdd({
+    authorize: () => ({ ok: true }),
+    sources: {
+      chat: () => ({ getMessage: () => ({ ok: true, message: { id: 'm_dm', text: 'Private DM secret', deleted: null } }) }),
+      sessions: () => null,
+    },
+    sessionProject: () => null,
+  });
+  const directDm = directAdd.check({
+    params: { project_id: s.X.id, board_id: s.X.live, source: { kind: 'message', channel_id: dmChannel, message_id: 'm_dm' } },
+    deviceId: 'device_carl',
+  });
+  assert.equal(directDm?.ok, false);
+  assert.equal(directDm?.error?.reason, 'team_board_chat_outside_project');
   // Carl reads project Y and writes project X, but project Y's channel cannot be pinned onto project X's board.
   const crossProj = await s.pin('carl', s.X, s.fromMessage(s.Y, 'm_y_only'));
   assert.equal(crossProj.ok, false);

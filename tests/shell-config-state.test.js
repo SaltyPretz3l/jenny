@@ -25,7 +25,7 @@ test('shell config state migrates codex CLI defaults and drops active frontier c
     frontierDiagnostics: { enabled: true, model: 'gpt-5-mini' },
   });
 
-  assert.equal(CONFIG_VERSION, 63);
+  assert.equal(CONFIG_VERSION, 64);
   assert.deepEqual(state.codexCli, DEFAULT_CODEX_CLI);
   assert.equal(Object.prototype.hasOwnProperty.call(state, 'frontierDiagnostics'), false);
 });
@@ -192,7 +192,7 @@ test('shell config state v20 migration drops legacy jen-e config without throwin
     },
   });
 
-  assert.equal(CONFIG_VERSION, 63);
+  assert.equal(CONFIG_VERSION, 64);
   assert.equal(Object.prototype.hasOwnProperty.call(state, 'jenE'), false);
   assert.equal(Object.prototype.hasOwnProperty.call(state, 'jen_e'), false);
 });
@@ -206,7 +206,7 @@ test('shell config state v21 migration drops legacy local_speech config without 
     },
   });
 
-  assert.equal(CONFIG_VERSION, 63);
+  assert.equal(CONFIG_VERSION, 64);
   assert.equal(Object.prototype.hasOwnProperty.call(state, 'speech'), false);
 });
 
@@ -321,7 +321,7 @@ test('shell config serialization persists codex CLI settings without frontier di
 });
 
 test('window UI app zoom defaults to 110% and round-trips through serialize', () => {
-  const state = normalizeState({});
+  const state = normalizeState({}, { isFreshProfile: true });
   const notifications = normalizeNotificationSettings();
   const dictation = { deviceId: '' };
   assert.deepEqual(state.windowUi, { appZoomPercent: 110, notifications, dictation });
@@ -333,7 +333,7 @@ test('v33 migration backfills the windowUi app zoom default for older configs', 
   assert.equal(migrated.version, CONFIG_VERSION);
   assert.deepEqual(migrated.windowUi, {
     appZoomPercent: 110,
-    notifications: normalizeNotificationSettings(),
+    notifications: normalizeNotificationSettings({ sound: true }),
     dictation: { deviceId: '' },
   });
 });
@@ -371,9 +371,9 @@ test('windowUi always carries a full notifications block without a CONFIG_VERSIO
   const current = normalizeState({ version: CONFIG_VERSION, windowUi: { appZoomPercent: 120 } });
   assert.equal(current.version, CONFIG_VERSION);
   assert.deepEqual(current.windowUi, { appZoomPercent: 120, notifications: defaults, dictation });
-  // An old (pre-windowUi) config migrates to the same full shape.
+  // An old (pre-windowUi) config migrates to the same full shape (preserving legacy sound: true on v64 upgrade).
   const migrated = normalizeState({ version: 32, appZoomPercent: 90 });
-  assert.deepEqual(migrated.windowUi, { appZoomPercent: 90, notifications: defaults, dictation });
+  assert.deepEqual(migrated.windowUi, { appZoomPercent: 90, notifications: normalizeNotificationSettings({ sound: true }), dictation });
   // Stored partial/junk values normalize and survive a serialize round trip.
   const stored = normalizeState({
     version: CONFIG_VERSION,
@@ -427,7 +427,7 @@ test('normalizeWebSearchSettings falls back to defaults for non-object input', (
 });
 
 test('normalizeState output includes the webSearch slice with defaults', () => {
-  const state = normalizeState({});
+  const state = normalizeState({}, { isFreshProfile: true });
   assert.deepEqual(state.webSearch, { provider: 'duckduckgo', searxngUrl: '' });
 });
 
@@ -476,9 +476,18 @@ test('v58 migration deletes the stored token_budget override and keeps the other
     version: 57,
     featureOverrides: { token_budget: false, skills_system: false },
   });
-  assert.equal(state.version, 63);
+  assert.equal(state.version, 64);
   assert.equal(Object.hasOwn(state.featureOverrides, 'token_budget'), false);
   assert.equal(state.featureOverrides.skills_system, false);
+});
+
+const LEGACY_LOCAL_BUDGETS = Object.freeze({
+  maxToolsPerTurn: 500,
+  maxChatLoopIterations: 300,
+  maxTaskLoopIterations: 300,
+  maxToolCallsPerSession: 10000,
+  maxWebToolCallsPerTurn: 100,
+  maxLoopWallSeconds: 7200,
 });
 
 test('v58 migration deletes the four retired engine-tuning overrides only', () => {
@@ -486,8 +495,8 @@ test('v58 migration deletes the four retired engine-tuning overrides only', () =
     version: 57,
     engineTuning: { ...RETIRED_ENGINE_TUNING, tokenBudgetWarningRatio: 0.75, maxBudgetUsd: 5 },
   });
-  assert.equal(state.version, 63);
-  assert.deepEqual(state.engineTuning, { tokenBudgetWarningRatio: 0.75, maxBudgetUsd: 5 }, 'the spend cap is not a retired key');
+  assert.equal(state.version, 64);
+  assert.deepEqual(state.engineTuning, { ...LEGACY_LOCAL_BUDGETS, tokenBudgetWarningRatio: 0.75, maxBudgetUsd: 5 }, 'the spend cap is not a retired key');
   assert.equal(state.maxBudgetUsd, 5);
   assert.deepEqual(normalizeState(state), state, 'a migrated state loads unchanged');
 });
@@ -497,7 +506,7 @@ test('v58 migration also clears the snake_case engine tuning container', () => {
     version: 57,
     engine_tuning: { ...RETIRED_ENGINE_TUNING, tokenBudgetWarningRatio: 0.75 },
   });
-  assert.deepEqual(state.engineTuning, { tokenBudgetWarningRatio: 0.75 });
+  assert.deepEqual(state.engineTuning, { ...LEGACY_LOCAL_BUDGETS, tokenBudgetWarningRatio: 0.75 });
 });
 
 test('v58 migration changes only the version when no retired key is stored', () => {
@@ -506,17 +515,17 @@ test('v58 migration changes only the version when no retired key is stored', () 
     featureOverrides: { skills_system: false },
     engineTuning: { tokenBudgetWarningRatio: 0.75 },
   });
-  assert.equal(state.version, 63);
+  assert.equal(state.version, 64);
   assert.deepEqual(state.featureOverrides, { skills_system: false });
-  assert.deepEqual(state.engineTuning, { tokenBudgetWarningRatio: 0.75 });
+  assert.deepEqual(state.engineTuning, { ...LEGACY_LOCAL_BUDGETS, tokenBudgetWarningRatio: 0.75 });
 });
 
 test('v58 migration tolerates missing or malformed containers', () => {
   for (const stored of [{}, { featureOverrides: null, engineTuning: 'x' }, { featureOverrides: [], engineTuning: [] }]) {
     const state = normalizeState({ version: 57, ...stored });
-    assert.equal(state.version, 63);
+    assert.equal(state.version, 64);
     assert.deepEqual(state.featureOverrides, {});
-    assert.deepEqual(state.engineTuning, {});
+    assert.deepEqual(state.engineTuning, { ...LEGACY_LOCAL_BUDGETS });
   }
 });
 
@@ -526,12 +535,12 @@ test('a state already at v58 keeps its stored token_budget override', () => {
     featureOverrides: { token_budget: false },
   });
   assert.equal(state.featureOverrides.token_budget, false);
-  assert.equal(state.version, 63);
+  assert.equal(state.version, 64);
 });
 
 test('a state already at v58 keeps stored engine-tuning keys', () => {
   const state = normalizeState({ version: 58, engineTuning: { ...RETIRED_ENGINE_TUNING } });
-  assert.deepEqual(state.engineTuning, RETIRED_ENGINE_TUNING);
+  assert.deepEqual(state.engineTuning, { ...LEGACY_LOCAL_BUDGETS, ...RETIRED_ENGINE_TUNING });
 });
 
 test('the apiProviders block defaults empty, normalizes, and round trips without a version bump (row 78)', () => {
@@ -541,7 +550,7 @@ test('the apiProviders block defaults empty, normalizes, and round trips without
     lastSelected: null,
   };
   const state = normalizeState({ version: 59, apiProviders: stored });
-  assert.equal(state.version, 63);
+  assert.equal(state.version, 64);
   assert.equal(state.apiProviders.instances[0].id, 'groq');
   assert.equal(state.apiProviders.instances[0].endpoint, 'https://api.groq.com/openai/v1');
   assert.deepEqual(normalizeState(serializeState(state)).apiProviders, state.apiProviders);

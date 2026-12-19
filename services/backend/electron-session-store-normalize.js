@@ -120,6 +120,7 @@ function normalizeSession(sessionId, input = {}, { reuseTaggedMessages = false }
     : null;
   return {
     id: sessionId,
+    ...(input.general_scratch_enabled === true ? { general_scratch_enabled: true } : {}),
     project_id: normalizeSessionProjectId(input.project_id, { legacyFallback: false }),
     title: clipTitle(input.title),
     session_type: sessionType,

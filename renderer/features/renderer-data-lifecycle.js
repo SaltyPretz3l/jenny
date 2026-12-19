@@ -531,7 +531,7 @@
     observer.observe(root.document.documentElement, {
       attributes: true,
       attributeFilter: [
-        'data-palette', 'data-typography', 'data-motion', 'data-surface-effect',
+        'data-palette', 'data-follow-system-theme', 'data-typography', 'data-motion', 'data-surface-effect',
         'data-composer-holo', 'data-thread-style',
         'data-font-scale', 'data-chat-width', 'data-startup-animation', 'data-titlebar-load', 'data-artifact-auto-open',
       ],

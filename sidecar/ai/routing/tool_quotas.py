@@ -38,11 +38,18 @@ class ToolQuotaPolicy:
     tool_cooldown_seconds: float = DEFAULT_TOOL_COOLDOWN_SECONDS
 
     def __post_init__(self) -> None:
-        object.__setattr__(
-            self,
-            "max_web_tool_calls_per_turn",
-            _bounded_int(self.max_web_tool_calls_per_turn, default=100, max_value=500),
+        def _is_explicit_zero(raw: object) -> bool:
+            if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+                return False
+            try:
+                return int(raw) == 0
+            except (TypeError, ValueError):
+                return False
+
+        web_cap = 0 if _is_explicit_zero(self.max_web_tool_calls_per_turn) else _bounded_int(
+            self.max_web_tool_calls_per_turn, default=100, max_value=1_000
         )
+        object.__setattr__(self, "max_web_tool_calls_per_turn", web_cap)
         object.__setattr__(
             self,
             "max_code_intelligence_tool_calls_per_turn",
@@ -52,15 +59,12 @@ class ToolQuotaPolicy:
                 max_value=500,
             ),
         )
-        object.__setattr__(
-            self,
-            "max_tool_calls_per_session",
-            _bounded_int(
-                self.max_tool_calls_per_session,
-                default=10_000,
-                max_value=_MAX_SESSION_TOOL_CALL_CEILING,
-            ),
+        session_cap = 0 if _is_explicit_zero(self.max_tool_calls_per_session) else _bounded_int(
+            self.max_tool_calls_per_session,
+            default=10_000,
+            max_value=_MAX_SESSION_TOOL_CALL_CEILING,
         )
+        object.__setattr__(self, "max_tool_calls_per_session", session_cap)
         object.__setattr__(
             self,
             "tool_cooldown_seconds",
@@ -203,7 +207,10 @@ class ToolQuotaRegistry:
                     "cooldown_remaining_seconds": cooldown.remaining_seconds,
                 },
             )
-        if self.session_tool_call_count >= self.policy.max_tool_calls_per_session:
+        if (
+            self.policy.max_tool_calls_per_session > 0
+            and self.session_tool_call_count >= self.policy.max_tool_calls_per_session
+        ):
             return _blocked(
                 call,
                 quota_scope="session_tool_budget",
@@ -215,6 +222,7 @@ class ToolQuotaRegistry:
             )
         if (
             classification.web_or_browser
+            and self.policy.max_web_tool_calls_per_turn > 0
             and self._web_calls >= self.policy.max_web_tool_calls_per_turn
         ):
             return _blocked(

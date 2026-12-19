@@ -14,7 +14,9 @@ import queue
 import signal
 import sys
 import threading
-from typing import TextIO
+from collections import deque
+from contextlib import nullcontext
+from typing import Any, Callable, TextIO
 
 from sidecar.ai.tools.builtins import cancellation
 from sidecar.runtime.pipe_stdin import GatedPipeReader, gated_stdin
@@ -82,7 +84,9 @@ def write_protocol_line(line: str) -> None:
     wire.flush()
 
 
-def start_stdin_pump() -> "queue.Queue[str | None]":
+def start_stdin_pump(
+    *, on_cancel: Callable[[object], object] | None = None,
+) -> "queue.Queue[str | None]":
     """Drain stdin on a reader thread so cancellation notifications are seen
     while the dispatch thread is blocked inside a tool handler.
 
@@ -118,7 +122,7 @@ def start_stdin_pump() -> "queue.Queue[str | None]":
             stripped = line.strip()
             if not stripped:
                 continue
-            if _intercept_cancellation(stripped):
+            if _intercept_cancellation(stripped, on_cancel=on_cancel):
                 continue
             inbox.put(stripped)
 
@@ -126,7 +130,9 @@ def start_stdin_pump() -> "queue.Queue[str | None]":
     return inbox
 
 
-def _intercept_cancellation(stripped: str) -> bool:
+def _intercept_cancellation(
+    stripped: str, *, on_cancel: Callable[[object], object] | None = None,
+) -> bool:
     try:
         payload = json.loads(stripped)
     except (json.JSONDecodeError, RecursionError):
@@ -145,6 +151,8 @@ def _intercept_cancellation(stripped: str) -> bool:
         cancellation.wake_request(request_id)
     else:
         cancellation.cancel_request(request_id)
+        if on_cancel is not None:
+            on_cancel(request_id)
     return True
 
 
@@ -157,3 +165,132 @@ def install_termination_handler() -> None:
     if os.name == "nt":
         return
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+
+
+# Builtin tools that mutate workspace files (JB-138/185/200). Read-only shell
+# commands and non-file builtin tools (python_execute, todo_write, stop_background_job)
+# never hold the per-workspace file mutation lock.
+_WORKSPACE_MUTATING_TOOLS = frozenset({
+    "write_file", "edit_file", "delete_file", "move_file", "create_artifact",
+    "run_temp_script",
+})
+_EXECUTION_CONTEXT_KEY = "_jenny_execution_context"
+
+
+def _is_readonly_run_command(arguments: object) -> bool:
+    """True for foreground read-only shell commands that do not mutate the workspace (JB-185)."""
+    if not isinstance(arguments, dict) or arguments.get("run_in_background") is True:
+        return False
+    command = arguments.get("command")
+    if not isinstance(command, str) or not command.strip():
+        return False
+    from sidecar.ai.tools.builtins.shell_security import CommandVerdict, classify_command
+
+    return classify_command(command).verdict is CommandVerdict.ALLOWED
+
+
+def _serial_tool(tool_name: str, side_effecting: bool, arguments: object = None) -> bool:
+    if tool_name == "run_command":
+        return not _is_readonly_run_command(arguments)
+    if tool_name == "run_temp_script":
+        return True
+    if not side_effecting:
+        return False
+    return tool_name in _WORKSPACE_MUTATING_TOOLS
+
+
+def needs_workspace_mutation_lock(
+    tool_name: str,
+    workspace: Any,
+    *,
+    side_effecting: bool,
+    arguments: object = None,
+) -> bool:
+    """Return True when a call should hold the per-workspace mutation lock."""
+    return workspace.root is not None and _serial_tool(tool_name, side_effecting, arguments)
+
+
+def workspace_mutation_scope(
+    tool: Any,
+    workspace: Any,
+    effect: bool | None,
+    abort: threading.Event | None,
+    arguments: object = None,
+):
+    side_effecting = tool.side_effecting if effect is None else effect
+    if needs_workspace_mutation_lock(
+        tool.name, workspace, side_effecting=side_effecting, arguments=arguments,
+    ):
+        from sidecar.ai.mcp.builtin_request_scope import acquire_mutation_lock_interruptible
+
+        return acquire_mutation_lock_interruptible(workspace, abort_event=abort)
+    return nullcontext()
+
+
+class MutationQueue:
+    """Submit one drain per workspace so queued edits never occupy pool workers."""
+
+    def __init__(self, executor: Any, dispatch: Any, *, on_cancelled: Any = None) -> None:
+        self.executor = executor
+        self.dispatch = dispatch
+        self.on_cancelled = on_cancelled
+        self.pending: dict[str, deque[dict[str, Any]]] = {}
+        self.guard = threading.Lock()
+
+    def submit(self, payload: dict[str, Any], tools: dict[str, Any], legacy: Any) -> None:
+        params = payload.get("params")
+        params = params if isinstance(params, dict) else {}
+        tool = tools.get(str(params.get("name", "")).strip())
+        args = params.get("arguments")
+        ctx = args.get(_EXECUTION_CONTEXT_KEY) if isinstance(args, dict) else None
+        root = legacy.root
+        if isinstance(ctx, dict):
+            root = ctx.get("root_path") or ctx.get("general_scratch_root")
+        if not root or not tool or not _serial_tool(tool.name, tool.side_effecting, args):
+            self.executor.submit(self.dispatch, payload)
+            return
+        key = os.path.normcase(str(root))
+        with self.guard:
+            if cancellation.consume_pre_cancelled(payload.get("id")):
+                self.executor.submit(self.on_cancelled or self.dispatch, payload)
+                return
+            if key in self.pending:
+                self.pending[key].append(payload)
+                return
+            self.pending[key] = deque([payload])
+        self.executor.submit(self._drain, key)
+
+    def cancel_request(self, request_id: object) -> bool:
+        """Remove a queued (not-yet-dispatched) call and answer it immediately (JB-185)."""
+        if request_id is None:
+            return False
+        removed: list[dict[str, Any]] = []
+        with self.guard:
+            for pending_queue in self.pending.values():
+                kept: deque[dict[str, Any]] = deque()
+                while pending_queue:
+                    item = pending_queue.popleft()
+                    if cancellation._ids_match(item.get("id"), request_id):
+                        removed.append(item)
+                    else:
+                        kept.append(item)
+                pending_queue.extend(kept)
+            if removed:
+                cancellation.consume_pre_cancelled(request_id)
+        for item in removed:
+            self.executor.submit(self.on_cancelled or self.dispatch, item)
+        return bool(removed)
+
+    def cancel_pending(self) -> None:
+        with self.guard:
+            for pending_queue in self.pending.values():
+                pending_queue.clear()
+
+    def _drain(self, key: str) -> None:
+        while True:
+            with self.guard:
+                if not self.pending[key]:
+                    del self.pending[key]
+                    return
+                payload = self.pending[key].popleft()
+            self.dispatch(payload)

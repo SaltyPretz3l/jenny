@@ -286,10 +286,10 @@ class RuntimeConfig:
     chatgpt_base_url: str | None = None
     tools_execution_timeout_seconds: float = 120.0
     # Lockstep with config.py and renderer/shared/engine-tuning-schema.js.
-    max_loop_wall_seconds: float = 7200.0
+    max_loop_wall_seconds: float = 0.0
     max_loop_iterations: int = 8
-    max_chat_loop_iterations: int = 300
-    max_task_loop_iterations: int = 300
+    max_chat_loop_iterations: int = 0
+    max_task_loop_iterations: int = 0
     max_sub_agent_loop_iterations: int = 60
     max_sub_agent_concurrency: int = 1
     max_cloud_sub_agent_concurrency: int = 3
@@ -422,10 +422,10 @@ class RuntimeConfig:
     tools_web_allow_loopback: bool = False
     tools_max_search_file_bytes: int = 2_097_152
     tools_max_edit_file_bytes: int = 2_097_152
-    max_tools_per_turn: int = 500
-    max_web_tool_calls_per_turn: int = 100
+    max_tools_per_turn: int = 0
+    max_web_tool_calls_per_turn: int = 0
     max_code_intelligence_tool_calls_per_turn: int = 50
-    max_tool_calls_per_session: int = 10_000
+    max_tool_calls_per_session: int = 0
     # Cloud-engine loop profile (see sidecar/ai/routing/iteration_limits.py).
     # These are the widened counterparts of the resource-discipline knobs above,
     # selected only when the ACTIVE (post-fallback) engine is a cloud frontier

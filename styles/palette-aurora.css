@@ -38,6 +38,11 @@
   --accent-strong: #86e6bd;
   --accent-cyan: #74bde0;
   --accent-amber: #f2b765;
+  --state-info: #74bde0;
+  --state-warning: #f2b765;
+  --state-success: #8fc9a8;
+  --state-danger: #ef98a0;
+  --state-pending: #86e6bd;
 
   /* ── Holo palette — muted ice-blue and violet on ink ── */
   --holo-periwinkle: #7fb9d6;
@@ -46,7 +51,7 @@
   /* ── Syntax tokens — cold-light set read by the Monaco theme bridge (scoped to Aurora) ── */
   --syntax-keyword: #7cc4e8;
   --syntax-string: #8fdcae;
-  --syntax-comment: #627a8c;
+  --syntax-comment: #829bad;
   --syntax-number: #f0b878;
   --syntax-function: #e8d48a;
   --syntax-type: #6fd0c8;
@@ -230,7 +235,7 @@
   --widget-interactive-option-hover-border: rgba(150, 182, 208, 0.36);
   --widget-interactive-option-selected-bg: rgba(95, 211, 160, 0.36);
   --widget-interactive-option-selected-border: rgba(95, 211, 160, 0.50);
-  --widget-interactive-option-selected-color: #04141b;
+  --widget-interactive-option-selected-color: #eef4f7;
   --widget-interactive-input-bg: rgba(11, 11, 14, 0.88);
   --widget-interactive-input-color: rgba(243, 243, 246, 0.94);
   --widget-interactive-label-color: rgba(150, 150, 158, 0.86);
@@ -255,7 +260,7 @@
   --widget-attachment-bg: rgba(22, 22, 26, 0.88);
   --widget-attachment-border: rgba(150, 182, 208, 0.18);
   --widget-attachment-color: #dfe0e3;
-  --widget-attachment-meta-color: #74747c;
+  --widget-attachment-meta-color: #97abb9;
   --widget-attachment-remove-color: #b0b0b6;
   --widget-attachment-clear-color: #74747c;
 
@@ -263,9 +268,9 @@
   --widget-stop-bg: rgba(255, 110, 124, 0.16);
   --widget-stop-color: #ff9aa6;
 
-  /* Composer holo draw — muted for users who override the bundle default */
-  --composer-holo-opacity-active: 0.66;
-  --composer-holo-opacity-streaming: 0.58;
+  /* Composer holo draw — expressive aurora glow (row 260 D4 A) */
+  --composer-holo-opacity-active: 0.68;
+  --composer-holo-opacity-streaming: 0.60;
   --composer-holo-draw-glow-alpha-scale: 1.85;
 }
 

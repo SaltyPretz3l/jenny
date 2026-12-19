@@ -27,6 +27,11 @@
   --accent-strong: #b3a6d4;
   --accent-cyan: #9c8fbe; /* "live" signal reuses the lavender — keeps the theme near-monochrome (no electric cyan) */
   --accent-amber: #c9a96a;
+  --state-info: #b3a6d4;
+  --state-warning: #c9a96a;
+  --state-success: #a9c8a6;
+  --state-danger: #e2939d;
+  --state-pending: #b3a6d4;
 
   /* ── Holo palette — quiet dusk tones on matte, never neon ── */
   --holo-periwinkle: #8f9bd0;
@@ -35,7 +40,7 @@
   /* ── Syntax tokens — muted ink set read by the Monaco theme bridge (bare hex, scoped to Darkroom) ── */
   --syntax-keyword: #b3a6d4;
   --syntax-string: #a9c8a6;
-  --syntax-comment: #6f6c78;
+  --syntax-comment: #95909d;
   --syntax-number: #c9a96a;
   --syntax-function: #d8cfa0;
   --syntax-type: #9fb8c4;
@@ -116,27 +121,21 @@
   --surface-main-stage-glow:
     none;
 
-  --surface-card-background:
-    linear-gradient(180deg, rgba(32, 31, 35, 0.92), rgba(25, 24, 28, 0.96)),
-    radial-gradient(circle at top left, rgba(255, 255, 255, 0.022), transparent 58%);
+  --surface-card-background: #201f23;
 
   --surface-input-background: rgba(19, 18, 21, 0.92);
   --surface-input-background-strong: rgba(14, 13, 16, 0.78);
   --surface-toolbar-background: rgba(25, 24, 27, 0.88);
 
-  --surface-interactive-card-background:
-    linear-gradient(180deg, rgba(32, 31, 35, 0.96), rgba(19, 18, 21, 0.96)),
-    radial-gradient(circle at top left, rgba(255, 255, 255, 0.022), transparent 48%);
+  --surface-interactive-card-background: #201f23;
 
-  --surface-composer-inner:
-    linear-gradient(180deg, rgba(32, 31, 35, 0.94), rgba(23, 22, 26, 0.97)),
-    rgba(23, 22, 26, 0.94);
+  --surface-composer-inner: #201f23;
   --surface-composer-signal-background: rgba(23, 22, 26, 0.78);
   --surface-composer-mode-background: rgba(23, 22, 26, 0.72);
 
   --surface-auth-overlay: rgba(8, 7, 9, 0.80);
 
-  --surface-popover-background: linear-gradient(180deg, rgba(33, 32, 37, 0.98), rgba(24, 23, 27, 0.98));
+  --surface-popover-background: #201f23;
   --surface-popover-row: rgba(52, 50, 58, 0.46);
   --surface-popover-row-hover: rgba(66, 64, 73, 0.58);
 
@@ -156,8 +155,8 @@
 
   /* ── Widget tokens ── */
 
-  /* Buttons — lavender primary, ink text */
-  --widget-button-primary-bg: linear-gradient(180deg, #b3a6d4, #9c8fbe);
+  /* Buttons — solid matte lavender primary, ink text (row 260 D2 A) */
+  --widget-button-primary-bg: #9c8fbe;
   --widget-button-primary-color: #161318;
   --widget-button-primary-shadow: rgba(156, 143, 190, 0.34);
   --widget-button-secondary-bg: rgba(32, 31, 35, 0.94);
@@ -202,17 +201,17 @@
   --widget-tool-denied-color: rgba(140, 138, 148, 0.7);
   --widget-tool-code-bg: rgba(0, 0, 0, 0.34);
   --widget-tool-code-color: rgba(214, 213, 218, 0.88);
-  --widget-approve-bg: linear-gradient(180deg, rgba(179, 166, 212, 0.84), rgba(156, 143, 190, 0.90));
+  --widget-approve-bg: #9c8fbe;
   --widget-approve-color: #161318;
 
   /* Composer — send pops lavender */
   --widget-placeholder-color: #8a8790;
   --widget-placeholder-focus-color: #b4b1bb;
   --widget-composer-mode-active-bg: rgba(156, 143, 190, 0.20);
-  --widget-send-bg: linear-gradient(180deg, #b3a6d4, #9c8fbe);
+  --widget-send-bg: #9c8fbe;
   --widget-send-border: rgba(156, 143, 190, 0.40);
   --widget-send-color: #161318;
-  --widget-send-hover-bg: linear-gradient(180deg, #c3b6e0, #b3a6d4);
+  --widget-send-hover-bg: #b3a6d4;
   --widget-send-hover-color: #161318;
   --widget-composer-signal-border: rgba(176, 172, 184, 0.20);
   --widget-select-caret-color: #77747e;
@@ -233,7 +232,7 @@
   --widget-interactive-option-hover-border: rgba(176, 172, 184, 0.36);
   --widget-interactive-option-selected-bg: rgba(156, 143, 190, 0.28);
   --widget-interactive-option-selected-border: rgba(179, 166, 212, 0.50);
-  --widget-interactive-option-selected-color: #161318;
+  --widget-interactive-option-selected-color: #f0efea;
   --widget-interactive-input-bg: rgba(19, 18, 21, 0.88);
   --widget-interactive-input-color: rgba(243, 242, 246, 0.94);
   --widget-interactive-label-color: rgba(152, 150, 158, 0.86);
@@ -258,7 +257,7 @@
   --widget-attachment-bg: rgba(32, 31, 35, 0.88);
   --widget-attachment-border: rgba(176, 172, 184, 0.18);
   --widget-attachment-color: #dddbe0;
-  --widget-attachment-meta-color: #77747e;
+  --widget-attachment-meta-color: #9b97a4;
   --widget-attachment-remove-color: #b4b1bb;
   --widget-attachment-clear-color: #77747e;
 
@@ -266,10 +265,10 @@
   --widget-stop-bg: rgba(224, 140, 150, 0.16);
   --widget-stop-color: #e6a6ae;
 
-  /* Composer holo draw — restrained dusk iridescence, not vivid rainbow */
-  --composer-holo-opacity-active: 0.55;
-  --composer-holo-opacity-streaming: 0.48;
-  --composer-holo-draw-glow-alpha-scale: 1.4;
+  /* Composer holo draw — whisper-minimal dusk glow on matte Darkroom (row 260 D4 A) */
+  --composer-holo-opacity-active: 0.42;
+  --composer-holo-opacity-streaming: 0.36;
+  --composer-holo-draw-glow-alpha-scale: 1.15;
 }
 
 @supports not (backdrop-filter: blur(1px)) {

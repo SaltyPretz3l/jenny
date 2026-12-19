@@ -122,7 +122,8 @@
     function ctxOf(teamId) {
       const team = data().teams.find((t) => t.team_id === teamId) || { team_id: teamId, role: 'member', member_id: '' };
       const ctx = timelineContext(teamId, CHANNEL);
-      return { team, roster: rosterOf(team) || [], nameOf: (id) => column.clean(ctx.nameOf(id), 64), timeText: (ms) => rows.timeText(ms), errorText };
+      const avatarOf = (id) => { const m = (ctx.people || []).find((x) => x.member_id === id); return m ? { icon: m.avatar_icon ?? null, color: m.avatar_color ?? null } : null; };
+      return { team, roster: rosterOf(team) || [], nameOf: (id) => column.clean(ctx.nameOf(id), 64), avatarOf, timeText: (ms) => rows.timeText(ms), errorText };
     }
 
     function focusShown() {
@@ -147,6 +148,7 @@
       // Never with an empty project id: the role, the box and the rules all hang on it.
       const projectId = row.project_id || born.get(id) || '';
       if (!projectId) { closePage(teamId, page); return null; }
+      region.dataset.projectId = projectId;
       return conversations.createConversation({ root: region, teamId, sessionId: id, projectId, store: projects(), ctx });
     }
 

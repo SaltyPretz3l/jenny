@@ -35,7 +35,7 @@
 
 .inv-badge--success { --inv-badge-tone: var(--widget-tool-success-color); }
 .inv-badge--pending { --inv-badge-tone: var(--widget-activity-pending-color); }
-.inv-badge--warning { --inv-badge-tone: var(--accent-amber); }
+.inv-badge--warning { --inv-badge-tone: var(--state-warning); }
 .inv-badge--danger { --inv-badge-tone: var(--widget-tool-error-color); }
 
 .inv-badge--muted {

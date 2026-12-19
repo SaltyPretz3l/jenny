@@ -37,14 +37,14 @@ function createPageFullScreen({ window, attempt, isActive, setBounds, getHomeRec
     sync();
   }
 
-  function leave(restoreWindow = false) {
+  function leave(restoreWindow = false, { force = false } = {}) {
     const was = active;
     active = false;
     unwatch();
-    if (restoreWindow && was && attempt(() => window.isFullScreen?.()) === true) {
+    if (restoreWindow && (was || force) && attempt(() => window.isFullScreen?.()) === true) {
       attempt(() => window.setFullScreen?.(false));
     }
-    if (!restoreWindow && isActive()) setBounds(getHomeRect());
+    if ((was || !restoreWindow) && isActive()) setBounds(getHomeRect());
   }
 
   return {

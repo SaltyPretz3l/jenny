@@ -162,10 +162,17 @@
 
   function findScopedComposer(doc, el, { teamId = '', projectId = '' } = {}) {
     const dmSel = '[data-channel-kind="dm"], [data-channel-id^="chan_dm_"], [data-team-dm="true"], .team-conv--dm';
-    const root = doc && el && el.closest?.('.team-conv, .team-shell, .team-view');
-    if (!root || root.closest?.(dmSel)) return null;
-    const [t, p, c] = ['data-team-id', 'data-project-id', 'data-channel-id'].map((k) => root.getAttribute?.(k) || '');
-    if ((teamId && t && t !== teamId) || (projectId && p && p !== projectId) || (projectId && /^(?:chan_project_|chan_psub_|project:)/.test(c) && !c.includes(projectId))) return null;
+    const shell = doc && el && el.closest?.('.team-shell, .team-view');
+    if (!shell || el.closest(dmSel)) return null;
+    const { teamId: team, channelId, channelKind } = shell.dataset;
+    if (teamId && team && team !== teamId) return null;
+    const conversation = channelId?.startsWith('conv:');
+    const root = conversation ? shell.querySelector('.team-project-root') : shell;
+    if (!root || channelKind === 'team' || channelKind === 'custom') return null;
+    const sub = /^chan_psub_(project_[A-Za-z0-9_-]+)_[a-z2-7]{16}$/u.exec(channelId)?.[1];
+    const matches = conversation || !channelId ? root.dataset.projectId === projectId
+      : channelId === `chan_${projectId}` || channelId === `proj:${projectId}` || sub === projectId;
+    if (projectId && !matches) return null;
     return (projectId ? ['textarea[data-project-input="prompt"]', 'textarea.team-composer__input'] : ['textarea.team-composer__input']).flatMap((s) => [...root.querySelectorAll(s)]).find((n) => !n.disabled && !n.readOnly && !n.closest('[hidden]') && !n.closest(dmSel)) || null;
   }
   function insertIntoComposer(doc, el, { text = '', path = '', teamId = '', projectId = '', onAskJenny = null } = {}) {
@@ -550,8 +557,7 @@
         for (const [type, fn] of listeners) host.addEventListener(type, fn);
         if (s.status === 'loading' && !s.busy) void load(); else paint();
       },
-      unmount,
-      load,
+      unmount, load,
       // Reads the first page again, then as many more as were loaded before, so loaded pages do not fall away.
       async refresh() {
         const had = s.entries.length;
@@ -560,16 +566,10 @@
         for (let before = -1; !s.disposed && s.status === 'ready' && s.next !== null && s.entries.length < had && s.entries.length !== before && !s.moreError;) { before = s.entries.length; await read(true); }
         s.refilling = false;
       },
-      more,
-      select,
-      collapseAll,
-      focusRow,
+      more, select, collapseAll, focusRow,
       focusSelected: () => focusRow(s.selected) || focusRow(s.focus),
       /** Whether a loaded entry (file or folder) has this path, compared without case. */
-      has(path) {
-        const low = String(path).toLowerCase();
-        return s.entries.some((entry) => entry && String(entry.path).toLowerCase() === low);
-      },
+      has(path) { const low = String(path).toLowerCase(); return s.entries.some((entry) => entry && String(entry.path).toLowerCase() === low); },
       counts: () => ({ status: s.status, loaded: s.entries.length, total: s.total, complete: s.next === null }),
       snapshot: () => ({ status: s.status, entries: s.entries.slice(), next: s.next, total: s.total, capped: s.capped, error: s.error,
         expanded: [...s.expanded], selected: s.selected, filter: s.filter }),

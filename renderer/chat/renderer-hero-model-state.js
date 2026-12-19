@@ -202,13 +202,32 @@
 
   function deriveHeroView(state, deps = {}) {
     const s = state || {};
-    const failure = loadFailure.readModelLoadFailure(s.backend)
-      || unclassifiedFailure(s.backend, s.status?.model || s.modelList?.active_model || s.offline?.preferredLocalModel);
     const running = Object.values(s.modelPulls || {}).find((pull) => pull.status === 'running');
+    const hfRunning = s.hfDownload && s.hfDownload.state === 'running' ? s.hfDownload : null;
+    const hfFailed = !running && !hfRunning && s.hfDownload && s.hfDownload.state === 'failed'
+      ? {
+        cause: 'other',
+        kind: 'hf_download_failed',
+        message: String(s.hfDownload.reason || ''),
+        context: null,
+        at: '',
+        engine: 'llama-server',
+        model: String(s.hfDownload.versionId || s.hfDownload.repo || '').trim(),
+      }
+      : null;
+    const failure = loadFailure.readModelLoadFailure(s.backend)
+      || unclassifiedFailure(s.backend, s.status?.model || s.modelList?.active_model || s.offline?.preferredLocalModel)
+      || hfFailed;
     const acquisition = s.backend?.phase === 'model_acquiring' && s.backend.model_acquisition;
     const pull = running ? {
       tag: running.tag, percent: running.percent, completedBytes: running.completedBytes,
       totalBytes: running.totalBytes, startedAt: running.startedAt,
+    } : hfRunning ? {
+      tag: hfRunning.versionId || hfRunning.repo || '',
+      percent: hfRunning.totalBytes > 0 ? Math.round((hfRunning.receivedBytes / hfRunning.totalBytes) * 100) : 0,
+      completedBytes: hfRunning.receivedBytes,
+      totalBytes: hfRunning.totalBytes,
+      startedAt: hfRunning.startedAt || 0,
     } : acquisition ? {
       tag: acquisition.requested_model, percent: acquisition.percent, completedBytes: acquisition.completed_bytes,
       totalBytes: acquisition.total_bytes, startedAt: acquisition.started_at,
@@ -243,11 +262,21 @@
       const tag = button.dataset.heroModel;
       try {
         if (action === 'setup') return d.windowRef?.jennySetupResume?.();
-        if (action === 'cancel-download') return await d.cancelPull?.(tag);
+        if (action === 'cancel-download') {
+          if (d.state?.hfDownload?.state === 'running' && d.windowRef?.jennyShell?.llamaServer?.cancelHfGgufDownload) {
+            return await d.windowRef.jennyShell.llamaServer.cancelHfGgufDownload();
+          }
+          return await d.cancelPull?.(tag);
+        }
         // cloud, api-key: the ChatGPT and Add provider rows are in Settings › Models.
         if (['browse', 'showFits', 'cloud', 'api-key'].includes(action)) return d.openSettingsSection?.('models');
         const failure = reader.readModelLoadFailure(d.state?.backend) || unclassifiedFailure(d.state?.backend, tag);
-        if (!failure) return;
+        if (!failure) {
+          if (action === 'retry' && d.state?.hfDownload?.state === 'failed') {
+            return d.windowRef?.jennySetupResume?.('builtin');
+          }
+          return;
+        }
         switch (action) {
           case 'retry': return await d.loadModel?.(loadPayload(failure));
           case 'loadSmaller': {

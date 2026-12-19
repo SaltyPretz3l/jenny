@@ -30,10 +30,12 @@
     buildSettingsControlTowerModel, renderSettingsControlTowerMarkup, syncSettingsControlTowerIndicators,
   } = load('rendererSettingsControlTowerUtils', './renderer-settings-control-tower-utils');
   const { renderSetupSettingsRow } = settingsCoreRenderers;
+  const defaultsAdoptionMod = () => globalThis.rendererSettingsDefaultsAdoption || null;
   const {
     renderLazyManagers, renderSurfaceEffectCopy, renderSurfaceEffectPreview, disposeSurfaceEffectPreview, renderJennyChatModels,
   } = load('rendererSettingsLazyRenderers', './renderer-settings-lazy-renderers');
   const { paintSlot } = load('rendererSettingsV2Surfaces', './renderer-settings-v2-surfaces');
+  const appearancePicker = load('rendererSettingsAppearancePicker', './renderer-settings-appearance-picker');
 
   /* Settings > Team (row 123, slice 1g-1). The flag state shows or hides the nav item and card; the
    * page's scripts load only while the `team` flag is exactly true and Team is the section on screen,
@@ -204,6 +206,8 @@
     const {
       getCurrentRuntimePreferences, normalizeAppearancePreferences,
       getPalettePresets, getTypographyPresets, getSurfaceEffectPresets,
+      previewAppearancePalette = null,
+      clearAppearancePalettePreview = null,
       getThemeBundles = function fallbackGetThemeBundles() { return []; },
       getComposerHoloOptions = function fallbackGetComposerHoloOptions() {
         return [{ id: 'off', label: jt('common.off', 'Off') }, { id: 'on', label: jt('common.on', 'On') }];
@@ -222,25 +226,11 @@
       || (typeof require === 'function' ? require('./renderer-settings-field-descriptors') : null);
     // One option list per Appearance select: the control, edit validation and
     // the "Default: <label>" meta all read it.
-    const presetOptions = (presets) => presets.map((preset) => ({ value: preset.id, label: preset.label }));
-    const optionSources = {
-      themeBundles: () => {
-        const bundles = presetOptions(getThemeBundles());
-        return detectActiveThemeBundle(normalizeAppearancePreferences(state.ui.appearance))
-          ? bundles
-          : bundles.concat([{ value: 'custom', label: jt('settings.appearance.custom', 'Custom') }]);
-      },
-      palettes: () => presetOptions(getPalettePresets()),
-      typography: () => presetOptions(getTypographyPresets()),
-      fontScales: () => presetOptions(getFontScalePresets()),
-      chatWidths: () => presetOptions(getChatWidthPresets()),
-      surfaceEffects: () => presetOptions(getSurfaceEffectPresets()),
-      // Overall app zoom (Electron webContents.setZoomFactor), persisted via jennyShell.windowUi.
-      // The Ctrl +/- steps, plus a stored value between them (the service keeps any 5% step from 80 to 150).
-      appZoomPresets: () => [...new Set([80, 90, 100, 110, 125, 150, Number(state.ui.appZoomPercent) || 110])]
-        .sort((left, right) => left - right).map((percent) => ({ value: percent, label: `${percent}%` })),
-    };
-    Object.keys(optionSources).forEach((name) => fieldDescriptors?.registerOptionSource?.(name, optionSources[name]));
+    appearancePicker.registerAppearanceOptionSources(fieldDescriptors, {
+      state, appearanceUtils, getThemeBundles, getPalettePresets, getTypographyPresets,
+      getFontScalePresets, getChatWidthPresets, getSurfaceEffectPresets,
+      detectActiveThemeBundle, normalizeAppearancePreferences,
+    });
     // Rendered once into its [data-setting-mount] host, patched in place afterwards.
     // The binding module loads after this one, so it resolves at render time.
     // `afterId` names the row a host missing from index.html is created after.
@@ -314,10 +304,12 @@
         syncSettingsControlTowerIndicators(controlTowerModel, { documentRef: settingsControlTowerHost.ownerDocument });
       }
 
-      // Bundle and palette names run long ("Jenny XJ-9 — Night Patrol"): both
-      // take the wide dropdown, so the two stack at one width.
-      mountSettingRow(appearanceSettingsSection, 'appearanceThemeBundleSelect', activeThemeBundle ? activeThemeBundle.id : 'custom', { rowClassName: 'settings-field--wide-control' });
-      mountSettingRow(appearanceSettingsSection, 'appearancePaletteSelect', appearancePreferences.paletteId, { rowClassName: 'settings-field--wide-control' });
+      // Bundle keeps the wide dropdown; palette mounts the grouped mini-theme card grid (row 260 D3 A).
+      appearancePicker.mountAppearanceThemeRows({
+        section: appearanceSettingsSection, mountSettingRow, activeThemeBundle, appearancePreferences,
+        groups: appearanceUtils?.getPaletteGroups?.() || [], presets: getPalettePresets(),
+        previewPalette: previewAppearancePalette, clearPreview: clearAppearancePalettePreview, active: activeSection === 'appearance',
+      });
       mountSettingRow(appearanceSettingsSection, 'appearanceTypographySelect', appearancePreferences.typographyId);
       mountSettingRow(appearanceSettingsSection, 'appearanceFontScaleSelect', appearancePreferences.fontScaleId);
       const surfaceEffectMount = mountSettingRow(appearanceSettingsSection, 'appearanceSurfaceEffectSelect', appearancePreferences.surfaceEffectId);
@@ -402,6 +394,7 @@
         setupSettingsSummary,
         setupSettingsActions,
       });
+      defaultsAdoptionMod()?.mountInSettings?.({ state, setupSettingsActions, renderSettings });
       const contextSaveError = settingsContextActivity?.state === 'error' ? String(settingsContextActivity.message || '').trim() : '';
       applyNote(contextStatus, contextSaveError || (contextUnavailable
         ? jt('settings.context.managedSidecarOnly', 'Context controls are available only when the managed sidecar backend is active.')
@@ -586,6 +579,10 @@
       renderSettings,
       dispose: () => {
         disposeSurfaceEffectPreview();
+        appearancePicker.disposePalettePicker(appearanceSettingsSection);
+        clearAppearancePalettePreview?.();
+        state.__defaultsAdoptionController?.dispose?.();
+        state.__defaultsAdoptionController = null;
         globalThis.rendererSettingsTeamSection?.leaveTeamSection?.();
         globalThis.rendererSettingsRemoteSection?.leaveRemoteSection?.();
       },

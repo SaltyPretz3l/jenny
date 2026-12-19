@@ -527,7 +527,7 @@ test('row 82 editor prefs: defaults, normalization, migration and the derived au
   assert.equal(defaults.autoSaveMode, 'off');
   assert.equal(defaults.autoSaveDelayMs, 1000);
   assert.equal(defaults.autoSaveEnabled, false);
-  assert.equal(defaults.terminalScrollback, 1000);
+  assert.equal(defaults.terminalScrollback, 5000);
   assert.equal(defaults.terminalDefaultProfile, '');
 
   const norm = ideState.normalizeEditorPrefs;

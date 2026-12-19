@@ -25,10 +25,13 @@
   const setup = entries([
     ['renderer/features/setup-scenes/scene-help.js', 'rendererSetupSceneHelp'],
     ['renderer/features/setup-scenes/scene-factory-reset.js', 'rendererSetupSceneFactoryReset'],
+    ['renderer/features/setup-scenes/first-run-model-ranking.js', 'rendererFirstRunModelRanking'],
     ['renderer/features/setup-scenes/ollama-setup-model.js', 'rendererOllamaSetupModel'],
     ['renderer/features/setup-scenes/first-run-route-ollama.js', 'rendererFirstRunRouteOllama'],
+    ['renderer/features/setup-scenes/first-run-route-builtin-helpers.js', 'rendererFirstRunRouteBuiltinHelpers'],
     ['renderer/features/setup-scenes/first-run-route-builtin.js', 'rendererFirstRunRouteBuiltin'],
     ['renderer/features/setup-scenes/first-run-route-server.js', 'rendererFirstRunRouteServer'],
+    ['renderer/features/setup-scenes/first-run-sandbox-row.js', 'rendererFirstRunSandboxRow'],
     ['renderer/features/setup-scenes/scene-first-run-sheet.js', 'rendererSetupSceneFirstRunSheet'],
   ]);
   const dashboard = entries([

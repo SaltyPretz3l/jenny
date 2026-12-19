@@ -198,9 +198,13 @@ def deadline_nudge_row(loop: Any, iteration: int) -> dict[str, object] | None:
         return None
     remaining = loop.runtime.remaining_wall_clock_seconds()
     wall_seconds = effective_max_loop_wall_seconds(loop.kernel._config)
-    threshold = min(
-        max(DEADLINE_FLOOR_SECONDS, DEADLINE_SHARE * wall_seconds),
-        DEADLINE_MAX_SHARE * wall_seconds,
+    threshold = (
+        min(
+            max(DEADLINE_FLOOR_SECONDS, DEADLINE_SHARE * wall_seconds),
+            DEADLINE_MAX_SHARE * wall_seconds,
+        )
+        if wall_seconds > 0
+        else DEADLINE_FLOOR_SECONDS
     )
     near_deadline = remaining is not None and remaining <= threshold
     if not near_deadline and _steps_left(loop, iteration):

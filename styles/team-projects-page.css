@@ -440,8 +440,8 @@
 /* Above the box: "Nobody is sharing a GPU": in the unified column, no rule across the page. */
 .team-conv__box .team-note-line,
 .team-conv__box .team-drive--above {
-  inline-size: min(var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px)), calc(100% - 36px));
-  max-inline-size: var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px));
+  inline-size: min(var(--team-composer-col-max, var(--composer-measure-cap)), calc(100% - 2 * var(--team-rail-gutter, 18px)));
+  max-inline-size: var(--team-composer-col-max, var(--composer-measure-cap));
   margin-inline: auto;
   box-sizing: border-box;
   border: 0;
@@ -454,8 +454,8 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-5);
-  inline-size: min(var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px)), calc(100% - 36px));
-  max-inline-size: var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px));
+  inline-size: min(var(--team-composer-col-max, var(--composer-measure-cap)), calc(100% - 2 * var(--team-rail-gutter, 18px)));
+  max-inline-size: var(--team-composer-col-max, var(--composer-measure-cap));
   margin-inline: auto;
   margin-block-end: var(--space-3);
   padding-block: var(--space-3);

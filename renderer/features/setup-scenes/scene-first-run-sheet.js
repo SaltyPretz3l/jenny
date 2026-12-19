@@ -21,6 +21,7 @@
   var actionButton = sceneUtils.resolveDependency('inventoryActionButton', '../../inventory/action-button');
   var inventoryBadge = sceneUtils.resolveDependency('inventoryBadge', '../../inventory/badge');
   var escapeHtml = sceneUtils.escapeHtml;
+  var sandboxRowMod = sceneUtils.resolveDependency('rendererFirstRunSandboxRow', './first-run-sandbox-row');
 
   var ROUTE_ORDER = ['ollama', 'builtin', 'server'];
   var ROUTE_GLOBALS = {
@@ -30,31 +31,8 @@
   };
   var EMPTY_VIEW = { glyph: 'pending', badgeHtml: '', detailHtml: '', ready: false, startTarget: '', reason: '', unavailableReason: '' };
 
-  function glyphMarks() {
-    return {
-      success: { mark: '\u2713', label: jt('setup.firstRun.glyphReady', 'Ready') },
-      pending: { mark: '\u2022', label: jt('setup.firstRun.glyphToDo', 'To do') },
-      muted: { mark: '\u2013', label: jt('setup.firstRun.glyphNotChosen', 'Not chosen') },
-      warning: { mark: '!', label: jt('setup.firstRun.glyphAttention', 'Needs attention') },
-    };
-  }
-
-  function glyphHtml(tone) {
-    var meta = glyphMarks()[tone] || glyphMarks().pending;
-    return '<span class="setup-hub-glyph setup-hub-glyph--' + tone + '" aria-label="' + escapeHtml(meta.label) + '">'
-      + escapeHtml(meta.mark) + '</span>';
-  }
-
-  function pointsHtml() {
-    var points = [
-      [jt('setup.firstRun.point1Title', 'It runs on this computer.'), jt('setup.firstRun.point1Body', 'Models and chats stay on your machine unless you add a cloud provider. No account is needed.')],
-      [jt('setup.firstRun.point2Title', 'You choose what Jenny can access.'), jt('setup.firstRun.point2Body', 'Auto mode lets tools run without asking each time; you can pause it whenever you like.')],
-      [jt('setup.firstRun.point3Title', 'Not every change can be undone.'), jt('setup.firstRun.point3Body', 'Revert and backups help, but full access can still cause harm. Keep an eye on small models.')],
-    ];
-    return '<ul class="first-run-points">' + points.map(function (point) {
-      return '<li>' + glyphHtml('success') + '<span><strong>' + escapeHtml(point[0]) + '</strong> ' + escapeHtml(point[1]) + '</span></li>';
-    }).join('') + '</ul>';
-  }
+  function glyphHtml(tone) { return sceneUtils.firstRunGlyphHtml(tone, jt); }
+  function pointsHtml() { return sceneUtils.firstRunPointsHtml(jt); }
 
   function cssAttr(value) {
     return String(value).replace(/["\\]/g, '\\$&');
@@ -75,6 +53,8 @@
     var routes = {};
     var picked = '';
     var acceptSaved = false;
+    var memoryEnabled = sceneUtils.resolveInitialMemoryEnabled(d);
+    var memorySaved = variant !== 'first';
     var committedRoute = '';
     var lastDrawn = null; // drawnSignature() of the last render
     var pointerHeld = false;
@@ -82,6 +62,8 @@
     var inFlight = false;
     var failure = null;
     var unbind = [];
+    var sandboxRow = sandboxRowMod && typeof sandboxRowMod.createSandboxRow === 'function'
+      ? sandboxRowMod.createSandboxRow({ bridge: d.commandSandbox, variant: variant, onChange: function () { if (!disposed && rootEl && !pointerHeld) render(); else if (pointerHeld) redrawAfterPointer = true; } }) : null;
 
     function logRouteProblem(event, id, extra) {
       appendClientLog('WARN', event, Object.assign({ route: id }, extra || {}));
@@ -168,8 +150,16 @@
       if (!ids.length) return '';
       if (picked && ids.indexOf(picked) !== -1) return picked;
       if (d.openRoute && ids.indexOf(d.openRoute) !== -1) return d.openRoute;
-      var ready = ids.filter(function (id) { return views[id].presence === 'ready'; })[0];
-      if (ready) return ready;
+      var readyIds = ids.filter(function (id) { return views[id].presence === 'ready'; });
+      if (readyIds.length > 1) {
+        readyIds.sort(function (a, b) {
+          var scoreA = Number(views[a] && views[a].topScore) || 0;
+          var scoreB = Number(views[b] && views[b].topScore) || 0;
+          if (scoreB !== scoreA) return scoreB - scoreA;
+          return ids.indexOf(a) - ids.indexOf(b);
+        });
+      }
+      if (readyIds[0]) return readyIds[0];
       var ollama = views.ollama && ids.indexOf('ollama') !== -1 ? views.ollama.presence : '';
       if (ollama === 'present' || ollama === 'unknown') return 'ollama';
       if (ids.indexOf('builtin') !== -1 && !isLocalOnly()) return 'builtin';
@@ -200,15 +190,7 @@
     }
 
     function engineProblemHtml() {
-      var second = variant === 'reopened'
-        ? { id: 'engineDiagnostics', label: jt('setup.firstRun.engineDiagnostics', 'Open Diagnostics') }
-        : { id: 'engineCopy', label: jt('setup.firstRun.engineCopy', 'Copy details') };
-      return '<div class="first-run-engine-problem"><p class="first-run-problem" role="alert">'
-        + escapeHtml(jt('setup.firstRun.engineProblem', 'Jenny\'s engine did not start, so she cannot look for models yet.')) + '</p>'
-        + '<div class="first-run-actions">'
-        + actionButton({ id: 'engineRetry', label: jt('setup.firstRun.engineRetry', 'Try again'), variant: 'primary', size: 'sm' })
-        + actionButton({ id: second.id, label: second.label, variant: 'ghost', size: 'sm' })
-        + '</div></div>';
+      return sceneUtils.firstRunEngineProblemHtml(variant, jt, actionButton);
     }
 
     function routesHtml(views, engine, openId) {
@@ -270,12 +252,15 @@
           ],
         });
       }
+      var memoryHtml = typeof sceneUtils.firstRunMemoryDisclosureHtml === 'function'
+        ? sceneUtils.firstRunMemoryDisclosureHtml({ jt: jt, memoryEnabled: memoryEnabled, hasReview: typeof d.openMemory === 'function', actionButton: actionButton })
+        : '';
       return Object.assign(common, {
         className: 'first-run-sheet',
         eyebrow: jt('setup.firstRun.eyebrow', 'Jenny'),
         title: jt('setup.firstRun.title', 'Welcome to Jenny'),
         bodyHtml: '<div class="first-run-columns"><div><h3 class="first-run-section-title">'
-          + escapeHtml(jt('setup.firstRun.howTitle', 'How Jenny works')) + '</h3>' + pointsHtml() + '</div>'
+          + escapeHtml(jt('setup.firstRun.howTitle', 'How Jenny works')) + '</h3>' + pointsHtml() + memoryHtml + (sandboxRow ? sandboxRow.html() : '') + '</div>'
           + '<div><h3 class="first-run-section-title">' + escapeHtml(jt('setup.firstRun.routesTitle', 'Where replies come from')) + '</h3>'
           + routesHtml(views, engine, openId) + '</div></div>',
         footerLeadHtml: lead,
@@ -399,6 +384,11 @@
         if (acceptSaved) return;
         await saveAcceptance();
         acceptSaved = true;
+        if (sandboxRow) sandboxRow.commit();
+      } else if (step === 'memory') {
+        if (memorySaved) return;
+        await sceneUtils.persistFirstRunMemoryPreference(d, memoryEnabled);
+        memorySaved = true;
       } else if (step === 'route') {
         if (committedRoute === openId) return;
         var now = currentOpen();
@@ -436,8 +426,8 @@
     }
 
     var FOOTER_ACTIONS = {
-      acceptStart: function () { return press('acceptStart', ['acceptance', 'route', 'finishStarted']); },
-      acceptLater: function () { return press('acceptLater', ['acceptance', 'finishLater']); },
+      acceptStart: function () { return press('acceptStart', ['acceptance', 'memory', 'route', 'finishStarted']); },
+      acceptLater: function () { return press('acceptLater', ['acceptance', 'memory', 'finishLater']); },
       acceptChanged: function () { return press('acceptChanged', ['acceptance', 'finishLater']); },
       startChatting: function () { return press('startChatting', ['route', 'finishStarted']); },
       close: function () { return closeModal(); },
@@ -447,6 +437,7 @@
       engineRetry: function () { if (typeof d.onEngineRetry === 'function') return d.onEngineRetry(); },
       engineCopy: function () { if (typeof d.copyDetails === 'function') return d.copyDetails(); },
       engineDiagnostics: function () { if (typeof d.openDiagnostics === 'function') return d.openDiagnostics(); },
+      reviewMemory: function () { if (typeof d.openMemory === 'function') return d.openMemory(); },
     };
 
     function reportAsync(result, event, id, extra) {
@@ -488,6 +479,8 @@
         if (staleProblem) render();
         return;
       }
+      var sandboxEl = sandboxRow && target.closest('[data-inv-toggle="firstRunCommandSandbox"]');
+      if (sandboxEl) { event.preventDefault(); sandboxRow.toggle(); return; }
       var engineControl = target.closest('[data-action]');
       var engineRun = engineControl && ENGINE_ACTIONS[engineControl.getAttribute('data-action')];
       if (engineRun) {
@@ -500,6 +493,12 @@
     }
 
     function onInput(event) {
+      if (event.target && event.target.id === 'firstRunMemoryToggle') {
+        memoryEnabled = Boolean(event.target.checked);
+        memorySaved = false;
+        if (ownerChanged()) render();
+        return;
+      }
       var detail = event.target && typeof event.target.closest === 'function' ? event.target.closest('.first-run-route-detail') : null;
       var owner = detail && routeOf(detail);
       if (!owner) return;
@@ -536,6 +535,7 @@
         rootEl = rootElement;
         disposed = false;
         if (variant !== 'changed') {
+          if (sandboxRow) sandboxRow.mount();
           createRoutes();
           mounting = true;
           routeIds().forEach(function (id) {
@@ -577,6 +577,7 @@
       },
       dispose: function dispose() {
         disposed = true;
+        if (sandboxRow) sandboxRow.dispose();
         unbind.splice(0).forEach(function (off) { off(); });
         routeIds().forEach(function (id) {
           try { routes[id].dispose(); } catch (_error) { logRouteProblem('setup.first_run_route_failed', id, { call: 'dispose' }); }

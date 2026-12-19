@@ -307,11 +307,11 @@ def test_consecutive_repetition_streak_resets_on_verified_progress_while_hard_to
 # ---- 4. Shared headroom compatibility (Section 1.3) ----------------------------------------------
 
 
-def test_computer_headroom_is_named_fixed_at_60_and_never_exceeds_1090_bound() -> None:
+def test_computer_headroom_is_named_fixed_at_60_and_never_exceeds_checkpoint_bound() -> None:
     assert COMPUTER_USE_TURN_HEADROOM_STEPS == 60
     assert COMPUTER_USE_TURN_STEPS == 60
     assert BROWSER_USE_TURN_STEPS == 30
-    assert _MAX_CHECKPOINTED_TOOL_CALLS == 1090
+    assert _MAX_CHECKPOINTED_TOOL_CALLS == 100_090
 
     both = SimpleNamespace(executable_descriptor=lambda name: object() if name in ("browser", COMPUTER_USE_TOOL_ID) else None)
     comp_only = SimpleNamespace(executable_descriptor=lambda name: object() if name == COMPUTER_USE_TOOL_ID else None)
@@ -321,7 +321,8 @@ def test_computer_headroom_is_named_fixed_at_60_and_never_exceeds_1090_bound() -
     assert turn_tool_call_limit(_cfg(max_tools=100), comp_only) == 160
     assert turn_tool_call_limit(_cfg(max_tools=100), both) == 190
     assert turn_tool_call_limit(_cfg(max_tools=1000), both) == 1090
-    assert turn_tool_call_limit(_cfg(max_tools=1050), both) == 1090
+    assert turn_tool_call_limit(_cfg(max_tools=100_000), both) == 100_090
+    assert turn_tool_call_limit(_cfg(max_tools=100_050), both) == 100_090
 
 
 # ---- 5. Review-hardening regressions ------------------------------------------------------------

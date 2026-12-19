@@ -55,8 +55,40 @@
     }
     var preferences = projected || appearanceUtils.loadAppearancePreferences(storage);
     var applied = appearanceUtils.applyAppearanceToDocument(doc, preferences) || preferences;
+    var effectivePaletteId = typeof appearanceUtils.resolveEffectivePaletteId === 'function'
+      ? appearanceUtils.resolveEffectivePaletteId(applied, globalScope)
+      : (applied && applied.paletteId);
     // Only the active palette's sheet loads at boot; it lands at its slot after the curtain (row 236 W1.1).
-    if (globalScope.stylesheetLoaderUtils) globalScope.stylesheetLoaderUtils.ensurePaletteStylesheet(applied && applied.paletteId);
+    if (globalScope.stylesheetLoaderUtils) globalScope.stylesheetLoaderUtils.ensurePaletteStylesheet(effectivePaletteId);
+    if (typeof globalScope.matchMedia === 'function' && !globalScope.__jennySystemThemeListenerBound) {
+      globalScope.__jennySystemThemeListenerBound = true;
+      var media = globalScope.matchMedia('(prefers-color-scheme: light)');
+      var onSystemThemeChange = function handleSystemThemeChange() {
+        try {
+          var latest = appearanceUtils.loadAppearancePreferences(storage);
+          if (!latest || latest.followSystemTheme !== true) return;
+          appearanceUtils.applyAppearanceToDocument(doc, latest);
+          var nextPaletteId = typeof appearanceUtils.resolveEffectivePaletteId === 'function'
+            ? appearanceUtils.resolveEffectivePaletteId(latest, globalScope)
+            : latest.paletteId;
+          if (globalScope.stylesheetLoaderUtils) {
+            globalScope.stylesheetLoaderUtils.ensurePaletteStylesheet(nextPaletteId);
+          }
+          if (typeof globalScope.dispatchEvent === 'function' && typeof globalScope.CustomEvent === 'function') {
+            globalScope.dispatchEvent(new globalScope.CustomEvent('jenny:system-theme-changed', {
+              detail: { paletteId: nextPaletteId, preferences: latest },
+            }));
+          }
+        } catch (_themeChangeError) {
+          // Non-fatal: system theme listener should never throw.
+        }
+      };
+      if (media && typeof media.addEventListener === 'function') {
+        media.addEventListener('change', onSystemThemeChange);
+      } else if (media && typeof media.addListener === 'function') {
+        media.addListener(onSystemThemeChange);
+      }
+    }
   } catch (error) {
     // Theme bootstrap should never block the shell from rendering.
   }

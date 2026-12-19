@@ -56,6 +56,11 @@ from enum import Enum
 
 from sidecar.ai import feature_flags as _feature_flags
 from sidecar.ai.tools.builtins.shell_command_split import split_compound_command
+from sidecar.ai.tools.builtins.shell_git_security import (
+    classify_git_command_decision,
+    skip_git_global_options,  # noqa: F401 - shared with shell_path_scope.
+    skip_git_global_options as _skip_git_global_options,  # noqa: F401 - re-exported for callers/tests
+)
 from sidecar.ai.tools.builtins.shell_read_extras import read_extra_verdict
 from sidecar.ai.tools.builtins.shell_security_tokens import (
     _SCRIPT_SUFFIXES,
@@ -294,24 +299,10 @@ _SCRIPT_ARGUMENT_LAUNCHERS: frozenset[str] = frozenset(
 )
 _ENVIRONMENT_VARIABLE_RE = re.compile(r"%[A-Za-z_][A-Za-z0-9_]*%")
 _MAX_INTERPRETER_UNWRAP_DEPTH = 2
-_MIN_GIT_CONFIG_GET_ARGS = 2
-
-# Git config keys that launch a program or change what a "read" talks to; set
-# with `-c` they turn a read-only verb into an execution vector.
-_GIT_LAUNCH_KEYS = frozenset({
-    "core.fsmonitor", "core.sshcommand", "core.hookspath", "core.pager", "core.editor",
-    "core.askpass", "credential.helper", "diff.external",
-})
 _GIT_READ_SUBCOMMANDS = frozenset({
-    "status", "log", "diff", "show", "rev-parse", "ls-files", "ls-tree",
-    "blame", "describe", "cat-file", "shortlog", "merge-base", "grep",
+    "status", "log", "diff", "rev-parse", "ls-files", "ls-tree",
+    "blame", "describe", "shortlog", "merge-base", "grep",
 })
-_GIT_WORKTREE_LIST = frozenset({"list", "--porcelain", "-v", "--verbose", "-z"})  # all else writes
-_GIT_READ_ARGUMENTS = {
-    "branch": frozenset({"--list", "-a", "-r", "-v"}),
-    "remote": frozenset({"-v"}),
-    "tag": frozenset({"-l", "--list"}),
-}
 # Git verbs known to mutate the repository. Every verb outside the read-only
 # allowlist above needs approval; this set only sharpens the reason text.
 _GIT_WRITE_SUBCOMMANDS = frozenset({
@@ -415,88 +406,19 @@ def shell_command_uses_powershell(
     )
 
 
-def _skip_git_global_options(argv: list[str]) -> tuple[str, int] | None:
-    """Return the git subcommand and index from *argv*, skipping global options.
-
-    Global options: ``-c key=val``, ``-C path``, ``--git-dir=X``,
-    ``--work-tree=X``, ``--namespace=X``, ``--no-pager``, ``--bare``.
-    Returns ``None`` when no subcommand is found.
-    """
-    i = 1  # skip "git" itself
-    while i < len(argv):
-        token = argv[i]
-        if token in ("-c", "-C", "--git-dir", "--work-tree", "--namespace"):
-            i += 2  # skip flag + value
-            continue
-        if token.startswith(("--git-dir=", "--work-tree=", "--namespace=")):
-            i += 1
-            continue
-        if token in ("--no-pager", "--bare", "--no-replace-objects"):
-            i += 1
-            continue
-        if token.startswith("-") and not token.startswith("--"):
-            # single-char flag clusters we don't recognise — skip
-            i += 1
-            continue
-        return token.lower(), i
-    return None
-
-
 def _classify_git_command(
     argv: list[str],
     raw_command: str,
 ) -> ClassificationResult:
     """Classify a git command by its subcommand."""
-    resolved = _skip_git_global_options(argv)
-    global_args = argv[:resolved[1]] if resolved else argv
-    for flag, value in zip(global_args[1:], global_args[2:], strict=False):
-        if flag != "-c":
-            continue
-        key = _strip_surrounding_quotes(value).split("=", 1)[0].lower()
-        if key in _GIT_LAUNCH_KEYS or key.startswith(("uploadpack.", "receive.", "alias.")) or (
-                key.endswith((".textconv", ".command"))):
-            return ClassificationResult(
-                CommandVerdict.NEEDS_APPROVAL, f"git launch config: {key}", "git", raw_command
-            )
-    if resolved is None:
-        return ClassificationResult(
-            CommandVerdict.NEEDS_APPROVAL,
-            "no git subcommand found",
-            "git",
-            raw_command,
-        )
-    subcmd, index = resolved
-    args = [_strip_surrounding_quotes(token).lower() for token in argv[index + 1 :]]
-    read_only = subcmd in _GIT_READ_SUBCOMMANDS
-    read_only = read_only or (
-        subcmd in _GIT_READ_ARGUMENTS
-        and all(arg in _GIT_READ_ARGUMENTS[subcmd] for arg in args)
+    allowed, reason = classify_git_command_decision(
+        argv,
+        read_subcommands=_GIT_READ_SUBCOMMANDS,
+        write_subcommands=_GIT_WRITE_SUBCOMMANDS,
     )
-    read_only = read_only or (subcmd == "stash" and args == ["list"]) or (
-        subcmd == "worktree" and args[:1] == ["list"] and set(args) <= _GIT_WORKTREE_LIST)
-    read_only = read_only or (
-        subcmd == "config"
-        and bool(args)
-        and (
-            (args[0] in {"--get", "--get-all"} and len(args) >= _MIN_GIT_CONFIG_GET_ARGS)
-            or (args[0] in {"--list", "-l"} and len(args) == 1)
-        )
-    )
-    # `--output[=file]` makes log/diff/show write a file; after `--` it is a path.
-    output_args = [_strip_surrounding_quotes(arg) for arg in argv[index + 1 :]]
-    output_args = output_args[:output_args.index("--")] if "--" in output_args else output_args
-    writes_file = any(arg.split("=", 1)[0] == "--output" for arg in output_args)
-    if read_only:
-        return ClassificationResult(
-            CommandVerdict.NEEDS_APPROVAL if writes_file else CommandVerdict.ALLOWED,
-            "git output option writes a file" if writes_file else f"git read subcommand: {subcmd}",
-            "git",
-            raw_command,
-        )
-    known_write = subcmd in _GIT_WRITE_SUBCOMMANDS
     return ClassificationResult(
-        CommandVerdict.NEEDS_APPROVAL,
-        f"{'git write' if known_write else 'unknown git'} subcommand: {subcmd}",
+        CommandVerdict.ALLOWED if allowed else CommandVerdict.NEEDS_APPROVAL,
+        reason,
         "git",
         raw_command,
     )

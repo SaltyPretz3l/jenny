@@ -53,12 +53,14 @@ def _local_config(engine_type: str = "llama-server", model: str = "bonsai") -> R
     return RuntimeConfig(engine_type=engine_type, model=model, max_task_loop_iterations=_BASE)
 
 
-def test_the_real_default_task_cap_is_the_scaling_base(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_real_default_task_cap_is_unlimited_and_does_not_scale(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.undo()
     config = RuntimeConfig(engine_type="llama-server", model="bonsai")
-    assert iteration_limits.DEFAULT_LOCAL_TASK_LOOP_ITERATIONS == 300
-    assert config.max_task_loop_iterations == 300
-    assert scalable_task_loop_base(config, mode="assist", agent_surface="main") == 300
+    assert iteration_limits.DEFAULT_LOCAL_TASK_LOOP_ITERATIONS == 0
+    assert config.max_task_loop_iterations == 0
+    assert scalable_task_loop_base(config, mode="assist", agent_surface="main") is None
 
 
 class _FakeClock:

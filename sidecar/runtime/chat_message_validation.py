@@ -12,10 +12,14 @@ from sidecar.ai.context.context_rows import (
 )
 
 _ALLOWED_MESSAGE_ROLES = frozenset({"system", "user", "assistant", "tool"})
+_AUXILIARY_MESSAGE_ROLES = _ALLOWED_MESSAGE_ROLES | frozenset({CONTEXT_ROLE})
 MAX_CHAT_MESSAGES_PER_REQUEST = 1024
 # 1 MiB (owner, 2026-11-24, row 200 S3): a pasted ~100K-token document is about 434 KB, which the
 # 256 KiB cap refused; the stdio frame cap (sidecar/server.py, 10 MiB) still bounds the request.
 MAX_MESSAGE_CONTENT_BYTES = 1024 * 1024
+# Allow modest metadata overhead alongside a max-size content field while bounding extra fields.
+MAX_MESSAGE_TOTAL_BYTES = MAX_MESSAGE_CONTENT_BYTES + 256 * 1024
+MAX_TOOL_CALLS_PER_MESSAGE = 128
 
 
 def _message_path(index: int, field: str | None = None) -> str:
@@ -70,6 +74,11 @@ def _content_size_bytes(value: Any) -> int:
 def _validate_assistant_tool_calls(tool_calls: Any, index: int) -> None:
     if not isinstance(tool_calls, list):
         raise ValueError(f"{_message_path(index, 'tool_calls')} must be a list when provided.")
+    if len(tool_calls) > MAX_TOOL_CALLS_PER_MESSAGE:
+        raise ValueError(
+            f"{_message_path(index, 'tool_calls')} must include at most "
+            f"{MAX_TOOL_CALLS_PER_MESSAGE} entries."
+        )
     for call_index, raw_call in enumerate(tool_calls):
         if not isinstance(raw_call, dict):
             raise ValueError(
@@ -106,6 +115,11 @@ def _validate_assistant_tool_calls(tool_calls: Any, index: int) -> None:
         if raw_arguments is not None and not isinstance(raw_arguments, (dict, str)):
             raise ValueError(
                 f"{_message_path(index, f'tool_calls[{call_index}].arguments')} must be an object or string when provided."
+            )
+        if _content_size_bytes(raw_arguments) > MAX_MESSAGE_CONTENT_BYTES:
+            raise ValueError(
+                f"{_message_path(index, f'tool_calls[{call_index}].arguments')} must be at most "
+                f"{MAX_MESSAGE_CONTENT_BYTES} bytes."
             )
 
 
@@ -154,6 +168,10 @@ def validate_chat_messages(
                 f"{_message_path(index, 'content')} must be at most "
                 f"{MAX_MESSAGE_CONTENT_BYTES} bytes."
             )
+        if _content_size_bytes(raw_message) > MAX_MESSAGE_TOTAL_BYTES:
+            raise ValueError(
+                f"{_message_path(index)} must be at most {MAX_MESSAGE_TOTAL_BYTES} bytes."
+            )
         role = _non_empty_string(raw_message.get("role"))
         if role is None:
             raise ValueError(f"{_message_path(index, 'role')} is required.")
@@ -173,3 +191,33 @@ def validate_chat_messages(
             _validate_assistant_tool_calls(raw_message.get("tool_calls"), index)
         if normalized_role == "tool":
             _validate_tool_message(raw_message, index)
+
+
+def validate_auxiliary_messages(messages: Any, *, method: str) -> list[dict[str, Any]]:
+    """Validate count, role, and size bounds for auxiliary RPC message lists (JB-208)."""
+    if not isinstance(messages, list):
+        return []
+    if len(messages) > MAX_CHAT_MESSAGES_PER_REQUEST:
+        raise ValueError(
+            f"{method} params.messages must include at most {MAX_CHAT_MESSAGES_PER_REQUEST} entries."
+        )
+    valid: list[dict[str, Any]] = []
+    for index, raw_message in enumerate(messages):
+        if not isinstance(raw_message, dict):
+            continue
+        if _content_size_bytes(raw_message.get("content")) > MAX_MESSAGE_CONTENT_BYTES:
+            raise ValueError(
+                f"{method} params.messages[{index}].content must be at most "
+                f"{MAX_MESSAGE_CONTENT_BYTES} bytes."
+            )
+        if _content_size_bytes(raw_message) > MAX_MESSAGE_TOTAL_BYTES:
+            raise ValueError(
+                f"{method} params.messages[{index}] must be at most "
+                f"{MAX_MESSAGE_TOTAL_BYTES} bytes."
+            )
+        role = _non_empty_string(raw_message.get("role"))
+        if role is None or role.lower() not in _AUXILIARY_MESSAGE_ROLES:
+            allowed = ", ".join(sorted(_AUXILIARY_MESSAGE_ROLES))
+            raise ValueError(f"{method} params.messages[{index}].role must be one of: {allowed}.")
+        valid.append(raw_message)
+    return valid

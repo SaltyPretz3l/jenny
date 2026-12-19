@@ -420,3 +420,32 @@ def test_external_policy_is_mandatory(folder_layout: tuple[WorkspaceGuard, Path]
         assert "guide.md" in result.output
         for hidden in (".config", "hosts.yml", ".git-credentials", "auth.json", "Cookies", ".env", "protected-value"):
             assert hidden not in result.output
+
+
+@pytest.mark.parametrize("marker", ("profile-owner.json", "host-profile.json"))
+def test_jb190_jenny_profile_markers_block_external_and_walk_reads(
+    tmp_path: Path, marker: str
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    portable = tmp_path / "portable-profile"
+    nested = portable / "data"
+    nested.mkdir(parents=True)
+    (portable / marker).write_text('{"owner":"jenny"}', encoding="utf-8")
+    sessions_db = nested / "sessions.db"
+    sessions_db.write_text("sensitive-session-history", encoding="utf-8")
+    workspace = WorkspaceGuard(str(project))
+
+    # Single-file external read grant is refused when any ancestor carries a Jenny profile marker.
+    with pytest.raises(ToolExecutionFailure) as caught:
+        _read(workspace, str(sessions_db), str(sessions_db))
+    assert caught.value.code == CMP_TOOL_POLICY_DENIED
+
+    # Folder-grant read and walks omit the entire marked Jenny profile directory.
+    with pytest.raises(ToolExecutionFailure) as folder_caught:
+        _in_folder(tmp_path, read_file_tool, {"path": str(sessions_db)}, workspace)
+    assert folder_caught.value.code == CMP_TOOL_POLICY_DENIED
+    listed = _in_folder(tmp_path, list_dir_tool, {"path": str(tmp_path)}, workspace)
+    assert "portable-profile" not in listed.output
+    found = _in_folder(tmp_path, grep_search_tool, {"path": str(tmp_path), "pattern": "sensitive-session"}, workspace)
+    assert "sensitive-session-history" not in found.output

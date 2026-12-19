@@ -246,8 +246,10 @@ function overviewMembers(roster, presence) {
   }
   return (Array.isArray(listed) ? listed : []).map((member) => {
     const seen = presence ? presence.stateOf(member.member_id) : { state: 'offline', last_seen_at: null };
-    return { member_id: member.member_id, display_name: member.display_name, role: member.role, state: seen.state,
-      last_seen_at: seen.last_seen_at };
+    return {
+      member_id: member.member_id, display_name: member.display_name, role: member.role, state: seen.state,
+      last_seen_at: seen.last_seen_at, avatar_icon: member.avatar_icon ?? null, avatar_color: member.avatar_color ?? null,
+    };
   });
 }
 

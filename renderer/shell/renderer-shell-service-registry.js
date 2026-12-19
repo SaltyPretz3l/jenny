@@ -561,6 +561,13 @@
             showToastMessage: (...args) => showToastMessage(...args),
             showShellErrorToast: (...args) => showShellErrorToast(...args),
             setActiveView: (...args) => setActiveView(...args),
+            openMemory: () => {
+              if (typeof windowRef?.rendererMemoryInSettings === 'function') {
+                windowRef.rendererMemoryInSettings();
+              } else {
+                setActiveView('settings');
+              }
+            },
             // A setup snapshot changed (a status-driven refresh or a step write): repaint the
             // surface that shows it, so Settings > Account never keeps an old step count.
             renderAfterSetupChange: () => {

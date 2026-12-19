@@ -464,7 +464,7 @@ test('Strata settings backfill, bound every field, and deep-merge the watchdog a
 // Row 216 phase 2: storage.modelsFolder is written only by main-side tools (the storage move tool).
 test('storage.modelsFolder survives load and unrelated writes, drops bad shapes, and no managed patch sets it', () => {
   const modelsFolder = path.join(os.tmpdir(), 'jenny-storage-root-row216');
-  assert.deepEqual(normalizeState({}).storage, { modelsFolder: '' });
+  assert.deepEqual(normalizeState({}).storage, { modelsFolder: '', modelsDownloadDir: '' });
   assert.equal(normalizeState({ storage: { modelsFolder } }).storage.modelsFolder, modelsFolder);
   for (const bad of ['relative\\models', '\\\\server\\share\\models', 42, null, `${modelsFolder}\nx`]) {
     assert.equal(normalizeState({ storage: { modelsFolder: bad } }).storage.modelsFolder, '', String(bad));
@@ -479,6 +479,6 @@ test('storage.modelsFolder survives load and unrelated writes, drops bad shapes,
   service.updateManagedLlamaServer({ storage: { modelsFolder: 'D:\\elsewhere' }, modelsFolder: 'D:\\elsewhere' });
   assert.equal(service.getState().storage.modelsFolder, modelsFolder);
   const persisted = JSON.parse(fs.readFileSync(service.store.filePath, 'utf8'));
-  assert.deepEqual(persisted.storage, { modelsFolder });
+  assert.deepEqual(persisted.storage, { modelsFolder, modelsDownloadDir: '' });
   assert.equal(JSON.stringify(persisted.localEngines).includes('elsewhere'), false);
 });

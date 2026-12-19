@@ -1,6 +1,7 @@
 'use strict';
 
 const { HOST_ERROR_CODES } = require('../services/backend/error-codes');
+const { AVATAR_COLORS, AVATAR_ICONS } = require('../shared/team-avatar-constants');
 const { RULE_TOOL_NAMES } = require('./team/project-rules-match');
 const { REASON_WORD } = require('./team/reason-word');
 
@@ -28,6 +29,8 @@ const object = (properties, required = []) => ({
 const positiveRevision = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
 const teamRole = { enum: ['member', 'read_only'] };
 const projectRole = { enum: ['admin', 'writer', 'reader'] };
+const avatarIconParam = { anyOf: [{ enum: [...AVATAR_ICONS] }, { type: 'null' }] };
+const avatarColorParam = { anyOf: [{ enum: [...AVATAR_COLORS] }, { type: 'null' }] };
 const projectName = { type: 'string', minLength: 1, maxLength: 80 };
 // Row 151 slice T2. The board model checks a name's characters and every operation of a batch; these bound them.
 const boardId = { type: 'string', pattern: '^board_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' };
@@ -253,9 +256,13 @@ const PARAM_SCHEMAS = Object.freeze({
   'team.member.revoke': object({ member_id: id }, ['member_id']),
   'team.audit.read': object({ cursor: teamCount, limit: { type: 'integer', minimum: 1, maximum: 100 } }),
   'team.rename': object({ name: { ...text(128), minLength: 1 } }, ['name']),
-  // Row 170: the caller's own display name and the label of the device the request comes from; never an id.
-  'team.member.profile': { ...object({ display_name: { ...text(128), minLength: 1 }, label: { ...text(128), minLength: 1 } }),
-    minProperties: 1 },
+  // Row 170 + Team member sprites: the caller's own display name, device label, and/or chat avatar icon/color; never an id.
+  'team.member.profile': { ...object({
+    display_name: { ...text(128), minLength: 1 },
+    label: { ...text(128), minLength: 1 },
+    avatar_icon: avatarIconParam,
+    avatar_color: avatarColorParam,
+  }), minProperties: 1 },
   'team.owner.transfer': object({ member_id: id }, ['member_id']),
   // Shared projects (slice 3-4a); the member store re-checks every id against the project.
   'team.project.create': object({ name: projectName }, ['name']),

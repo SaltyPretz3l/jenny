@@ -131,6 +131,7 @@ const { normalizeApiProvidersConfig } = require('./backend/api-provider-config')
 const { normalizeSubagentRouting } = require('./subagent-routing-settings');
 const { normalizeLocalSubagentEngine } = require('./backend/local-subagent-engine');
 const { CONFIG_VERSION, migrateState } = require('./shell-config-migrations');
+const { normalizeDefaultsAdoption } = require('./shell-config-defaults-adoption');
 const WORKSPACE_WRITE_DELAY_MS = 500;
 const DEFAULT_CHAT_UI = Object.freeze({
   zoomPercent: CHAT_UI_ZOOM_DEFAULT,
@@ -143,7 +144,10 @@ function normalizeState(value = {}, options = {}) {
   const validWorkspaceSessionIds = normalizeValidWorkspaceSessionIds(
     options.validWorkspaceSessionIds
   );
-  const source = migrateState(value, validWorkspaceSessionIds);
+  const source = migrateState(value, validWorkspaceSessionIds, {
+    ...(typeof options.isFreshProfile === 'boolean' ? { isFreshProfile: options.isFreshProfile } : {}),
+    ...(typeof options.systemUse24Hour === 'boolean' ? { systemUse24Hour: options.systemUse24Hour } : {}),
+  });
   const proactive = source.proactive && typeof source.proactive === 'object' && !Array.isArray(source.proactive)
     ? source.proactive
     : {};
@@ -205,7 +209,8 @@ function normalizeState(value = {}, options = {}) {
       source.offlineIntelligence || source.offline_intelligence
     ),
     localEngines: normalizeLocalEngines(source.localEngines || source.local_engines),
-    storage: normalizeStorage(source.storage), // row 216: additive, no version bump
+    storage: normalizeStorage(source.storage), // row 216/261: modelsFolder + modelsDownloadDir
+    defaultsAdoption: normalizeDefaultsAdoption(source.defaultsAdoption), // row 261: selective adoption preview
     remoteControl: normalizeRemoteControl(source.remoteControl), // row 229: additive, all off, no version bump
     preferredEngineType: normalizePreferredEngineType(
       source.preferredEngineType ?? source.preferred_engine_type,
@@ -285,6 +290,7 @@ function cloneState(state) {
     },
     localEngines: normalizeLocalEngines(state.localEngines),
     storage: normalizeStorage(state.storage),
+    defaultsAdoption: normalizeDefaultsAdoption(state.defaultsAdoption),
     remoteControl: normalizeRemoteControl(state.remoteControl),
     preferredEngineType: normalizePreferredEngineType(state.preferredEngineType),
     lastChatgptModel: normalizeLastChatgptModel(state.lastChatgptModel),
@@ -361,6 +367,7 @@ function serializeState(state) {
     },
     localEngines: normalizeLocalEngines(state.localEngines),
     storage: normalizeStorage(state.storage),
+    defaultsAdoption: normalizeDefaultsAdoption(state.defaultsAdoption),
     remoteControl: normalizeRemoteControl(state.remoteControl),
     preferredEngineType: normalizePreferredEngineType(state.preferredEngineType),
     lastChatgptModel: normalizeLastChatgptModel(state.lastChatgptModel),

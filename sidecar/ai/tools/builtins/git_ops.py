@@ -690,19 +690,16 @@ _COMMIT_ONLY_HEAD_REF_RE = re.compile(r"^HEAD(?:[~^]\d*)*$")
 
 
 def _refuse_raw_git_blob_ref(ref: str, *, cwd: Path, workspace: WorkspaceGuard) -> None:
-    """Refuse ``git_show`` on an anonymous blob SHA/tag that has no path to check (JB-110)."""
+    """Refuse ``git_show`` on an anonymous blob SHA/tag that has no path to check (JB-110/153)."""
     if not git_sensitive_guard_enabled() or ref_has_explicit_path(ref) or _COMMIT_ONLY_HEAD_REF_RE.match(ref):
         return
-    try:
+    obj_type = _run_git(
+        ["cat-file", "-t", "--end-of-options", ref], cwd=cwd, workspace=workspace
+    ).strip()
+    if obj_type == "tag":
         obj_type = _run_git(
-            ["cat-file", "-t", "--end-of-options", ref], cwd=cwd, workspace=workspace
+            ["cat-file", "-t", "--end-of-options", f"{ref}^{{}}"], cwd=cwd, workspace=workspace
         ).strip()
-        if obj_type == "tag":
-            obj_type = _run_git(
-                ["cat-file", "-t", "--end-of-options", f"{ref}^{{}}"], cwd=cwd, workspace=workspace
-            ).strip()
-    except ToolExecutionFailure:
-        return
     if obj_type == "blob":
         raise ToolExecutionFailure(
             code=CMP_TOOL_POLICY_DENIED,

@@ -40,8 +40,9 @@ function normalizeQuotaState(value) {
     || !Array.isArray(value.admissions) || value.admissions.length > 2000) fail();
   integer(value.session_baseline, 0, Number.MAX_SAFE_INTEGER);
   exact(value.policy, ['web_per_turn', 'code_per_turn', 'session_calls', 'cooldown_ms']);
-  for (const [key, max] of Object.entries({ web_per_turn: 500, code_per_turn: 500, session_calls: 100000, cooldown_ms: 604800000 })) {
-    integer(value.policy[key], key === 'cooldown_ms' ? 0 : 1, max);
+  for (const [key, max] of Object.entries({ web_per_turn: 1000, code_per_turn: 500, session_calls: 100000, cooldown_ms: 604800000 })) {
+    const min = key === 'code_per_turn' ? 1 : 0;
+    integer(value.policy[key], min, max);
   }
   const admissions = Array.from(value.admissions, item => {
     exact(item, ['call_id', 'tool_id', 'arguments_sha256', 'web', 'code', 'web_refunded']);
@@ -56,9 +57,9 @@ function normalizeQuotaState(value) {
   if (new Set(admissions.map(item => item.call_id)).size !== admissions.length
     || !Number.isSafeInteger(value.session_baseline + admissions.length)
     || (!value.enabled && (admissions.length || value.session_baseline || cooldowns.entries.length))
-    || admissions.filter(item => item.web && !item.web_refunded).length > value.policy.web_per_turn
-    || admissions.filter(item => item.code).length > value.policy.code_per_turn
-    || (admissions.length && value.session_baseline + admissions.length > value.policy.session_calls)) fail();
+    || (value.policy.web_per_turn > 0 && admissions.filter(item => item.web && !item.web_refunded).length > value.policy.web_per_turn)
+    || (value.policy.code_per_turn > 0 && admissions.filter(item => item.code).length > value.policy.code_per_turn)
+    || (value.policy.session_calls > 0 && admissions.length && value.session_baseline + admissions.length > value.policy.session_calls)) fail();
   return { ...value, policy: { ...value.policy }, admissions, cooldowns };
 }
 

@@ -123,7 +123,7 @@
     fontFamily: '', cursorStyle: 'line', cursorBlinking: 'smooth', cursorSmoothCaretAnimation: true,
     fontLigatures: true, insertSpaces: true, detectIndentation: true, autoSaveMode: 'off', autoSaveDelayMs: 1000,
     bracketPairColorization: true, indentGuides: true, stickyScroll: true, folding: true,
-    scrollBeyondLastLine: false, mouseWheelZoom: true, inlineBlame: true, terminalScrollback: 1000, terminalDefaultProfile: '',
+    scrollBeyondLastLine: false, mouseWheelZoom: true, inlineBlame: true, terminalScrollback: 5000, terminalDefaultProfile: '',
     terminalStartFolder: '', lspProgramCpp: '', lspProgramPython: '', lspProgramTypescript: '', lspProgramRust: '',
     debugAdapterPython: '', debugAdapterLldb: '', debugAdapterGdb: '', devcontainerAgentCommands: false,
   });

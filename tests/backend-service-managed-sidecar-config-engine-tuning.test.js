@@ -135,7 +135,7 @@ test('an out-of-bounds override never reaches raw_config', () => {
 test('with no overrides every emitted key still equals its documented default', () => {
   // The inverse-inertness half: adding persistence must not have changed what a
   // user who never opens the Advanced section receives.
-  const { rawConfig, state } = buildRawConfigFor({});
+  const { rawConfig, state } = buildRawConfigFor({ version: CONFIG_VERSION });
   assert.deepEqual(state.engineTuning, {}, 'a clean config carries no overrides');
   for (const field of EMITTED_FIELDS) {
     if (field.default == null) {
@@ -260,7 +260,7 @@ test('managed-sidecar readers take their bounds and defaults from the schema, no
   // restate them. A just-out-of-range value must do the same, never clamp.
   for (const field of ALL_EMITTED_FIELDS) {
     const expected = field.tier === 'B' ? null : field.default;
-    assert.equal(buildRawConfigFor({ engineTuning: {} }).rawConfig[field.rawKey], expected,
+    assert.equal(buildRawConfigFor({ version: CONFIG_VERSION, engineTuning: {} }).rawConfig[field.rawKey], expected,
       field.key + ': unset must emit ' + expected);
     const { rawConfig } = buildRawConfigFor(seedFor(field, field.max + 1));
     assert.equal(

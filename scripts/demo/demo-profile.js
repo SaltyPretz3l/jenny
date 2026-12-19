@@ -191,8 +191,14 @@ function populateDemoProfile(scene, { base, profile, workspace, recording, now, 
   const shellConfig = normalizeState(readJson(shellConfigPath));
   shellConfig.windowUi = { ...shellConfig.windowUi, appZoomPercent: recording.appZoomPercent };
   shellConfig.toolsWorkspaceRoot = workspace;
-  // The one-time "How Jenny works" disclosure is acknowledged up front; it is
-  // modal and would otherwise cover the first frames (or block the pre-roll).
+  // The one-time "How Jenny works" disclosure and the one-time Docker command
+  // sandbox offer toast are marked done up front so neither covers or blocks
+  // clicks in the demo capture.
+  shellConfig.commandSandbox = {
+    ...shellConfig.commandSandbox,
+    enabled: false,
+    intro: 'done',
+  };
   shellConfig.setup = {
     ...shellConfig.setup,
     acknowledgedVersion: DISCLOSURE_VERSION,
@@ -200,10 +206,22 @@ function populateDemoProfile(scene, { base, profile, workspace, recording, now, 
     steps: { ...shellConfig.setup?.steps, acknowledgement: 'done' },
   };
   if (mockLlmBaseUrl) {
-    shellConfig.provider = 'openai_compatible';
-    shellConfig.openaiCompatibleBaseUrl = mockLlmBaseUrl;
+    let parsedPort = 8033;
+    try { parsedPort = Number(new URL(mockLlmBaseUrl).port) || 8033; } catch (_err) { /* default */ }
+    shellConfig.preferredEngineType = 'openai-compatible';
+    shellConfig.localEngines = {
+      ...shellConfig.localEngines,
+      openaiCompatible: {
+        ...shellConfig.localEngines?.openaiCompatible,
+        port: parsedPort,
+        apiUrl: mockLlmBaseUrl,
+      },
+    };
     if (mockLlmModel) {
-      shellConfig.preferredLocalModel = mockLlmModel;
+      shellConfig.offlineIntelligence = {
+        ...shellConfig.offlineIntelligence,
+        preferredLocalModel: mockLlmModel,
+      };
     }
   }
   writeJson(shellConfigPath, shellConfig);

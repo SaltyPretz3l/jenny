@@ -1,5 +1,38 @@
 # Release Notes
 
+## 1.14.5 - 2026-12-19
+
+Jenny 1.14.5 improves desktop setup, gives General chats a place to work with
+files, and makes long local tasks easier to run and recover. It also includes
+the December reliability and security fixes through JB-216.
+
+### Changelog
+
+- **Desktop setup and defaults.** First run can find existing local models and
+  helps you choose where to store built-in model downloads. Existing profiles
+  keep their effective settings and can review and apply selected new defaults.
+- **Files in General chats.** Use a private scratch workspace for files in a
+  General chat. Save the files to a folder or turn the conversation into a
+  project. Deleting a chat with scratch files prompts before removing them.
+- **Long local tasks.** Raised default work budgets leave room for longer tasks.
+  Explicit limits still apply. Progress, cancellation, and resumable stops are
+  handled more consistently.
+- **Appearance and Team.** Refined contrast and theme previews, added personal
+  Team sprite icons and colors, and aligned Team and Project Chat timelines.
+- **Reliability and security.** Tightened file, Git, shell, and fullscreen
+  guards. Improved tool cancellation, approval handling, queued work,
+  mid-turn control, and read-only SQLite datasets.
+
+### Migration and qualification
+
+- Shell configuration migrates from 63 to 64. Existing profiles retain their
+  effective settings. Canonical sessions remain at 30, memory at 10, Desktop
+  File access rules at 1, and the sidecar `API_VERSION` remains `2026-10-15`.
+- Windows is the supported desktop platform. Linux x64 and Apple Silicon
+  downloads are experimental. Back up your profile and check compatibility
+  before downgrading.
+- Platform builds and 1.14.5 checksums are pending.
+
 ## 1.14.3 - 2026-12-17
 
 Security, Team scoping, runtime reliability, and release-hygiene patch release

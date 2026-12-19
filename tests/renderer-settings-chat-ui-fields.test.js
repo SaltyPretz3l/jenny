@@ -77,7 +77,7 @@ test('streak cap normalizer defaults, clamps, and preserves off', () => {
   assert.equal(support.normalizeAutoApproveStreakCap(undefined), 250);
   assert.equal(support.normalizeAutoApproveStreakCap('nope'), 250);
   assert.equal(support.normalizeAutoApproveStreakCap(0), 0);
-  assert.equal(support.normalizeAutoApproveStreakCap(999), 500);
+  assert.equal(support.normalizeAutoApproveStreakCap(999), 999); assert.equal(support.normalizeAutoApproveStreakCap(20000), 10000);
 });
 
 test('renderer bootstrap, hydration, and settings composition thread the streak cap', () => {
@@ -249,7 +249,7 @@ test('chat UI choices and numbers persist through the chatUi adapter and roll ba
     await change(harness, 'autoApproveStreakCapInput', '75');
     assert.deepEqual(harness.patches.pop(), { autoApproveStreakCap: 75 });
     assert.equal(harness.state.autoApproveStreakCap, 75);
-    for (const invalid of ['999', '75.8', '-1']) {
+    for (const invalid of ['10001', '75.8', '-1']) {
       await change(harness, 'autoApproveStreakCapInput', invalid);
       assert.equal(harness.patches.length, 0, `${invalid} is rejected, never clamped`);
       assert.equal(harness.document.getElementById('autoApproveStreakCapInput').value, '75');

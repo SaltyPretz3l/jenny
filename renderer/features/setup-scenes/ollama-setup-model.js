@@ -342,15 +342,18 @@
     var sources = resolveShared('modelLibrarySources', '../../shell/model-library/model-library-sources');
     var mergeLib = resolveShared('modelLibraryMerge', '../../shell/model-library/model-library-merge');
     var loadFailure = resolveShared('jennyModelLoadFailure', '../../shared/model-load-failure');
+    var ranking = resolveShared('rendererFirstRunModelRanking', './first-run-model-ranking');
     if (!sources || !mergeLib) throw new Error('Ollama setup model catalog requires the model library sources.');
     var disposed = false;
     var source = null;
     var pullController = null;
     var unsubscribeBackend = null;
+    var retryTimer = null;
+    var RETRY_DELAYS_MS = [750, 1500, 2500, 3500];
     var lastRuntimeReady = false;
     var readyDuringLoad = false;
-    var lib = { token: 0, loading: false, loaded: false, merged: null, requested: false, preferTag: '' };
-    var picked = { model: '', download: '', others: false };
+    var lib = { token: 0, loading: false, loaded: false, failed: false, retries: 0, merged: null, requested: false, preferTag: '' };
+    var picked = { model: '', download: '', others: false, userSelectedModel: false, userSelectedDownload: false };
 
     function notify() {
       if (!disposed) onChange();
@@ -361,10 +364,21 @@
     }
 
     function installed() {
-      return cards().filter(function (card) {
+      var list = cards().filter(function (card) {
         return card.installed === true && card.engineVisible === true && card.available !== false
           && (card.engineType === '' || card.engineType === 'ollama');
       });
+      if (ranking && typeof ranking.rankInstalledModels === 'function') {
+        var ranked = ranking.rankInstalledModels(list, hardware().budgetMb);
+        var usable = ranked.filter(function (card) { return card._chatUsable; });
+        return usable.length ? usable : ranked;
+      }
+      return list;
+    }
+
+    function topScore() {
+      var list = installed();
+      return list.length && Number.isFinite(list[0]._rankScore) ? list[0]._rankScore : 0;
     }
 
     function downloadable() {
@@ -386,28 +400,66 @@
     function sync() {
       var have = installed();
       var wanted = have.filter(function (card) { return card.tag === lib.preferTag; })[0];
-      if (wanted) picked.model = wanted.tag;
+      if (wanted) {
+        picked.model = wanted.tag;
+        picked.userSelectedModel = true;
+      }
       lib.preferTag = '';
       if (!have.some(function (card) { return card.tag === picked.model; })) {
-        var best = have.filter(function (card) { return card.recommended === true; })[0] || have[0];
+        picked.userSelectedModel = false;
+        var best = have.filter(function (card) { return card._firstRunRecommended === true || card.recommended === true; })[0] || have[0];
         picked.model = best ? best.tag : '';
+      } else if (!picked.userSelectedModel) {
+        var rankedBest = have.filter(function (card) { return card._firstRunRecommended === true || card.recommended === true; })[0] || have[0];
+        if (rankedBest) picked.model = rankedBest.tag;
       }
       if (!downloadable().some(function (card) { return card.tag === picked.download; })) {
+        picked.userSelectedDownload = false;
         var first = suggestion();
         picked.download = first ? first.tag : '';
       }
     }
 
+    function clearRetryTimer() {
+      if (retryTimer !== null && windowRef && typeof windowRef.clearTimeout === 'function') {
+        windowRef.clearTimeout(retryTimer);
+      }
+      retryTimer = null;
+    }
+
+    function scheduleRetryOrFail(token) {
+      if (disposed || token !== lib.token) return;
+      if (lib.retries < RETRY_DELAYS_MS.length && isRunning() && windowRef && typeof windowRef.setTimeout === 'function') {
+        var delay = RETRY_DELAYS_MS[lib.retries];
+        lib.retries += 1;
+        clearRetryTimer();
+        retryTimer = windowRef.setTimeout(function retryLoad() {
+          retryTimer = null;
+          if (!disposed && !lib.loaded && isRunning()) void load();
+        }, delay);
+        return;
+      }
+      lib.failed = true;
+      notify();
+    }
+
     function load() {
+      clearRetryTimer();
       var token = ++lib.token;
       lib.loading = true;
+      lib.failed = false;
       readyDuringLoad = false;
       if (!source) source = sources.createModelLibrarySource({ windowRef: windowRef, appendClientLog: appendClientLog });
       return source.load({ force: true }).then(function (result) {
         if (disposed || token !== lib.token) return null;
         lib.loading = false;
-        // Read before the engine attached: no verdict yet; the backend status event reloads it.
-        if (result.backendPending) return readyDuringLoad ? load() : null;
+        // Read before the engine attached or while Ollama was warming up: retry with bounded backoff
+        // instead of hanging forever when backend.status already transitioned to ready.
+        if (result.backendPending) {
+          if (readyDuringLoad) return load();
+          scheduleRetryOrFail(token);
+          return null;
+        }
         lib.merged = mergeLib.mergeModelLibrary({
           installed: result.installed,
           ollamaTags: result.ollamaTags,
@@ -420,6 +472,8 @@
           preferredLocalModel: shellState.offline && shellState.offline.preferredLocalModel || '',
         });
         lib.loaded = true;
+        lib.failed = false;
+        lib.retries = 0;
         sync();
         notify();
         return result;
@@ -427,6 +481,7 @@
         if (disposed || token !== lib.token) return null;
         lib.loading = false;
         appendClientLog('WARN', 'setup.first_run_ollama_library_failed', {});
+        scheduleRetryOrFail(token);
         return null;
       });
     }
@@ -443,7 +498,16 @@
     }
 
     function pulls() {
-      return pullController ? pullController.getPulls() : {};
+      var controllerPulls = pullController ? pullController.getPulls() : {};
+      var sharedPulls = shellState && shellState.modelPulls && typeof shellState.modelPulls === 'object' ? shellState.modelPulls : {};
+      if (Object.keys(controllerPulls).length || !Object.keys(sharedPulls).length) return controllerPulls;
+      if (!pullController && !disposed) {
+        pullController = sources.createPullController({
+          state: shellState, windowRef: windowRef, setupService: d.setupService,
+          onChange: onPullChange, appendClientLog: appendClientLog,
+        });
+      }
+      return sharedPulls;
     }
 
     // The running download, else a failed one.
@@ -489,13 +553,23 @@
       activePull: activePull,
       sync: sync,
       loaded: function isLoaded() { return lib.loaded; },
+      failed: function isFailed() { return lib.failed; },
+      topScore: topScore,
       // One read per Ollama check: the row asks when the check says "running"; a new check forgets it.
       requestOnce: function requestOnce() {
         if (lib.requested) return;
         lib.requested = true;
+        lib.retries = 0;
+        lib.failed = false;
         void load();
       },
-      forget: function forget() { lib.requested = false; },
+      forget: function forget() {
+        clearRetryTimer();
+        lib.requested = false;
+        lib.loaded = false;
+        lib.failed = false;
+        lib.retries = 0;
+      },
       watchBackend: function watchBackend() {
         var backend = windowRef && windowRef.jennyShell && windowRef.jennyShell.backend;
         if (backend && typeof backend.onStatus === 'function') unsubscribeBackend = backend.onStatus(onBackendStatus);
@@ -508,6 +582,7 @@
       dispose: function dispose() {
         if (disposed) return;
         disposed = true;
+        clearRetryTimer();
         lib.token += 1;
         if (typeof unsubscribeBackend === 'function') unsubscribeBackend();
         unsubscribeBackend = null;

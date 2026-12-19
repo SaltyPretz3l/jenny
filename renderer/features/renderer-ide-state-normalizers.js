@@ -48,7 +48,7 @@
   const TERMINAL_PROFILE_ID_RE = /^[a-z0-9-]{1,32}$/;
   // D1: 25,000 lines (about 1.5 MB per 1,000 lines per terminal); a larger stored value clamps on load.
   const TERMINAL_SCROLLBACK_MIN = 500;
-  const TERMINAL_SCROLLBACK_DEFAULT = 1000;
+  const TERMINAL_SCROLLBACK_DEFAULT = 5000;
   const TERMINAL_SCROLLBACK_MAX = 25000;
   // '' = Downloads; mirrors cleanTerminalStartFolder (services/terminal-start-folder.js).
   const TERMINAL_START_FOLDER_MAX_CHARS = 512;

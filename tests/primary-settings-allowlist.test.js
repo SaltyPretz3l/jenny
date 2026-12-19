@@ -126,7 +126,7 @@ test('read returns the stored defaults for every key', async () => {
   const expected = {
     time_format_24h: false, ui_language: 'en', default_run_mode: 'ask', transcript_view_default: 'thinking',
     app_zoom_percent: 110, palette: 'midnight', typography: 'system', font_scale: 'normal', chat_width: 'comfortable',
-    notifications_enabled: true, notifications_sound: true, notifications_only_when_unfocused: true,
+    notifications_enabled: true, notifications_sound: false, notifications_only_when_unfocused: true,
     notifications_category_replies: true, notifications_category_failures: true, notifications_category_permissions: true,
     notifications_category_questions: true, notifications_category_reminders: true,
     memory_take_notes: true, memory_ask_before_saving: false, memory_pause_saving: false, memory_use_in_chats: true,

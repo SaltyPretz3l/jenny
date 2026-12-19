@@ -105,6 +105,29 @@ def cancel_all() -> int:
         return len(entries)
 
 
+def is_pre_cancelled(request_id: object) -> bool:
+    """True when a cancellation for *request_id* arrived before dispatch started."""
+    if request_id is None:
+        return False
+    with _lock:
+        return any(
+            _ids_match(cancelled_id, request_id)
+            for cancelled_id in _pre_cancelled_request_ids
+        )
+
+
+def consume_pre_cancelled(request_id: object) -> bool:
+    """Pop and return True when *request_id* was cancelled before dispatch (JB-185)."""
+    if request_id is None:
+        return False
+    with _lock:
+        for index, cancelled_id in enumerate(_pre_cancelled_request_ids):
+            if _ids_match(cancelled_id, request_id):
+                del _pre_cancelled_request_ids[index]
+                return True
+        return False
+
+
 def cancel_request(request_id: object) -> bool:
     """Abort the matching in-flight call; remember an early cancellation.
 

@@ -183,7 +183,7 @@ test('prepareAttachmentEntries rejects bytes beyond the cap when stat is stale',
 
   assert.equal(payload.accepted.length, 0);
   assert.equal(payload.rejected.length, 1);
-  assert.equal(payload.rejected[0].reason, 'File exceeds the 1 MB attachment limit.');
+  assert.equal(payload.rejected[0].reason, 'File exceeds the 5 MB attachment limit.');
   assert.equal(payload.rejected[0].sizeBytes, MAX_FILE_SIZE_BYTES + 1);
   assert.equal(readOffset, MAX_FILE_SIZE_BYTES + 1);
 });
@@ -246,8 +246,9 @@ test('attachment truncation markers stay inside per-file and total character lim
   });
 
   assert.equal(prepared.accepted[0].text.length, MAX_FILE_CHARS);
-  assert.equal(budgeted.accepted[0].text.length, 5);
-  assert.equal(budgeted.usedChars, 5);
+  assert.equal(budgeted.accepted.length, 0);
+  assert.equal(budgeted.skipped[0].deliveredChars, 0);
+  assert.equal(budgeted.usedChars, 0);
   assert.equal(budgeted.remainingChars, 0);
 });
 
@@ -257,7 +258,7 @@ test('budgetAttachmentEntries preserves order and skips later files after the to
     { id: 'a', kind: 'text', displayName: 'a.txt', text: 'a'.repeat(20_000) },
     { id: 'b', kind: 'text', displayName: 'b.txt', text: 'b'.repeat(25_000) },
     { id: 'c', displayName: 'c.txt', text: 'c'.repeat(10_000) },
-  ]);
+  ], { totalCharLimit: 40_000 });
 
   assert.equal(payload.accepted.length, 3);
   assert.equal(payload.accepted[0].id, 'img');
@@ -265,6 +266,35 @@ test('budgetAttachmentEntries preserves order and skips later files after the to
   assert.equal(payload.accepted[2].budgetTruncated, true);
   assert.equal(payload.skipped.length, 1);
   assert.equal(payload.skipped[0].id, 'c');
+});
+
+test('budgetAttachmentEntries budgets by available model context tokens and reports exact delivery ranges', () => {
+  const multibyte = 'こんにちは世界\n'.repeat(200);
+  const payload = budgetAttachmentEntries([
+    { id: 'f1', kind: 'text', displayName: 'notes.md', text: multibyte, truncatedFromChars: multibyte.length },
+    { id: 'f2', kind: 'text', displayName: 'extra.md', text: 'x'.repeat(2_000), truncatedFromChars: 2_000 },
+  ], {
+    contextWindowTokens: 4_096,
+    instructionsTokens: 800,
+    historyTokens: 1_000,
+    toolsTokens: 150,
+    replyReserveTokens: 2_048,
+  });
+
+  // Available tokens = 4096 - 800 - 1000 - 150 - 2048 = 98 tokens -> floor(98 * 3.5) = 343 chars
+  assert.equal(payload.deliverySummary.availableTokens, 98);
+  assert.equal(payload.deliverySummary.effectiveCharBudget, 343);
+  assert.equal(payload.accepted.length, 1);
+  assert.equal(payload.accepted[0].text, multibyte.slice(0, payload.accepted[0].deliveredChars) + '\n...[truncated]');
+  assert.ok(payload.accepted[0].deliveredChars <= 343);
+  assert.equal(payload.accepted[0].deliveredRange.startChar, 0);
+  assert.equal(payload.accepted[0].deliveredRange.endChar, payload.accepted[0].deliveredChars);
+  assert.equal(payload.accepted[0].hasRemaining, true);
+  assert.equal(payload.accepted[0].omittedChars, multibyte.length - payload.accepted[0].deliveredChars);
+  assert.equal(payload.skipped.length, 1);
+  assert.equal(payload.skipped[0].id, 'f2');
+  assert.equal(payload.skipped[0].hasRemaining, true);
+  assert.match(payload.skipped[0].skippedReason, /context window/i);
 });
 
 test('budgetAttachmentEntries marks empty attachment bodies as skipped', () => {
@@ -524,17 +554,21 @@ test('JB-095: auth.json, Cookies, and Chromium-family browser profiles are rejec
   }
 });
 
-test('JB-123: in-project locales/en/auth.json is attachable while external and dotdir auth.json remain refused', () => {
+test('JB-123/JB-142: in-project locales/en/auth.json is attachable while root Composer, external, and dotdir auth.json remain refused', () => {
   const tempDir = createTrackedTempDir('jenny-attachment-jb123-');
   const projectAuth = path.join(tempDir, 'locales', 'en', 'auth.json');
   fs.mkdirSync(path.dirname(projectAuth), { recursive: true });
   fs.writeFileSync(projectAuth, '{"login":"Sign in"}', 'utf8');
+  const rootAuth = path.join(tempDir, 'auth.json');
+  fs.writeFileSync(rootAuth, '{"github-oauth":{"github.com":"tok"}}', 'utf8');
   const dotdirAuth = path.join(tempDir, '.codex', 'auth.json');
   fs.mkdirSync(path.dirname(dotdirAuth), { recursive: true });
   fs.writeFileSync(dotdirAuth, '{"token":"secret"}', 'utf8');
-  const payload = prepareAttachmentEntries([projectAuth, dotdirAuth], { cwd: tempDir });
+  const payload = prepareAttachmentEntries([projectAuth, rootAuth, dotdirAuth], { cwd: tempDir });
   assert.equal(payload.accepted.length, 1);
   assert.equal(payload.accepted[0].displayName, 'auth.json');
-  assert.equal(payload.rejected.length, 1);
-  assert.match(payload.rejected[0].reason, /Sensitive credential/);
+  assert.equal(payload.rejected.length, 2);
+  for (const item of payload.rejected) {
+    assert.match(item.reason, /Sensitive credential/);
+  }
 });

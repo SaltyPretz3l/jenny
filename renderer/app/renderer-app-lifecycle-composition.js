@@ -85,6 +85,7 @@
     loadAppearancePreferences, adjustChatZoomPercent, applyChatZoomPercent, resetChatZoomPercent, appendClientLog,
     getRendererElapsedMs, runDeferredVisualStartup,
     pushIncomingLog, resetLogsViewState, setActiveView, applyAppearancePreferences,
+    previewAppearancePalette, clearAppearancePalettePreview,
     isDefaultAppearancePreferences, buildSelectOptionMarkup, attachGlobalErrorBoundary, detachGlobalErrorBoundary,
   } = lifecycleController || {};
   // Boot preferences: chat-timeline rollout prefs, persisted chatUi/windowUi state, first feature flags.
@@ -488,7 +489,7 @@
       lifecycleController, escapeHtml, getActiveSession, getRuntimePreferencesFromSession, getCurrentRuntimePreferences,
       patchSessionSummary, buildModelOptionMarkup, adjustChatZoomPercent, applyChatZoomPercent, resetChatZoomPercent,
       appendClientLog, getRendererElapsedMs, pushIncomingLog, resetLogsViewState, setActiveView,
-      applyAppearancePreferences, isDefaultAppearancePreferences, buildSelectOptionMarkup,
+      applyAppearancePreferences, previewAppearancePalette, clearAppearancePalettePreview, isDefaultAppearancePreferences, buildSelectOptionMarkup,
       getChatTimelineRowModelEnabled, recordChatTimelineRolloutSignal, refreshDefaultChatTimelineBatch4Preference, rollbackChatTimelineRowModel,
       refreshFeatureState,
       refreshWorkspaceRootState, refreshPhasePercentiles, resetPhasePercentiles, hydrateCachedLazyShellState, queueStartupLazyHydration, handleWorkspaceRootChoose, clearWorkspaceRoot, getProjectSwitcher,

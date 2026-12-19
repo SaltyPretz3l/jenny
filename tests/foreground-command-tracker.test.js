@@ -107,12 +107,13 @@ test('foreground command promotes after threshold, exposes live output, stops vi
   assert.equal(bgTracker.readOutput(job.jobId).ok, false);
 });
 
-test('JB-120: foreground stop reverts from killing back to running if the cancel is dropped/timed out', (t) => {
+test('JB-120/JB-148: foreground stop stays killing after grace timeout while allowing a retry', (t) => {
   const timers = [];
   const changes = [];
+  let cancelCount = 0;
   const fgTracker = createForegroundCommandTracker({
     onChange: (sessions) => changes.push(sessions),
-    cancelToolCall: () => true,
+    cancelToolCall: () => { cancelCount += 1; return true; },
     setTimeoutImpl: (cb, ms) => {
       const handle = { cb, ms, cleared: false };
       timers.push(handle);
@@ -133,12 +134,19 @@ test('JB-120: foreground stop reverts from killing back to running if the cancel
   });
   const res = fgTracker.stopCommand(`${FOREGROUND_JOB_PREFIX}call_stuck`);
   assert.equal(res.ok, true);
+  assert.equal(cancelCount, 1);
   assert.equal(fgTracker.listPromoted('sess_1')[0].state, 'killing');
   const graceTimer = timers.find((h) => h.ms === 5000 && !h.cleared);
   assert.ok(graceTimer, 'grace recovery timer should be armed');
+  assert.equal(fgTracker.listPromoted('sess_1')[0].stopRetryable, false);
   graceTimer.cb();
-  assert.equal(fgTracker.listPromoted('sess_1')[0].state, 'running');
-  assert.equal(fgTracker.listPromoted('sess_1')[0].stopRequested, false);
+  assert.equal(fgTracker.listPromoted('sess_1')[0].stopRetryable, true);
+  assert.equal(fgTracker.listPromoted('sess_1')[0].state, 'killing');
+  assert.equal(fgTracker.listPromoted('sess_1')[0].stopRequested, true);
+  const retry = fgTracker.stopCommand(`${FOREGROUND_JOB_PREFIX}call_stuck`);
+  assert.equal(retry.ok, true);
+  assert.equal(retry.reason, '');
+  assert.equal(cancelCount, 2);
 });
 
 test('foreground command tracker clears on stream end and honors kill switch', (t) => {

@@ -215,19 +215,26 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Row 240 F4 (D1 A): unified centered Team column following Appearance > Chat width (--chat-measure-cap).
- * Avatar (30px) + gap (12px) adds 42px so the prose block matches Local Chat's --chat-measure-cap while trays & composer align. */
+/* Unified centered Team column matching Jenny personal (chat-panes.css): text and composer share
+ * --chat-measure-cap / --composer-measure-cap while avatars hang outside in the left rail gutter. */
 .team-main--chat {
-  --team-col-max: calc(var(--chat-measure-cap) + 42px);
-  /* The composer and the trays around it follow Local Chat's composer cap: the same column in Narrow and
-     Standard, never wider than Standard's in Wide (foundation.css --composer-measure-cap). */
-  --team-composer-col-max: calc(var(--composer-measure-cap) + 42px);
+  --team-rail: 42px;
+  --team-rail-gutter: calc(var(--team-rail) + 18px);
+  --team-msg-px: 8px;
+  --team-col-max: var(--chat-measure-cap);
+  --team-composer-col-max: var(--composer-measure-cap);
 }
 
-.team-main--chat .team-scroll > :is(.team-day, .team-new, .team-msg, .team-conv-note, .team-pruned, .team-chan-event, .team-timeline-error) {
-  box-sizing: border-box;
-  inline-size: min(var(--team-col-max), 100%);
-  margin-inline: auto;
+:root[data-team-density="compact"] .team-main--chat {
+  --team-rail: 72px;
+  --team-rail-gutter: calc(var(--team-rail) + 12px);
+}
+
+.team-main--chat .team-timeline,
+.team-main--chat > .team-composer-root,
+.team-conv--channel:not([data-board="true"]) .team-conv__stage,
+.team-conv--channel:not([data-board="true"]) .team-conv__box {
+  container: teamstage / inline-size;
 }
 
 /* Row 240 F3 (D2 A): crisp ink and calm line spacing in channels & DMs; Project Chats upgrade to --font-size-prose. */
@@ -499,12 +506,12 @@
 
 .team-main--chat .team-composer-root {
   align-items: center;
-  padding-inline: 18px;
+  padding-inline: 0;
 }
 
-.team-main--chat .team-composer-root > :is(.team-typing, .team-composer__scope, .team-composer) {
+.team-main--chat .team-composer-root > :is(.team-typing, [data-team-box="above"], .team-composer__scope, .team-composer) {
   box-sizing: border-box;
-  inline-size: min(var(--team-composer-col-max), 100%);
+  inline-size: min(var(--team-composer-col-max), calc(100% - 2 * var(--team-rail-gutter)));
   margin-inline: auto;
 }
 

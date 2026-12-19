@@ -100,6 +100,7 @@ function createForegroundCommandTracker({
       endedAtMs: 0,
       outputTruncated: entry.outputTruncated === true,
       stopRequested: entry.stopRequested === true,
+      stopRetryable: entry.stopRetryable === true,
       progress: null,
       serving: null,
     };
@@ -230,11 +231,12 @@ function createForegroundCommandTracker({
     if (!entry) {
       return { ok: false, reason: 'unknown_job' };
     }
-    if (entry.state === 'killing') {
+    if (entry.state === 'killing' && !entry.stopRetryable) {
       return { ok: true, reason: 'already_stopping' };
     }
     entry.state = 'killing';
     entry.stopRequested = true;
+    entry.stopRetryable = false;
     if (entry.promoted && !disposed) {
       onChange([entry.sessionId]);
     }
@@ -254,20 +256,21 @@ function createForegroundCommandTracker({
     if (!sent && active.has(callId)) {
       entry.state = 'running';
       entry.stopRequested = false;
+      entry.stopRetryable = false;
       if (entry.promoted && !disposed) {
         onChange([entry.sessionId]);
       }
       return { ok: false, reason: 'cancel_failed' };
     }
-    // If the sidecar silently drops the cancel or the child ignores it, revert from
-    // 'killing' back to 'running' after stopGraceMs so the row never stays stuck (JB-120).
+    // If the sidecar silently drops the cancel or the child ignores it, allow retrying
+    // Stop after stopGraceMs while keeping state as 'killing' (JB-120/JB-148).
     if (stopGraceMs > 0 && active.has(callId)) {
       if (entry.stopTimer) clearTimeoutImpl(entry.stopTimer);
       entry.stopTimer = setTimeoutImpl(() => {
         entry.stopTimer = null;
         if (disposed || !active.has(callId) || entry.state !== 'killing') return;
-        entry.state = 'running';
-        entry.stopRequested = false;
+        entry.stopRetryable = true;
+        if (entry.promoted) onChange([entry.sessionId]);
         log('WARN', 'foreground_command.stop_timed_out', {
           toolCallId: entry.toolCallId,
           sessionId: entry.sessionId,

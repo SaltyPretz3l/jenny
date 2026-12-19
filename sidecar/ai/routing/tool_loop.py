@@ -43,6 +43,7 @@ from sidecar.ai.routing import (  # noqa: F401
     mutation_change_set_lifecycle,
     pending_todos,
     plan_presentation,
+    progress_recovery,
     promise_nudge,
     propose_presentation,
     thinking_checkpoint,

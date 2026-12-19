@@ -28,16 +28,24 @@ import glob
 import os
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from sidecar.ai.tools.builtins.shell_command_split import split_compound_command
 from sidecar.ai.tools.builtins.shell_read_extras import cd_operand
-from sidecar.ai.tools.builtins.shell_security import ClassificationResult, CommandVerdict
+from sidecar.ai.tools.builtins.shell_security import (
+    ClassificationResult,
+    CommandVerdict,
+    skip_git_global_options,
+)
 from sidecar.ai.tools.builtins.shell_security_tokens import (
     _path_basename,
     _split_powershell_commands,
     _strip_surrounding_quotes,
     is_null_device,
 )
+
+if TYPE_CHECKING:
+    from sidecar.ai.tools.builtins.shell_path_sensitive import SearchDirPolicy
 
 _URL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 # The variable syntax the running shell expands: cmd.exe (run_command on Windows)
@@ -335,15 +343,9 @@ def _sensitive_value(
     return False
 
 
-def _dir_contains_sensitive(
-    directory: Path, bound: str, *, include_hidden: bool, respect_ignores: bool = True
-) -> bool:
+def _dir_contains_sensitive(directory: Path, bound: str, policy: SearchDirPolicy) -> bool:
     return _sensitive_mod().dir_contains_sensitive(
-        directory,
-        bound,
-        include_hidden=include_hidden,
-        respect_ignores=respect_ignores,
-        guards=(_inside, _is_resolved_sensitive),
+        directory, bound, policy=policy, guards=(_inside, _is_resolved_sensitive),
     )
 
 
@@ -364,16 +366,13 @@ def _search_operands(
     return operands
 
 
-def _glob_hits_sensitive_dir(
-    candidate: Path, bound: str, *, include_hidden: bool, respect_ignores: bool
-) -> bool:
+def _glob_hits_sensitive_dir(candidate: Path, bound: str, policy: SearchDirPolicy) -> bool:
+    include_hidden = policy.include_hidden
     for index, match in enumerate(glob.iglob(os.fspath(candidate), include_hidden=include_hidden)):
         if index >= _MAX_GLOB_SENSITIVE_MATCHES:
             return True
         match_path = Path(match)
-        if match_path.is_dir() and _dir_contains_sensitive(
-            match_path, bound, include_hidden=include_hidden, respect_ignores=respect_ignores
-        ):
+        if match_path.is_dir() and _dir_contains_sensitive(match_path, bound, policy):
             return True
     return False
 
@@ -392,9 +391,23 @@ def _find_sensitive_search_dir(
     mod = _sensitive_mod()
     tool = _path_basename(_strip_surrounding_quotes(argv[0])).lower().removesuffix(".exe")
     if tool not in mod.DIR_SEARCH_TOOLS:
+        if tool == "git":
+            resolved = skip_git_global_options(argv)
+            if resolved and resolved[0] == "show":
+                sub_args = argv[resolved[1] + 1 :]
+                unquoted_sub = [_strip_surrounding_quotes(tok) for tok in sub_args]
+                if "--" in unquoted_sub:
+                    post = sub_args[unquoted_sub.index("--") + 1 :]
+                    for token in post:
+                        for piece in _pieces(token, cmd=windows and not powershell):
+                            unquoted = mod.unquote_shell_value(
+                                piece, cmd=windows and not powershell, powershell=powershell
+                            )
+                            if any((base / unquoted).is_dir() for base in bases):
+                                return unquoted
         return None
     cmd = windows and not powershell
-    recursive, include_hidden, respect_ignores = mod.search_dir_policy(tool, argv[1:])
+    policy = mod.search_dir_policy(tool, argv[1:])
     operands = _search_operands(argv, tool=tool, cmd=cmd, powershell=powershell, windows=windows)
     matched_existing_path = False
     for operand in operands:
@@ -403,31 +416,19 @@ def _find_sensitive_search_dir(
             candidate = base / operand
             if candidate.is_dir():
                 matched_existing_path = True
-                if _dir_contains_sensitive(
-                    candidate, bound, include_hidden=include_hidden, respect_ignores=respect_ignores
-                ):
+                if _dir_contains_sensitive(candidate, bound, policy):
                     return operand
             elif candidate.exists():
                 matched_existing_path = True
-            elif recursive and is_glob:
+            elif policy.recursive and is_glob:
                 matched_existing_path = True
-                if _glob_hits_sensitive_dir(
-                    candidate, bound, include_hidden=include_hidden, respect_ignores=respect_ignores
-                ) or (
+                if _glob_hits_sensitive_dir(candidate, bound, policy) or (
                     tool == "findstr"
-                    and _dir_contains_sensitive(
-                        candidate.parent,
-                        bound,
-                        include_hidden=include_hidden,
-                        respect_ignores=respect_ignores,
-                    )
+                    and _dir_contains_sensitive(candidate.parent, bound, policy)
                 ):
                     return operand
-    if recursive and not matched_existing_path and any(
-        _dir_contains_sensitive(
-            base, bound, include_hidden=include_hidden, respect_ignores=respect_ignores
-        )
-        for base in bases
+    if policy.recursive and not matched_existing_path and any(
+        _dir_contains_sensitive(base, bound, policy) for base in bases
     ):
         return "."
     return None

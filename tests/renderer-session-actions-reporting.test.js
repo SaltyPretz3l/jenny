@@ -141,14 +141,14 @@ test('store.setReporting sends the closed request, answers the bridge envelope a
 
 // The hard delete commits after the 6-second undo window; its main-process
 // result says what was freed and whether some files stayed behind.
-function deleteHarness(t, hardResult, { formatBytes, openYourData } = {}) {
+function deleteHarness(t, hardResult, { formatBytes, openYourData, projects } = {}) {
   const dom = new JSDOM('<body></body>');
   const toasts = [];
   let scheduled = null;
-  const state = { sessions: [{ id: 's1', title: 'Doomed', updated_at: 'u', message_count: 1 }], ui: {} };
+  const state = { sessions: [{ id: 's1', title: 'Doomed', project_id: 'project_general', updated_at: 'u', message_count: 1 }], ui: {} };
   const controller = createSessionActionsController({
     state,
-    windowRef: { document: dom.window.document, CSS: dom.window.CSS, dataLifecycleUtils: formatBytes ? { formatBytes } : undefined },
+    windowRef: { document: dom.window.document, CSS: dom.window.CSS, jennyShell: { projects }, dataLifecycleUtils: formatBytes ? { formatBytes } : undefined },
     constants: { TOAST_SOURCE: { sessionAction: 'session-action' }, SESSION_DELETE_UNDO_MS: 6000 },
     inventory: { contextMenu: { show() {}, hide() {} } },
     modules: { destructiveUndoUtils: { createDestructiveUndoScheduler: () => ({ list: () => [], schedule: (_ids, options) => { scheduled = options; return true; } }) } },
@@ -159,7 +159,7 @@ function deleteHarness(t, hardResult, { formatBytes, openYourData } = {}) {
     },
   });
   t.after(() => dom.window.close());
-  return { toasts, commit: async () => { controller.requestDeleteSession('s1'); await scheduled.commit(); }, getScheduled: () => scheduled };
+  return { toasts, controller, commit: async () => { controller.requestDeleteSession('s1'); await scheduled.commit(); }, getScheduled: () => scheduled };
 }
 
 test('a committed delete that freed space says how much', async (t) => {
@@ -200,4 +200,17 @@ test('without the data-lifecycle formatter the size falls back to bytes', async 
   const h = deleteHarness(t, { id: 's1', deleted: true, cleanup_status: 'complete', freed: { files: 1, bytes: 512 } });
   await h.commit();
   assert.deepEqual(h.toasts.map((toast) => toast.message), ['Chat deleted. Freed 512 B.']);
+});
+
+test('General deletion offers Save files and keeps the chat when export fails', async (t) => {
+  const projects = {
+    listGeneralScratch: async () => ({ ok: true, files: [{ relPath: 'notes.md' }] }),
+    exportGeneralScratch: async () => ({ ok: false, reason: 'destination_not_empty' }),
+  };
+  const h = deleteHarness(t, {}, { projects });
+  h.controller.requestDeleteSession('s1');
+  await flush();
+  await h.toasts[0].options.actions.find((action) => action.id === 'scratch-export').onClick();
+  assert.equal(h.getScheduled(), null);
+  assert.equal(h.toasts.at(-1).options.tone, 'warning');
 });

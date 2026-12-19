@@ -40,6 +40,15 @@ test('notifyEngineActivity writes a fire-and-forget engine.activity notification
   assert.equal(body.id, undefined, 'a notification must carry no id (no response expected)');
   assert.deepEqual(body.params, {});
 
+  // JB-147: forwarding requestId carries request_id in params for per-request watchdog stamps.
+  writes.length = 0;
+  client.notifyEngineActivity({ requestId: 'req_42' });
+  assert.equal(writes.length, 1);
+  const payloadWithId = Buffer.concat(writes).toString('utf8');
+  const bodyWithId = JSON.parse(payloadWithId.slice(payloadWithId.indexOf('\r\n\r\n') + 4));
+  assert.equal(bodyWithId.method, 'engine.activity');
+  assert.deepEqual(bodyWithId.params, { request_id: 'req_42' });
+
   // Detached client: silent no-op, never a throw (heartbeats are best-effort).
   client.detachProcess();
   client.notifyEngineActivity();

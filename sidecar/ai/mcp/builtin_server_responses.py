@@ -213,3 +213,13 @@ def success_response(
     if trusted_attachments:
         result_payload["trusted_attachments"] = [dict(item) for item in trusted_attachments]
     return _result_response(message_id, result_payload)
+
+
+def queued_cancelled_response(item: dict[str, Any], *, code: str) -> dict[str, Any]:
+    """Reply immediately when a queued workspace mutation is cancelled before dispatch (JB-185)."""
+    return _error_response(
+        item.get("id"),
+        code,
+        "Tool call was cancelled while waiting for another workspace edit to finish.",
+        metadata={"completion_status": "not_started"},
+    )

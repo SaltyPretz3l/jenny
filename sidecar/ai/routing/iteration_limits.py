@@ -15,15 +15,23 @@ from __future__ import annotations
 import math
 import statistics
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sidecar.ai.config_models import is_cloud_engine_type
-from sidecar.ai.engines.response_format import ResponseFormat
 from sidecar.ai.feature_flags import is_resource_discipline_enabled
 from sidecar.ai.host_policy import HOST_EXECUTION_POLICY_VERSION
 from sidecar.ai.routing import subagent_finalization as _subagent_finalization
+from sidecar.ai.routing.loop_cap_scaler import (
+    MAX_SCALE_FACTOR as _SCALER_MAX_FACTOR,
+    SLOW_STEP_SECONDS as _SCALER_SLOW_STEP_SECONDS,
+    LoopCapScaler,
+    scaled_cap,
+)
 from sidecar.runtime.chat_models import TerminalChatStateError
 from sidecar.runtime.turn_state import TERMINAL_SUBCODE_TIMEOUT_TOOL, TURN_STATE_TIMEOUT
+
+if TYPE_CHECKING:
+    from sidecar.ai.engines.response_format import ResponseFormat
 
 AGENT_SURFACE_MAIN = "main"
 AGENT_SURFACE_SUB_AGENT = "sub_agent"
@@ -73,9 +81,11 @@ BROWSER_USE_TURN_STEPS = 30  # maxStepsPerTurn in services/browser-use/browser-u
 COMPUTER_USE_TOOL_ID = "computer"
 COMPUTER_USE_TURN_HEADROOM_STEPS = 60
 COMPUTER_USE_TURN_STEPS = COMPUTER_USE_TURN_HEADROOM_STEPS  # compatibility alias
-# 1000 tools-per-turn max + BROWSER_USE_TURN_STEPS + COMPUTER_USE_TURN_HEADROOM_STEPS;
-# continuation_checkpoint refuses a larger limit.
-_MAX_CHECKPOINTED_TOOL_CALLS = 1090
+# 100_000 tools-per-turn segment ceiling + BROWSER_USE_TURN_STEPS + COMPUTER_USE_TURN_HEADROOM_STEPS;
+# continuation_checkpoint enforces the matching ceiling.
+UNLIMITED_LOCAL_SEGMENT_TOOLS = 100_000
+UNLIMITED_LOCAL_SEGMENT_ITERATIONS = 100_000
+_MAX_CHECKPOINTED_TOOL_CALLS = 100_090
 
 LOOP_PROFILE_CLOUD = "cloud"
 LOOP_PROFILE_LOCAL = "local"
@@ -91,8 +101,8 @@ _WIND_DOWN_MESSAGE = (
     "Prioritize finishing the user's request with the information already gathered."
 )
 _MODE_DEFAULTS = {
-    _CHAT_MODE: ("max_chat_loop_iterations", 300),
-    "task": ("max_task_loop_iterations", 300),
+    _CHAT_MODE: ("max_chat_loop_iterations", 0),
+    "task": ("max_task_loop_iterations", 0),
 }
 _CLOUD_MODE_DEFAULTS = {
     _CHAT_MODE: ("cloud_max_chat_loop_iterations", 300),
@@ -140,7 +150,9 @@ def max_iterations_for_mode(config: Any, *, mode: str) -> int:
     value = getattr(config, attr_name, None)
     if value is None:
         value = default if cloud else getattr(config, "max_loop_iterations", default)
-    return _safe_iteration_limit(value, default=default)
+    if not cloud and _is_explicit_unlimited(value):
+        return UNLIMITED_LOCAL_SEGMENT_ITERATIONS
+    return _safe_iteration_limit(value, default=UNLIMITED_LOCAL_SEGMENT_ITERATIONS if not cloud else default)
 
 
 def max_iterations_for_agent_surface(config: Any, *, mode: str, agent_surface: str) -> int:
@@ -166,13 +178,18 @@ def local_sub_agent_iteration_budget(config: Any) -> int:
 
 
 def effective_max_loop_wall_seconds(config: Any) -> float:
-    return _profiled_float(
-        config,
-        cloud_attr="cloud_max_loop_wall_seconds",
-        local_attr="max_loop_wall_seconds",
-        cloud_default=28_800.0,
-        local_default=7_200.0,
-    )
+    if _is_cloud_profile_active(config):
+        return _profiled_float(
+            config,
+            cloud_attr="cloud_max_loop_wall_seconds",
+            local_attr="max_loop_wall_seconds",
+            cloud_default=28_800.0,
+            local_default=0.0,
+        )
+    raw = getattr(config, "max_loop_wall_seconds", 0.0)
+    if _is_explicit_unlimited(raw):
+        return 0.0
+    return _safe_positive_float(raw, 0.0)
 
 
 def effective_tools_execution_timeout_seconds(config: Any) -> float:
@@ -205,13 +222,15 @@ def effective_chunk_inactivity_seconds(config: Any) -> float:
 
 
 def effective_max_tools_per_turn(config: Any) -> int:
-    return _profiled_int(
-        config,
-        cloud_attr="cloud_max_tools_per_turn",
-        local_attr="max_tools_per_turn",
-        cloud_default=500,
-        local_default=500,
-    )
+    if _is_cloud_profile_active(config):
+        return _safe_iteration_limit(
+            getattr(config, "cloud_max_tools_per_turn", 500),
+            default=500,
+        )
+    raw = getattr(config, "max_tools_per_turn", 0)
+    if _is_explicit_unlimited(raw):
+        return UNLIMITED_LOCAL_SEGMENT_TOOLS
+    return _safe_iteration_limit(raw, default=UNLIMITED_LOCAL_SEGMENT_TOOLS)
 
 
 def turn_tool_call_limit(config: Any, tool_contract: Any) -> int:
@@ -245,23 +264,48 @@ def widen_turn_tool_budget(runtime: Any, config: Any, tool_contract: Any) -> Non
 
 
 def effective_max_tool_calls_per_session(config: Any) -> int:
-    return _profiled_int(
-        config,
-        cloud_attr="cloud_max_tool_calls_per_session",
-        local_attr="max_tool_calls_per_session",
-        cloud_default=10_000,
-        local_default=10_000,
-    )
+    if _is_cloud_profile_active(config):
+        return _safe_iteration_limit(
+            getattr(config, "cloud_max_tool_calls_per_session", 10_000),
+            default=10_000,
+        )
+    raw = getattr(config, "max_tool_calls_per_session", 0)
+    if _is_explicit_unlimited(raw):
+        return 0
+    return _safe_optional_unlimited_int(raw, default=0)
 
 
 def effective_max_web_tool_calls_per_turn(config: Any) -> int:
-    return _profiled_int(
-        config,
-        cloud_attr="cloud_max_web_tool_calls_per_turn",
-        local_attr="max_web_tool_calls_per_turn",
-        cloud_default=100,
-        local_default=100,
-    )
+    if _is_cloud_profile_active(config):
+        return _safe_iteration_limit(
+            getattr(config, "cloud_max_web_tool_calls_per_turn", 100),
+            default=100,
+        )
+    raw = getattr(config, "max_web_tool_calls_per_turn", 0)
+    if _is_explicit_unlimited(raw):
+        return 0
+    return _safe_optional_unlimited_int(raw, default=0)
+
+
+def _safe_optional_unlimited_int(value: Any, *, default: int) -> int:
+    if isinstance(value, bool):
+        return default
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    if parsed == 0:
+        return 0
+    return parsed if parsed > 0 else default
+
+
+def _is_explicit_unlimited(value: Any) -> bool:
+    if isinstance(value, bool):
+        return False
+    try:
+        return float(value) == 0.0
+    except (TypeError, ValueError):
+        return False
 
 
 def wind_down_threshold(max_iterations: int) -> int:
@@ -275,7 +319,7 @@ def should_emit_wind_down(
     max_iterations: int,
     already_emitted: bool,
 ) -> bool:
-    if already_emitted:
+    if already_emitted or int(max_iterations) >= UNLIMITED_LOCAL_SEGMENT_ITERATIONS:
         return False
     return int(iteration) >= wind_down_threshold(max_iterations)
 
@@ -449,8 +493,8 @@ def tool_timeout_for_runtime(config: Any, runtime: Any | None, call: Any | None)
             terminal_subcode=TERMINAL_SUBCODE_TIMEOUT_TOOL,
             message="Tool execution skipped because the loop wall-clock budget is exhausted.",
         )
-    if call is not None and call.tool_id == "ask_user" and remaining is not None:
-        return remaining
+    if call is not None and call.tool_id == "ask_user":
+        return remaining if remaining is not None else max(configured_timeout, 86_400.0)
     if call is not None and call.tool_id == RUN_VIEW_RESTART_TOOL_ID:
         # The turn's clocks stop while the Live tab rebuilds (the wait is credited back afterwards),
         # so the remaining working time must not cut the restart off; its own bounded limit applies.
@@ -507,7 +551,7 @@ def scalable_task_loop_base(
         value = int(getattr(config, "max_task_loop_iterations", None))  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return None
-    return value if value == DEFAULT_LOCAL_TASK_LOOP_ITERATIONS else None
+    return value if value > 0 and value == DEFAULT_LOCAL_TASK_LOOP_ITERATIONS else None
 
 
 def resume_iteration_ceiling(runtime: Any, config: Any, request_context: Any) -> int:
@@ -529,68 +573,4 @@ def resume_iteration_ceiling(runtime: Any, config: Any, request_context: Any) ->
     return ceiling if base is None else max(ceiling, base * MAX_SCALE_FACTOR)
 
 
-def scaled_cap(base: int, mean_seconds: float) -> int:
-    """Step cap for a measured mean generation time (never below ``base``)."""
-
-    if mean_seconds < SLOW_STEP_SECONDS:
-        return base
-    factor = min(MAX_SCALE_FACTOR, math.ceil(mean_seconds / SLOW_STEP_SECONDS))
-    return base * max(1, factor)
-
-
-@dataclass
-class LoopCapScaler:
-    """Per-run state: generation timings and the step cap granted so far.
-
-    ``allowed_total`` is the turn-absolute step cap this run may reach: for a
-    fresh run the base cap, for an approval-resumed run the previous leg's
-    total (``iteration_base + remaining``), which already includes any
-    extension that leg granted. After a plan approval the build leg resumes
-    with at least a full task cap remaining (TR-013), so its total starts from
-    that fresh budget. It deliberately ignores the uncounted
-    checkpoint/gate grants, which widen the loop's own counters separately.
-    """
-
-    base: int | None
-    allowed_total: int
-    durations: list[float] = field(default_factory=list)
-
-    @classmethod
-    def for_run(
-        cls,
-        config: Any,
-        *,
-        request_context: Any | None,
-        iteration_base: int,
-        max_iterations: int,
-    ) -> LoopCapScaler:
-        base = scalable_task_loop_base(
-            config,
-            mode=getattr(request_context, "mode", None),
-            agent_surface=getattr(request_context, "agent_surface", None),
-        )
-        return cls(base=base, allowed_total=int(iteration_base) + int(max_iterations))
-
-    def record_generation(self, seconds: float) -> None:
-        if self.base is not None and seconds >= 0:
-            self.durations.append(float(seconds))
-
-    def mean_seconds(self) -> float | None:
-        return statistics.fmean(self.durations) if self.durations else None
-
-    def pending_extension(self) -> int:
-        """Steps the current timings would add to ``allowed_total`` (never negative)."""
-
-        mean = self.mean_seconds()
-        # A fast model never extends, even when this run's own cap sits below
-        # the base (a caller-supplied runtime budget).
-        if self.base is None or mean is None or mean < SLOW_STEP_SECONDS:
-            return 0
-        return max(0, scaled_cap(self.base, mean) - self.allowed_total)
-
-    def claim_extension(self) -> int:
-        """Grant the pending extension; returns the number of steps added."""
-
-        delta = self.pending_extension()
-        self.allowed_total += delta
-        return delta
+__all__ = ("LoopCapScaler", "scaled_cap")

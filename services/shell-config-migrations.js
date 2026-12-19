@@ -33,8 +33,9 @@ const {
 } = require('./shell-config-model-tuning');
 const { normalizeFollowUp } = require('./shell-config-followups-schema');
 const { migrateCommandSandboxIntro } = require('./shell-config-command-sandbox');
+const { migrateV64Defaults } = require('./shell-config-defaults-adoption');
 
-const CONFIG_VERSION = 63;
+const CONFIG_VERSION = 64;
 const RETIRED_ENGINE_TUNING_KEYS = Object.freeze([
   'maxLoopIterations',
   'tokenBudgetReservedForSummary',
@@ -75,8 +76,9 @@ function dropRaisedWorkBudgetOverrides(migrated, ranges, { inclusiveLower = fals
   }
 }
 
-function migrateState(value = {}, validWorkspaceSessionIds = null) {
+function migrateState(value = {}, validWorkspaceSessionIds = null, options = {}) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  const isFreshProfile = options && options.isFreshProfile === true;
   const parsedVersion = Number(source.version ?? 1);
   const version = Number.isSafeInteger(parsedVersion) && parsedVersion >= 1 ? parsedVersion : 1;
   const migrated = { ...source };
@@ -279,7 +281,18 @@ function migrateState(value = {}, validWorkspaceSessionIds = null) {
   if (version < 63) {
     // Row 214 Q3: a profile with no file yet is new and may start in the command sandbox; an existing
     // profile keeps its setting, and one with the sandbox off is offered the choice once.
-    migrated.commandSandbox = migrateCommandSandboxIntro(migrated.commandSandbox, Object.keys(source).length === 0);
+    migrated.commandSandbox = migrateCommandSandboxIntro(
+      migrated.commandSandbox,
+      typeof options?.isFreshProfile === 'boolean' ? isFreshProfile : Object.keys(source).length === 0
+    );
+  }
+  if (version < 64) {
+    // Row 261: apply fresh desktop defaults only on genuinely new profiles; preserve
+    // all old effective values explicitly on existing, sparse, restored, or failed reads.
+    migrateV64Defaults(migrated, source, {
+      isFreshProfile,
+      systemUse24Hour: typeof options?.systemUse24Hour === 'boolean' ? options.systemUse24Hour : null,
+    });
   }
   migrated.version = CONFIG_VERSION;
   return migrated;

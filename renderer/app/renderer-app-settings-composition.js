@@ -24,6 +24,8 @@
       renderAll: (...a) => ctx.renderAll(...a),
       renderSessions: (...a) => ctx.renderSessions(...a),
         applyAppearancePreferences: (...a) => ctx.applyAppearancePreferences(...a),
+        previewAppearancePalette: (...a) => ctx.previewAppearancePalette?.(...a),
+        clearAppearancePalettePreview: (...a) => ctx.clearAppearancePalettePreview?.(...a),
         applyChatZoomPercent: (...a) => ctx.applyChatZoomPercent(...a),
         appearanceUtils: ctx.appearanceUtils,
         getDefaultAppearancePreferences: ctx.getDefaultAppearancePreferences,

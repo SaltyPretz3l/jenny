@@ -128,6 +128,9 @@ def _prune_site(site_directory: Path) -> tuple[str, ...]:
     candidates = [site_directory / "bin", site_directory / "Scripts"]
     candidates.extend(path for path in site_directory.rglob("__pycache__") if path.is_dir())
     removed: list[str] = []
+    for metadata in site_directory.glob("*.dist-info/direct_url.json"):
+        metadata.unlink()
+        removed.append(metadata.relative_to(site_directory).as_posix())
     for path in sorted(set(candidates), key=lambda item: len(item.parts), reverse=True):
         if not path.exists():
             continue
@@ -370,7 +373,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             python_executable=str(args.python),
             timeout_seconds=float(args.timeout_seconds),
         )
-    except Exception as error:
+    except (OSError, RuntimeError, ValueError) as error:
         print(f"FAIL: {error}")
         return 1
     size_mb = size_bytes / (1024 * 1024)

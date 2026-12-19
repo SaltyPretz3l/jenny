@@ -232,7 +232,7 @@ test('normalizeWorkspaceIde applies defaults and clamps', () => {
     scrollBeyondLastLine: false,
     mouseWheelZoom: true,
     inlineBlame: true,
-    terminalScrollback: 1000, terminalStartFolder: '',
+    terminalScrollback: 5000, terminalStartFolder: '',
     terminalDefaultProfile: '',
     formatOnSave: false,
     trimTrailingWhitespace: false,
@@ -240,12 +240,12 @@ test('normalizeWorkspaceIde applies defaults and clamps', () => {
     rulers: [],
     workbenchLayout: null, lspProgramCpp: '', lspProgramPython: '', lspProgramTypescript: '', lspProgramRust: '', debugAdapterPython: '', debugAdapterLldb: '', debugAdapterGdb: '', devcontainerAgentCommands: false,
   });
-  // terminal scrollback: integer, clamped to 500..25000 (D1); non-numeric -> 1000.
+  // terminal scrollback: integer, clamped to 500..25000 (D1); non-numeric -> 5000.
   assert.equal(normalizeWorkspaceIde({ terminalScrollback: 5000.9 }).terminalScrollback, 5000);
   assert.equal(normalizeWorkspaceIde({ terminalScrollback: 10 }).terminalScrollback, 500);
   assert.equal(normalizeWorkspaceIde({ terminalScrollback: 100000 }).terminalScrollback, 25000, 'a stored pre-D1 value clamps on load');
   for (const bad of ['abc', null, NaN, true, {}, undefined]) {
-    assert.equal(normalizeWorkspaceIde({ terminalScrollback: bad }).terminalScrollback, 1000);
+    assert.equal(normalizeWorkspaceIde({ terminalScrollback: bad }).terminalScrollback, 5000);
   }
   // save-time hygiene: all DEFAULT-OFF (only a literal true enables).
   for (const key of ['formatOnSave', 'trimTrailingWhitespace', 'insertFinalNewline']) {
@@ -466,7 +466,7 @@ test('workspaceIde slice survives normalize/serialize round-trips and v23 migrat
   };
   const migrated = normalizeState(persisted);
   assert.equal(migrated.version, CONFIG_VERSION);
-  assert.deepEqual(ideState(migrated), { ...DEFAULT_WORKSPACE_IDE, openTabs: [], expandedDirs: [] });
+  assert.deepEqual(ideState(migrated), { ...DEFAULT_WORKSPACE_IDE, terminalScrollback: 1000, openTabs: [], expandedDirs: [] });
 
   const withState = normalizeState({
     ...persisted,
@@ -980,7 +980,7 @@ test('v36 migration adds the generated-directory preference and preserves explic
 });
 
 test('explorer sort mode round-trips as an additive global preference', () => {
-  assert.equal(CONFIG_VERSION, 63);
+  assert.equal(CONFIG_VERSION, 64);
   const state = normalizeState({
     version: CONFIG_VERSION,
     toolsWorkspaceRoot: TEST_WORKSPACE_ROOT,

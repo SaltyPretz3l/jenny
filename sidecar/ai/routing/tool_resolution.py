@@ -44,18 +44,30 @@ def _request_scoped_config(config: Any, request_context: ChatRequestContext | No
     execution = getattr(request_context, "execution_context", None)
     if execution is None:
         return config
+    scratch_root = (
+        getattr(execution, "general_scratch_root", None)
+        if execution.root_path is None
+        else None
+    )
+    effective_root = execution.root_path or scratch_root
     changes: dict[str, Any] = {
-        "tools_workspace_root": execution.root_path,
-        "agent_workspace_root": execution.root_path,
+        "tools_workspace_root": effective_root,
+        "agent_workspace_root": effective_root,
         "tool_policy_snapshot": execution.tool_policy_snapshot,
         "tools_knowledge_enabled": bool(execution.knowledge_roots),
         "knowledge_roots": execution.knowledge_roots,
         **request_skill_config_fields(execution),
     }
     try:
-        return replace(config, **changes)
+        scoped = replace(config, **changes)
     except TypeError:
-        return SimpleNamespace(**{**vars(config), **changes})
+        scoped = SimpleNamespace(**{**vars(config), **changes})
+    if scratch_root:
+        try:
+            object.__setattr__(scoped, "general_scratch_only", True)
+        except (AttributeError, TypeError):
+            scoped = SimpleNamespace(**{**vars(scoped), "general_scratch_only": True})
+    return scoped
 
 
 def _config_bool(config: Any, key: str) -> bool:

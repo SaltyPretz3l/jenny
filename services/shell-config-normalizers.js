@@ -64,11 +64,10 @@ const UI_LANGUAGE_TAGS = Object.freeze([
 const SAFETY_MODES = Object.freeze(['normal', 'strict', 'paranoid']);
 const UNATTENDED_GUARD_MINUTES_DEFAULT = 0;
 const UNATTENDED_GUARD_MINUTES_MAX = 120;
-// 250 (owner 2026-11-11), chosen above the then 200-call reply budget. The budget is
-// 500 since 2026-12-09, so a default Auto turn may now reach this check; a safety
-// guard, kept on purpose.
+// 250 was the legacy default; fresh v64+ profiles default to 1,000 (row 261) while
+// existing profiles retain 250 unless explicitly adopted. 0 remains explicit unlimited.
 const AUTO_APPROVE_STREAK_CAP_DEFAULT = 250;
-const AUTO_APPROVE_STREAK_CAP_MAX = 500;
+const AUTO_APPROVE_STREAK_CAP_MAX = 10000;
 // Row 258: optional desktop Computer Use step limit per turn. Missing or null means off
 // (unlimited by default); valid edits are whole numbers 1..1000; corrupt persisted values
 // repair safely to 60 rather than treating 0, negatives, fractions or garbage as unlimited.

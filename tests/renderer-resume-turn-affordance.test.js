@@ -50,6 +50,7 @@ test('all supported stop kinds render and invalid inputs return an empty string'
   assert.deepEqual(RESUMABLE_STOP_KINDS, [
     'tool_cap',
     'max_iterations',
+    'uncertain_progress',
     'diminishing_returns',
     'context_budget',
   ]);

@@ -16,6 +16,7 @@ from sidecar.ai.container import BrainContainer
 from sidecar.protocol import (
     CHAT_SEND_METHOD,
     CONTENT_LENGTH_HEADER,
+    INITIALIZE_METHOD,
 )
 from sidecar.runtime import command_proposal_worker as _cmdp
 from sidecar.runtime import request_dispatch_mcp as _mcp_dispatch
@@ -265,6 +266,9 @@ def main() -> None:
                 if shutdown_requested:
                     lifecycle.close()  # before the acknowledgement: nothing lands after it
                 if multiplexer is not None:
+                    if method == INITIALIZE_METHOD:
+                        from sidecar.runtime.chat_workspace_capabilities import sync_multiplexer_capabilities
+                        sync_multiplexer_capabilities(multiplexer, _BRAIN_CONTAINER)
                     _send_outcome(outcome, multiplexer=multiplexer)
                 else:
                     _write_outcome_direct(outcome)
@@ -276,10 +280,8 @@ def main() -> None:
                             logger=logger,
                             message_reader_cls=BackgroundMessageReader,
                         )
-                        from sidecar.ai.host_policy import container_host_policy_is_enforced
-                        multiplexer.host_policy_enforced = (
-                            container_host_policy_is_enforced(_BRAIN_CONTAINER)
-                        )
+                        from sidecar.runtime.chat_workspace_capabilities import sync_multiplexer_capabilities
+                        sync_multiplexer_capabilities(multiplexer, _BRAIN_CONTAINER)
                 if shutdown_requested:
                     ack_started_at = shutdown_request_started_at or perf_counter()
                     log_shutdown_stage(

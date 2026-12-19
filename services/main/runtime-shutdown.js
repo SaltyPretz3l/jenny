@@ -161,6 +161,13 @@ function createRuntimeShutdownController({
     getBackendService,
     observe: observeEngineState,
   };
+  const notifyEngineActivity = () => {
+    try {
+      const backend = getBackendService();
+      // Server telemetry is process-wide. Background generations are absent from activeStreams.
+      backend?.sidecarClient?.notifyEngineActivity?.();
+    } catch (_error) { /* best-effort */ }
+  };
   // Every launch but an identity restore checks free VRAM first (vram-load-preflight.js).
   const managedLlamaServer = llamaServerManager || wireManagedServer({
     ...wired,
@@ -200,13 +207,7 @@ function createRuntimeShutdownController({
         // watchdog: llama-server streams no chat chunks while the model composes a
         // buffered tool call, but keeps printing decode telemetry (mirrors the
         // Ollama manager's sink in services/main/backend-service-wiring.js).
-        onEngineActivity: () => {
-          try {
-            getBackendService()?.sidecarClient?.notifyEngineActivity?.();
-          } catch (_error) {
-            /* best-effort */
-          }
-        },
+        onEngineActivity: notifyEngineActivity,
     },
   });
   managedNinfer = ninferManager || wireManagedServer({
@@ -269,13 +270,7 @@ function createRuntimeShutdownController({
             return '';
           }
         },
-        onEngineActivity: () => {
-          try {
-            getBackendService()?.sidecarClient?.notifyEngineActivity?.();
-          } catch (_error) {
-            /* best-effort */
-          }
-        },
+        onEngineActivity: notifyEngineActivity,
         onWindowLearned: (key, window) => {
           try {
             const config = getShellConfigService();

@@ -103,6 +103,7 @@ const { ATTACHMENT_METHODS, UPLOAD_ID, isAttachmentIds, isByteContainer } = requ
 const { PRESENCE_REPORTS } = require('./chat-live');
 const { isId, isSessionId } = require('../../server/team/ids');
 const { isCleanText, isInputText, isProjectId, isTeamModel } = require('../../server/team/member-schema');
+const { isAvatarColor, isAvatarIcon } = require('../../shared/team-avatar-constants');
 const { RULE_TOOL_NAMES, validateFolder } = require('../../server/team/project-rules-match');
 const {
   ENTRY_ID, isChannelId, isDraftText, isMessageId, isMessageText, isNotify, isRefList,
@@ -268,9 +269,13 @@ const METHODS = Object.freeze({
   auditRead: { fields: { ...TEAM, cursor: integer(0, Number.MAX_SAFE_INTEGER), limit: integer(1, 100) },
     optional: ['cursor', 'limit'] },
   rename: { fields: { ...TEAM, name } },
-  // Row 170: a member changes their own name, the label of the device they are on, or both.
-  profileSet: { fields: { ...TEAM, display_name: name, label: name }, optional: ['display_name', 'label'],
-    refine: (value) => value.display_name !== undefined || value.label !== undefined },
+  // Row 170 + Team member sprites: a member changes their own name, device label, and/or chat avatar icon/color.
+  profileSet: {
+    fields: { ...TEAM, display_name: name, label: name, avatar_icon: isAvatarIcon, avatar_color: isAvatarColor },
+    optional: ['display_name', 'label', 'avatar_icon', 'avatar_color'],
+    refine: (value) => value.display_name !== undefined || value.label !== undefined
+      || value.avatar_icon !== undefined || value.avatar_color !== undefined,
+  },
   hostDeploy: { fields: { name, display_name: name, label: name } },
   hostStop: { fields: {} },
   hostStatus: { fields: {} },

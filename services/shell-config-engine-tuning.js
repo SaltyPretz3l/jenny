@@ -136,9 +136,13 @@ const engineTuningMethods = Object.freeze({
       else next[rawKey] = candidate;
     }
     const normalized = normalizeEngineTuning(next);
-    if (JSON.stringify(normalized) === JSON.stringify(current)) return current;
+    const inherited = this.state.defaultsAdoption?.inheritedBudgets || [];
+    const inheritedBudgets = inherited.filter((key) => !Object.hasOwn(source, key));
+    if (inherited.length === inheritedBudgets.length && JSON.stringify(normalized) === JSON.stringify(current)) return current;
+    const state = withEngineTuning(this.state, normalized);
+    if (inherited.length) state.defaultsAdoption = { ...this.state.defaultsAdoption, inheritedBudgets };
     return cloneEngineTuning(this._writeState(
-      withEngineTuning(this.state, normalized),
+      state,
       'engine_tuning_updated'
     ).engineTuning);
   },

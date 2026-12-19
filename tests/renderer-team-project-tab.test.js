@@ -196,3 +196,24 @@ test('C8: optional exportConversation callback adds Export conversation… to Pr
   exp.click();
   assert.deepEqual(exported, [[OTHER, `conv:${S1}`, S1]]);
 });
+
+test('Ask about file inserts in the current project only, including mounted conversations', () => {
+  const files = require('../renderer/team/renderer-team-project-files');
+  const { JSDOM } = require('jsdom');
+  const dom = new JSDOM('<div class="team-shell"><button></button><div class="team-project-root"><textarea data-project-input="prompt"></textarea></div></div>');
+  const doc = dom.window.document;
+  const shell = doc.querySelector('.team-shell');
+  shell.dataset.teamId = OTHER;
+  doc.querySelector('.team-project-root').dataset.projectId = P1;
+  const insert = (projectId) => files.insertIntoComposer(doc, doc.querySelector('button'), { text: '@notes', teamId: OTHER, projectId });
+  for (const id of ['chan_' + P1, 'proj:' + P1, 'conv:session_1', 'chan_psub_' + P1 + '_abcdefghijklmnop']) {
+    shell.dataset.channelId = id;
+    doc.querySelector('textarea').value = '';
+    assert.equal(insert(P2), false);
+    assert.equal(insert(P1), true);
+    assert.equal(doc.querySelector('textarea').value, '@notes');
+  }
+  shell.dataset.channelId = 'chan_dm_example';
+  assert.equal(insert(P1), false);
+  dom.window.close();
+});

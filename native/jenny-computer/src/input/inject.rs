@@ -7,6 +7,7 @@
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 use std::mem::size_of;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, TryLockError};
 use std::time::Duration;
 
@@ -25,12 +26,63 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::check::ScreenPoint;
 use super::held::{Button, Ev, Held};
-use super::keys::{code_of_vk, VK_LCONTROL, VK_LMENU, VK_LSHIFT};
 use super::watch;
 use crate::protocol::{ErrorCode, ProtoError};
 
 /// Everything this helper holds down. Reached from the panic hook, so it is a static.
 static HELD: Mutex<Held> = Mutex::new(Held::new());
+/// One bit per (extended, scan) pair and one per mouse button. The panic
+/// hook may run while this thread itself owns HELD.
+static KEYS: [AtomicU32; 4096] = [const { AtomicU32::new(0) }; 4096];
+static BUTTONS: AtomicU32 = AtomicU32::new(0);
+
+fn mirror_event(ev: Ev) {
+    let (word, mask, down) = match ev {
+        Ev::Key {
+            scan,
+            extended,
+            down,
+        } => {
+            let index = usize::from(scan) + (usize::from(extended) << 16);
+            let Some(word) = KEYS.get(index / 32) else {
+                return;
+            };
+            (word, 1 << (index % 32), down)
+        }
+        Ev::Button { button, down } => (&BUTTONS, 1 << (button as u32), down),
+        _ => return,
+    };
+    if down {
+        word.fetch_or(mask, Ordering::Relaxed);
+    } else {
+        word.fetch_and(!mask, Ordering::Relaxed);
+    }
+}
+
+fn mirrored_releases() -> Vec<Ev> {
+    let mut ups = Vec::new();
+    for button in [Button::Left, Button::Right, Button::Middle] {
+        if BUTTONS.load(Ordering::Relaxed) & (1 << (button as u32)) != 0 {
+            ups.push(Ev::Button {
+                button,
+                down: false,
+            });
+        }
+    }
+    for (i, word) in KEYS.iter().enumerate() {
+        let mut bits = word.load(Ordering::Relaxed);
+        while bits != 0 {
+            let index = 32 * i + bits.trailing_zeros() as usize;
+            ups.push(Ev::Key {
+                scan: index as u16,
+                extended: index >= 65536,
+                down: false,
+            });
+            bits &= bits - 1;
+        }
+    }
+    ups
+}
 
 fn held() -> MutexGuard<'static, Held> {
     // A panic while holding the lock left the record as it was after the last whole update.
@@ -178,6 +230,7 @@ fn release_locked(held: &mut Held) -> usize {
     let ups = held.releases();
     let taken = send_raw(&ups);
     for ev in ups.iter().take(taken) {
+        mirror_event(*ev);
         held.apply(*ev);
     }
     taken
@@ -196,6 +249,7 @@ pub fn send(evs: &[Ev]) -> Result<(), ProtoError> {
     }
     let taken = send_raw(evs);
     for ev in evs.iter().take(taken) {
+        mirror_event(*ev);
         held.apply(*ev);
     }
     if taken < evs.len() {
@@ -213,7 +267,7 @@ pub fn release_all() -> usize {
 }
 
 /// From the panic hook: let go of what is held without waiting long for the lock. If the lock cannot be
-/// had, let go of the modifier keys, which are what a stuck PC would notice first.
+/// had, release only inputs mirrored as held.
 pub fn release_after_panic() {
     for _ in 0..100 {
         match HELD.try_lock() {
@@ -228,15 +282,7 @@ pub fn release_after_panic() {
             Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(1)),
         }
     }
-    let mut ups: Vec<Ev> = [VK_LCONTROL, VK_LSHIFT, VK_LMENU]
-        .into_iter()
-        .filter_map(|vk| code_of_vk(vk, false).ok())
-        .map(|code| code.ev(false))
-        .collect();
-    ups.push(Ev::Button {
-        button: Button::Left,
-        down: false,
-    });
+    let ups = mirrored_releases();
     send_raw(&ups);
 }
 
@@ -281,6 +327,21 @@ pub fn move_verified(point: ScreenPoint) -> Result<(), ProtoError> {
 )]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mirror_retains_earlier_keys_without_spurious_button_releases() {
+        let key = |scan, down| Ev::Key {
+            scan,
+            extended: true,
+            down,
+        };
+        mirror_event(key(30, true));
+        mirror_event(key(48, true));
+        mirror_event(key(48, false));
+        assert_eq!(mirrored_releases(), vec![key(30, false)]);
+        mirror_event(key(30, false));
+        assert!(mirrored_releases().is_empty());
+    }
 
     /// Windows maps an absolute coordinate back to a pixel by truncating `n * size / 65536`.
     fn back(n: i32, origin: i32, size: i32) -> i32 {

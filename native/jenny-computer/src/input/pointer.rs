@@ -78,11 +78,20 @@ pub fn move_to(req: &Request) -> Result<Value, ProtoError> {
 /// Non-blocking check whether a piped stdin has disconnected (parent closed/died).
 fn stdin_broken_pipe() -> bool {
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Foundation::{GetLastError, ERROR_BROKEN_PIPE, HANDLE};
+    use windows_sys::Win32::Foundation::{
+        GetLastError, ERROR_BROKEN_PIPE, ERROR_INVALID_HANDLE, ERROR_NO_DATA,
+        ERROR_PIPE_NOT_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_PIPE};
     use windows_sys::Win32::System::Pipes::PeekNamedPipe;
 
     let handle = std::io::stdin().as_raw_handle() as HANDLE;
-    if handle.is_null() {
+    // SAFETY: GetFileType only queries the standard handle. A console,
+    // redirected file or absent stdin has no parent pipe to monitor.
+    if handle.is_null()
+        || handle == INVALID_HANDLE_VALUE
+        || unsafe { GetFileType(handle) } != FILE_TYPE_PIPE
+    {
         return false;
     }
     let mut avail: u32 = 0;
@@ -100,8 +109,12 @@ fn stdin_broken_pipe() -> bool {
     if ok != 0 {
         return false;
     }
-    // SAFETY: reads thread-local last error set by `PeekNamedPipe` above.
-    unsafe { GetLastError() == ERROR_BROKEN_PIPE }
+    // SAFETY: reads thread-local last error set by `PeekNamedPipe` above (JB-150).
+    let err = unsafe { GetLastError() };
+    matches!(
+        err,
+        ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED | ERROR_NO_DATA | ERROR_INVALID_HANDLE
+    )
 }
 
 /// Wait for `hold_ms` while polling abort/interrupt conditions, calling `release` on every exit.

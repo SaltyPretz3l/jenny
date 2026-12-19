@@ -166,8 +166,9 @@ function createBrowserUseService({
   }
 
   function returnToModel(entry, fields) {
-    entry.mode = 'model';
+    entry.mode = 'model'; entry.userBrowsingUntil = 0;
     entry.hold.end();
+    entry.host?.leaveFullScreen?.();
     log('INFO', 'browser_use.hand_back', fields);
     touch(entry);
     notify(entry);
@@ -182,7 +183,7 @@ function createBrowserUseService({
       randomToken,
       urlGuard: entry.urlGuard,
       consent: entry.consent,
-      isUserHolding: () => entry.mode === 'user' || now() < entry.userBrowsingUntil,
+      isUserHolding: () => entry.mode === 'user' || (entry.current === null && now() < entry.userBrowsingUntil),
       isModelActing: () => entry.current !== null,
       adBlocker,
       isAppMuted,

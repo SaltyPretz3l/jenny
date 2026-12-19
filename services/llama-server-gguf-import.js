@@ -79,6 +79,7 @@ function createGgufImportService({
   fsImpl = fs,
   platform = process.platform,
   userDataPath = '',
+  getModelsRoot = null,
   repoRoot = process.cwd(),
   getLibraryRoots = () => [],
   resolveBundledRuntime = () => '',
@@ -95,11 +96,16 @@ function createGgufImportService({
   log = () => {},
 } = {}) {
   const modelPicks = createPickSet(platform);
+  const scannedPicks = createPickSet(platform, 64);
   const folderPicks = createPickSet(platform);
   const archSupport = createArchSupport({ fsImpl, platform });
   let active = null;
 
-  const homeModels = () => (userDataPath ? path.join(userDataPath, 'models') : '');
+  const homeModels = () => {
+    const custom = typeof getModelsRoot === 'function' ? String(getModelsRoot() || '').trim() : '';
+    if (custom) return custom;
+    return userDataPath ? path.join(userDataPath, 'models') : '';
+  };
   const libraryRoots = () => {
     let roots = [];
     try {
@@ -156,15 +162,31 @@ function createGgufImportService({
   function plan(filePath) {
     const source = String(filePath || '');
     if (!isLocalAbsolutePath(source, { platform })) return { ok: false, reason: 'network_path' };
-    if (!modelPicks.has(source)) return { ok: false, reason: 'not_picked' };
+    const fromScan = scannedPicks.has(source);
+    if (!modelPicks.has(source) && !fromScan) return { ok: false, reason: 'not_picked' };
     let stat;
+    let isScannedLink = false;
     try {
       stat = fsImpl.lstatSync(source);
     } catch (_error) {
       return { ok: false, reason: 'missing' };
     }
-    // lstat: a link to a model is never followed, so never moved.
-    if (!stat.isFile()) return { ok: false, reason: 'not_a_file' };
+    // lstat: a link to a model is never moved. Scanned Hugging Face cache snapshots
+    // are symlinks already verified contained inside their hub root; inspect their
+    // target for size/architecture/fit and mark them in-place only (inside: true).
+    if (!stat.isFile()) {
+      if (fromScan && stat.isSymbolicLink()) {
+        try {
+          stat = fsImpl.statSync(source);
+          if (!stat.isFile()) return { ok: false, reason: 'not_a_file' };
+          isScannedLink = true;
+        } catch (_linkErr) {
+          return { ok: false, reason: 'missing' };
+        }
+      } else {
+        return { ok: false, reason: 'not_a_file' };
+      }
+    }
     const sourceDir = real(path.dirname(source));
     const file = path.basename(source);
     // A projector or drafter is never added, so never moved on its own.
@@ -204,7 +226,8 @@ function createGgufImportService({
     let sizeBytes = stat.size;
     const companions = companionFiles(sourceDir, file, names).filter((name) => {
       try {
-        const companion = fsImpl.lstatSync(path.join(sourceDir, name));
+        const companionPath = path.join(sourceDir, name);
+        const companion = isScannedLink ? fsImpl.statSync(companionPath) : fsImpl.lstatSync(companionPath);
         if (!companion.isFile()) return false;
         sizeBytes += companion.size;
         return true;
@@ -214,8 +237,8 @@ function createGgufImportService({
     });
     // A shard that is only an embedding table is not asked of the card.
     const fit = fitNeeds(file, sizeBytes - systemMemoryShardBytes(sourceDir, companions, { fsImpl }));
-    if (scannedRoots().some((root) => isWithinOrSame(sourceDir, real(root), platform))) {
-      return { ...base, inside: true, sizeBytes, fit };
+    if (isScannedLink || scannedRoots().some((root) => isWithinOrSame(sourceDir, real(root), platform))) {
+      return { ...base, inside: true, ...(isScannedLink ? { inPlaceOnly: true } : {}), sizeBytes, fit };
     }
     const destRoot = homeModels();
     return {
@@ -444,6 +467,7 @@ function createGgufImportService({
   return {
     addScanned,
     recordModelPick: (value) => modelPicks.add(value),
+    recordScannedPick: (value) => scannedPicks.add(value),
     recordFolderPick: (value) => folderPicks.add(value),
     plan,
     start,

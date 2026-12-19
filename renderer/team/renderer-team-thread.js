@@ -176,7 +176,7 @@
         const her = herPart.after(message, c);
         items.push({ key: 'msg:' + message.id, kind: 'msg', message, first, inThread: true, edit: part.edit, chips: part.chips, facts: part.facts, foot: part.foot, acts: part.acts, after: (part.after || '') + (her.html || ''), versionsOpen: part.versionsOpen,
           body: message.deleted ? '' : body(message.id, rows.bodyKey(message), names, message.text, ids, c), files: block.html,
-          sig: part.sig === 'edit' ? 'edit' : [message.rev, first, author.name, author.former, deletedBy, message.edited_at, names, part.sig, block.sig, her.sig].join('|') });
+          sig: part.sig === 'edit' ? 'edit' : [message.rev, first, author.name, author.former, author.avatarKey || '', deletedBy, message.edited_at, names, part.sig, block.sig, her.sig].join('|') });
         prev = message;
       };
       if (st.root) {
@@ -202,8 +202,9 @@
         const ids = chatWrites.tokenIds(entry.text);
         const names = rows.mentionKey(ids, c, entry.text);
         const part = acts.pendingParts(entry, c);
+        const pendingAuthor = c.author(message.author);
         items.push({ key: 'out:' + entry.entry_id, kind: 'msg', message, first: true, inThread: true, pending: entry.state, foot: part.foot,
-          body: body('out:' + entry.entry_id, entry.text, names, entry.text, ids, c), sig: [part.sig, c.author(message.author).name, names].join('|') });
+          body: body('out:' + entry.entry_id, entry.text, names, entry.text, ids, c), sig: [part.sig, pendingAuthor.name, pendingAuthor.avatarKey || '', names].join('|') });
       }
       const live = herPart.live(c); // her answer, while it is on its way
       if (live) items.push(live);

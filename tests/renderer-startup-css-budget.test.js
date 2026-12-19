@@ -277,6 +277,7 @@ const PRE_W11_CASCADE = Object.freeze([
   'styles/settings-runs.css',
   'styles/settings-changed.css', // row 202: Changed settings, lazy with Settings, after the rows it reuses
   'styles/settings-file-access.css', // row 252: Permissions > File access, lazy with Settings
+  'styles/settings-appearance-picker.css', // row 260 D3 A: Settings > Appearance palette picker, lazy with Settings
   'styles/markdown.css',
   'styles/composer-workspace-nudge.css',
   'styles/chat-send-outbox.css',

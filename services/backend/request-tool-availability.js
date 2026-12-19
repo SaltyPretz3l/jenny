@@ -25,8 +25,10 @@ function scopedToolAvailability(status, state, descriptorFor) {
     const descriptor = descriptorFor(name);
     let reason = entry.reason || null;
     if (descriptor) {
-      if (descriptor.workspace_required && !state.authority.root_path) reason = 'workspace requirement missing';
-      else if (WORKTREE_SCOPED_TOOLS.has(name) && !hasScopedWorktree) reason = 'unavailable';
+      if (descriptor.workspace_required && !state.authority.root_path
+        && !(state.generalScratchEligible && state.generalScratchToolAllowed?.(name))) {
+        reason = 'workspace requirement missing';
+      } else if (WORKTREE_SCOPED_TOOLS.has(name) && !hasScopedWorktree) reason = 'unavailable';
       else if (descriptor.plan_mode_only) {
         if (state.mode !== 'plan') reason = 'tool is available only in plan mode';
         else if (reason === 'tool is available only in plan mode') reason = null;

@@ -123,3 +123,112 @@ for (const [label, sideWidth] of [['the default width', ''], ['a width the membe
     });
   });
 }
+
+/* Team chat and channel timelines align message text flush with the composer while hanging avatars outside in the left rail (matching Jenny personal). */
+async function measureTimeline(browser, { width = 1455, chatWidth = 'standard', density = '', dir = 'ltr', kind = 'channel' }) {
+  const page = await browser.newPage({ viewport: { width, height: 800 }, bypassCSP: true });
+  await page.route('**/*', (route) => (/\.m?js(\?|$)/.test(route.request().url()) ? route.abort() : route.continue()));
+  await page.goto(pathToFileURL(path.join(ROOT, 'index.html')).href);
+  for (const sheet of TEAM_SHEETS) await page.addStyleTag({ url: pathToFileURL(path.join(ROOT, 'styles', sheet)).href });
+  const m = await page.evaluate(({ chatWidth: cw, density: d, dir: direction, kind: k }) => {
+    document.getElementById('startupOverlay')?.remove();
+    document.documentElement.dataset.palette = 'slate';
+    document.documentElement.dataset.chatWidth = cw;
+    if (d) document.documentElement.dataset.teamDensity = d;
+    document.documentElement.dir = direction;
+    const msg = '<div class="team-day" role="separator">Dec 15, 2026</div>'
+      + '<div class="team-msg" data-first="true" data-asked-jenny="true"><span class="team-avatar" data-color="indigo">B</span>'
+      + '<div class="team-msg__body"><div class="team-msg__meta"><span class="team-msg__author">Brendan</span><time class="team-msg__time">15:00</time></div>'
+      + '<div class="team-msg__text chat-bubble-markdown"><p>Aligned with the composer.</p></div></div></div>';
+    const composer = '<div class="team-composer-root"><div class="team-typing"></div><div class="team-composer">'
+      + '<div class="team-composer__field"><textarea class="team-composer__input" rows="1"></textarea></div>'
+      + '<div class="team-composer__bar"><div class="team-composer__left-group"></div><div class="team-composer__right-group"></div></div></div>'
+      + '<div class="team-composer__meta-foot"><span class="team-composer__foot-rule">Enter sends</span></div></div>';
+    if (k === 'board') {
+      document.body.innerHTML = '<div style="position:fixed;inset:0;width:360px;height:100vh;display:flex;flex-direction:column;">'
+        + '<div class="team-conv team-conv--channel" data-board="true"><div class="team-conv__stage"><div class="team-conv__scroll team-scroll">'
+        + '<div data-conv-region="log">' + msg + '</div><div data-conv-region="live"></div></div></div><div class="team-conv__box">' + composer + '</div></div></div>';
+    } else if (k === 'project-side') {
+      document.body.innerHTML = '<div class="team-view active-view" style="position:fixed;inset:0;height:100vh;"><div class="team-shell" data-screen="channel">'
+        + '<nav class="team-panel"></nav><div class="team-main team-main--chat"><div class="team-project-root">'
+        + '<div class="team-conv team-conv--channel" data-board="false" data-work><div class="team-head"></div><div class="team-conv__stage">'
+        + '<div class="team-conv__scroll team-scroll"><div data-conv-region="log">' + msg + '</div>'
+        + '<div data-conv-region="live"><div class="team-conv__receipts"><div class="tool-approval-block">Allowed</div></div></div></div></div>'
+        + '<div class="team-conv__box">' + composer + '</div>'
+        + '<div class="team-turn-pop-host"><div class="team-col-thread"><div class="team-scroll team-col-thread__scroll">'
+        + '<div class="team-msg" data-first="true"><span class="team-avatar">A</span><div class="team-msg__body"><div class="team-msg__text"><p>Reply</p></div></div></div>'
+        + '</div></div></div></div></div></div></div></div>';
+    } else {
+      document.body.innerHTML = '<div class="team-view active-view" style="position:fixed;inset:0;height:100vh;"><div class="team-shell" data-screen="channel">'
+        + '<nav class="team-panel"></nav><div class="team-main team-main--chat"><div class="team-head"></div>'
+        + '<div class="team-timeline"><div class="team-scroll">' + msg + '<div class="team-pruned">Pruned</div></div></div>'
+        + composer + '</div></div></div>';
+    }
+    const box = (sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width }; };
+    const scroller = document.querySelector('.team-conv__scroll, .team-timeline > .team-scroll');
+    return {
+      overflowX: scroller.scrollWidth - scroller.clientWidth,
+      scrollLeft: scroller.getBoundingClientRect().left,
+      scrollRight: scroller.getBoundingClientRect().right,
+      composer: box('.team-composer'),
+      body: box('.team-msg .team-msg__body'),
+      avatar: box('.team-msg .team-avatar'),
+      day: box('.team-day'),
+      pruned: box('.team-pruned'),
+      receipts: box('.team-conv__receipts'),
+      foot: box('.team-composer__meta-foot'),
+      sideAvatar: box('.team-col-thread .team-avatar'),
+      sideBody: box('.team-col-thread .team-msg__body'),
+    };
+  }, { chatWidth, density, dir, kind });
+  await page.close();
+  return m;
+}
+
+for (const [label, opts] of [
+  ['channel standard 1455px', { width: 1455, chatWidth: 'standard', kind: 'channel' }],
+  ['channel narrow-width mode 1455px', { width: 1455, chatWidth: 'narrow', kind: 'channel' }],
+  ['channel wide mode 1455px', { width: 1455, chatWidth: 'full', kind: 'channel' }],
+  ['channel narrow window 640px', { width: 640, chatWidth: 'standard', kind: 'channel' }],
+  ['Project Chat with side thread open', { width: 1455, chatWidth: 'standard', kind: 'project-side' }],
+]) {
+  test(`outside sprite rail aligns message text with the composer (${label})`, { skip: SKIP }, async () => {
+    await withSharedBrowser(async (browser) => {
+      const m = await measureTimeline(browser, opts);
+      assert.equal(m.overflowX, 0, 'no horizontal scroll');
+      assert.ok(Math.abs(m.body.left - m.composer.left) <= 0.5, `body ${m.body.left} vs composer ${m.composer.left}`);
+      assert.ok(Math.abs(m.body.right - m.composer.right) <= 0.5, `body right ${m.body.right} vs composer ${m.composer.right}`);
+      assert.ok(Math.abs(m.day.left - m.composer.left) <= 0.5, 'day divider aligns with composer');
+      assert.ok(Math.abs(m.foot.left - m.composer.left) <= 0.5, 'composer footer aligns with composer');
+      assert.ok(m.avatar.right <= m.composer.left - 10, `avatar (${m.avatar.right}) sits outside composer (${m.composer.left})`);
+      assert.ok(m.avatar.left >= m.scrollLeft + 10, `avatar (${m.avatar.left}) is not clipped by scroller (${m.scrollLeft})`);
+      if (m.pruned) assert.ok(Math.abs(m.pruned.left - m.composer.left) <= 0.5, 'pruned note aligns with text');
+      if (m.receipts) assert.ok(Math.abs(m.receipts.left - m.composer.left) <= 0.5, 'receipts align with text');
+      if (m.sideAvatar) assert.ok(m.sideAvatar.right < m.sideBody.left, 'side thread keeps avatars inline');
+    });
+  });
+}
+
+test('outside sprite rail mirrors cleanly in RTL and aligns text in compact density', { skip: SKIP }, async () => {
+  await withSharedBrowser(async (browser) => {
+    const rtl = await measureTimeline(browser, { width: 1455, chatWidth: 'standard', dir: 'rtl', kind: 'channel' });
+    assert.equal(rtl.overflowX, 0);
+    assert.ok(Math.abs(rtl.body.right - rtl.composer.right) <= 0.5, 'RTL text aligns with composer start');
+    assert.ok(rtl.avatar.left >= rtl.composer.right + 10, 'RTL avatar sits outside inline-start (right)');
+    const compact = await measureTimeline(browser, { width: 1455, chatWidth: 'standard', density: 'compact', kind: 'channel' });
+    assert.equal(compact.overflowX, 0);
+    assert.ok(Math.abs(compact.body.left - compact.composer.left) <= 0.5, 'compact text aligns with composer');
+    assert.equal(compact.avatar.width, 0, 'compact hides avatars');
+  });
+});
+
+test('narrow panes (<= 520px) and Board columns keep avatars inline with no overflow', { skip: SKIP }, async () => {
+  await withSharedBrowser(async (browser) => {
+    for (const opts of [{ width: 420, kind: 'channel' }, { width: 1455, kind: 'board' }]) {
+      const m = await measureTimeline(browser, opts);
+      assert.equal(m.overflowX, 0);
+      assert.ok(m.avatar.left >= m.composer.left, `avatar (${m.avatar.left}) stays inside composer (${m.composer.left})`);
+      assert.ok(m.avatar.right < m.body.left, 'avatar sits inline before text');
+    }
+  });
+});

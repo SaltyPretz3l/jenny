@@ -97,8 +97,8 @@ def test_unknown_commands_need_approval(cmd: str) -> None:
     [
         "git status",
         "git log --oneline",
-        "git diff HEAD~2",
-        "git show abc123",
+        "git diff --stat HEAD~2",
+        "git show --stat HEAD",
         "git rev-parse HEAD",
         "git ls-files",
         "git ls-tree HEAD",
@@ -166,7 +166,7 @@ def test_git_global_options_skipped() -> None:
         "git status",
         "git log --oneline",
         "git diff HEAD",
-        "git show HEAD",
+        "git show --stat HEAD",
         "git rev-parse HEAD",
         "git ls-files",
         "git ls-tree HEAD",
@@ -625,11 +625,11 @@ _DISCARD = "2>nul" if os.name == "nt" else "2>/dev/null"
 @pytest.mark.parametrize(
     "cmd",
     [
-        "cd /d D:\\Work\\jenny && git show 81762302a -- sidecar/ai/routing/loop_stop.py",
+        "cd /d D:\\Work\\jenny && git show --stat HEAD -- sidecar/ai/routing/loop_stop.py",
         "cd sidecar && git log -5",
         "chdir sidecar",
         "findstr /n /c:run_view sidecar\\x.py",
-        "git show HEAD -- a.py | findstr /C:run_view",
+        "git show --stat HEAD -- a.py | findstr /C:run_view",
         "git grep -n saved_tool_output -- sidecar",
         "git grep -o foo",
         "python --version",
@@ -678,3 +678,36 @@ def test_read_only_extras_keep_their_guards(cmd: str, reason: str) -> None:
     result = classify_command(cmd)
     assert result.verdict is CommandVerdict.NEEDS_APPROVAL, f"{cmd!r} -> {result}"
     assert result.reason == reason
+
+
+@pytest.mark.parametrize("args", [
+    "log -U0", "log --unified=0", "log --binary", "log -c", "log -1 -c",
+    "show --stat -U3 HEAD", "show --stat --binary HEAD", "show -c HEAD",
+    "show -S= HEAD", "diff -S foo HEAD~5..HEAD",
+    "show HEAD -- sidecar", "show HEAD -- ./", "show HEAD -- :/",
+    "show :/regex", "show :0:.env",
+    "diff HEAD~2", "diff --no-ext-diff HEAD~5", "diff @{u}", "diff --merge-base main",
+    "diff HEAD~5 HEAD", "diff HEAD~5..HEAD", "diff dirA dirB",
+    "grep -h . HEAD~1", "grep -iefoo HEAD~1", "grep -ifpats.txt HEAD~1",
+    "grep -hiejenny abc123 -- docs/TOOLS.md", "grep --file=pats.txt foo",
+    "-c gpg.program=x log --show-signature", "-c filter.x.clean=x status",
+    "-c filter.x.process=x diff", "-c include.path=x status",
+    "-c grep.fallbackToNoIndex=true grep KEY",
+])
+def test_git_ambiguous_or_unchecked_reads_require_approval(args: str) -> None:
+    assert classify_command("git " + args).verdict is CommandVerdict.NEEDS_APPROVAL
+
+
+@pytest.mark.parametrize("cmd", [
+    "git grep foo src/",
+    "git grep -C 3 foo",
+    "git grep -e a -e b",
+    "git grep --files-with-matches foo",
+    "git diff HEAD -- file.py",
+    "git diff -- a b",
+    "git show HEAD -- file.py",
+    "git -c core.quotepath=false status",
+    "git -c log.date=iso log -5",
+])
+def test_jb191_common_safe_git_read_forms_stay_allowed(cmd: str) -> None:
+    assert classify_command(cmd).verdict is CommandVerdict.ALLOWED, cmd

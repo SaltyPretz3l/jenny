@@ -125,13 +125,11 @@ def _load_raw_config(explicit_config_path: str | None) -> tuple[dict[str, Any], 
             raise FileNotFoundError(f"config file not found: {config_path}")
         return _load_config_file(config_path), config_path
 
-    default_candidates = [
-        _cwd() / "config.json",
-        _home_dir() / ".companion" / "config.json",
-    ]
-    for candidate in default_candidates:
-        if candidate.is_file():
-            return _load_config_file(candidate), candidate
+    # JB-201: never auto-load ./config.json from an untrusted working directory
+    # (which could start stdio MCP servers or pre-allow tools before approval).
+    default_candidate = _home_dir() / ".companion" / "config.json"
+    if default_candidate.is_file():
+        return _load_config_file(default_candidate), default_candidate
 
     return {}, None
 
@@ -200,7 +198,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--config",
         default=None,
-        help="Optional path to config JSON. Defaults: ./config.json, ~/.companion/config.json.",
+        help="Optional path to config JSON. Default: ~/.companion/config.json.",
     )
     parser.add_argument(
         "--output-format",
@@ -266,7 +264,8 @@ class ApprovalPolicyEngine:
         if self._mode == _PERMISSION_MODE_AUTO_TOOLS:
             if self._auto_tools_regex is None:
                 return False
-            return bool(self._auto_tools_regex.search(tool_name))
+            # JB-202: anchor the allowlist pattern so prefixes/substrings never approve extra tools.
+            return bool(self._auto_tools_regex.fullmatch(tool_name))
         return self._prompt_user(
             tool_name=tool_name,
             tool_input=tool_input,

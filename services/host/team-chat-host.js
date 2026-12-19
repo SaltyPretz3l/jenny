@@ -38,7 +38,10 @@ const DEFAULT_TIMERS = Object.freeze({ setInterval, clearInterval, setTimeout, c
 // name and role, read fresh from the store's snapshot; nothing else.
 function chatRoster(memberStore) {
   return () => (memberStore.snapshot()?.members || []).filter((member) => member.state === 'active')
-    .map((member) => ({ member_id: member.member_id, display_name: member.display_name, role: member.role }));
+    .map((member) => ({
+      member_id: member.member_id, display_name: member.display_name, role: member.role,
+      avatar_icon: member.avatar_icon ?? null, avatar_color: member.avatar_color ?? null,
+    }));
 }
 
 // The chat audit from a member store (row 173): one entry in its audit log, `{ kind, actor_member_id, channel_id,

@@ -199,16 +199,16 @@ test('mixed intake keeps the input order and enforces eight across both kinds', 
     accepted: paths.map((p) => ({ kind: 'text', path: path.resolve(p), displayName: path.basename(p) })),
     rejected: [],
   });
-  const texts = Array.from({ length: 7 }, (_, index) => path.join('C:\\docs', `t${index}.txt`));
+  const texts = Array.from({ length: 19 }, (_, index) => path.join('C:\\docs', `t${index}.txt`));
   const clips = [audioFile('one.mp3'), audioFile('two.mp3')];
   const result = await prepareMixedEntries([...texts, ...clips], {
     prepareSync: syncPrepare, getMediaWorker: () => fake.worker, assetStore,
   });
-  assert.equal(result.accepted.length, 8);
+  assert.equal(result.accepted.length, 20);
   assert.equal(result.rejected.length, 1);
   assert.match(result.rejected[0].reason, /Attachment limit reached/);
   assert.equal(assetStore.listManagedAssetPaths({ minAgeMs: 0 }).length, 1);
-  assert.equal(result.accepted[7].kind, 'audio');
+  assert.equal(result.accepted[19].kind, 'audio');
   assert.deepEqual(fake.calls, [clips[0]], 'a clip past the cap is refused before it is decoded (S3 repays S2)');
 });
 
@@ -334,11 +334,11 @@ test('a video past the eight-attachment cap is refused before it is decoded', as
     accepted: paths.map((p) => ({ kind: 'text', path: path.resolve(p), displayName: path.basename(p) })),
     rejected: [],
   });
-  const texts = Array.from({ length: 8 }, (_, index) => path.join('C:\\docs', `t${index}.txt`));
+  const texts = Array.from({ length: 20 }, (_, index) => path.join('C:\\docs', `t${index}.txt`));
   const result = await prepareMixedEntries([...texts, audioFile('late.mp4')], {
     prepareSync: syncPrepare, getMediaWorker: () => fake.worker, assetStore,
   });
-  assert.equal(result.accepted.length, 8);
+  assert.equal(result.accepted.length, 20);
   assert.match(result.rejected[0].reason, /Attachment limit reached/);
   assert.deepEqual(fake.calls, []);
 });

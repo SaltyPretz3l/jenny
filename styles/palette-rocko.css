@@ -32,8 +32,15 @@
   --accent: #e8641a;
   --accent-primary: var(--accent);
   --accent-strong: #d4520e;
+  --text-link: #ff9457;
+  --text-active: #ff9457;
   --accent-cyan: #3dbfab;
   --accent-amber: #e8b420;
+  --state-info: #3dbfab;
+  --state-warning: #e8b420;
+  --state-success: #57d4c0;
+  --state-danger: #ffa89a;
+  --state-pending: #ff9457;
 
   /* ── Holo palette — mapped to the show's colors ── */
   --holo-periwinkle: #e8841a;
@@ -42,7 +49,7 @@
   /* ── Editor colours — orange keyword, leaf-green string, teal type, amber function ── */
   --syntax-keyword: #f27d34;
   --syntax-string: #8fdc9b;
-  --syntax-comment: #5f9189;
+  --syntax-comment: #72a8a0;
   --syntax-number: #e48fc2;
   --syntax-function: #f0c850;
   --syntax-type: #3dbfab;
@@ -89,8 +96,8 @@
   --border-subtle: rgba(61, 191, 171, 0.08);
   --border-default: rgba(61, 191, 171, 0.13);
   --border-strong: rgba(61, 191, 171, 0.22);
-  --border-focus: rgba(232, 100, 26, 0.28);
-  --focus-outline: rgba(232, 100, 26, 0.58);
+  --border-focus: rgba(255, 148, 87, 0.48);
+  --focus-outline: rgba(255, 148, 87, 0.85);
 
   /* ── Surface backgrounds — solid retro-teal fields; no washes, glows, or vignettes ── */
   --surface-body-background:
@@ -195,7 +202,7 @@
     radial-gradient(circle at left center, rgba(232, 100, 26, 0.07), transparent 55%);
   --widget-tool-border: rgba(61, 191, 171, 0.18);
   --widget-tool-color: #d8f0ec;
-  --widget-tool-success-color: rgba(61, 191, 171, 0.9);
+  --widget-tool-success-color: #57d4c0;
   --widget-tool-error-color: rgba(255, 138, 120, 0.9);
   --widget-tool-denied-color: rgba(130, 165, 158, 0.7);
   --widget-tool-code-bg: rgba(0, 0, 0, 0.22);
@@ -264,10 +271,10 @@
   --widget-stop-bg: rgba(255, 110, 90, 0.16);
   --widget-stop-color: #ff9a8c;
 
-  /* Composer holo draw */
-  --composer-holo-opacity-active: 0.64;
-  --composer-holo-opacity-streaming: 0.56;
-  --composer-holo-draw-glow-alpha-scale: 1.8;
+  /* Composer holo draw — expressive glow on Retro Teal (row 260 D4 A) */
+  --composer-holo-opacity-active: 0.68;
+  --composer-holo-opacity-streaming: 0.60;
+  --composer-holo-draw-glow-alpha-scale: 1.85;
 }
 
 @supports not (backdrop-filter: blur(1px)) {

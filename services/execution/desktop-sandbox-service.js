@@ -23,8 +23,6 @@ const NON_LATCHING_REASONS = new Set(['sandbox_approval_denied', 'sandbox_stale_
   'snapshot_reparse_point', 'snapshot_directory_invalid', 'snapshot_profile_overlap', 'snapshot_changed',
   'sandbox_restore_point_failed']);
 const { COMMAND_SANDBOX_MODES: MODES, syncedModeAllowed, effectiveSandboxMode } = require('../shell-config-command-sandbox');
-// Row 214 Q3: the first-start question to Docker owns nothing, so it needs no receipt folder.
-const PROBE_OWNER = '0'.repeat(32);
 // Row 106: the synced mirror's pre-step (a first full sync) and post-step run inside the settle window.
 const SYNCED_SETTLE_MS = 600_000;
 class DesktopSandboxService extends EventEmitter {
@@ -74,19 +72,27 @@ class DesktopSandboxService extends EventEmitter {
   getState() {
     const mode = this.mode;
     const limits = mode === 'synced' ? SYNCED_LIMITS : LIMITS;
-    return { enabled: this.enabled, offer: this._offer(), state: this.state, reason: this.reason,
+    return { enabled: this.enabled, offer: this._offer(), setupOffer: this._setupOffer(), state: this.state, reason: this.reason,
       message: '', platform: this.platform, qualified: this.platform === 'win32' && process.arch === 'x64',
       mode, modes: this.syncedAllowed ? [...MODES] : ['copy'],
       workspace: mode === 'synced' ? 'synced' : 'disposable_copy', network: 'none',
       limits: { bytes: limits.bytes, entries: limits.entries, depth: limits.depth } };
   }
-  // The one-time choice: only while the sandbox is off, the owner has not chosen, and a docker CLI is installed.
-  _offer() {
-    if (!this.defaultOnAllowed || this.enabled || this.intro !== 'offer') return false;
+  _isDockerInstalled() {
     if (this.dockerFound === null) {
       try { this.dockerFound = this.dockerInstalled() === true; } catch { this.dockerFound = false; }
     }
     return this.dockerFound;
+  }
+  // The one-time choice for an existing profile: sandbox is off, owner has not chosen, and a docker CLI is installed.
+  _offer() {
+    if (!this.defaultOnAllowed || this.enabled || this.intro !== 'offer') return false;
+    return this._isDockerInstalled();
+  }
+  // The first-run sheet toggle for a new profile: sandbox is off, setup has not decided, and a docker CLI is installed.
+  _setupOffer() {
+    if (!this.defaultOnAllowed || this.enabled || this.intro !== 'new') return false;
+    return this._isDockerInstalled();
   }
   _setIntro(intro) {
     try {
@@ -95,28 +101,9 @@ class DesktopSandboxService extends EventEmitter {
       this.emit('changed', this.getState());
     } catch { /* not stored: the same question is asked at the next start */ }
   }
-  // Row 214 Q3, decided once at a new profile's first start. Docker that answers and a sandbox that gets ready
-  // turn it on. Anything else (no Docker, a stopped daemon, a chat already running, an image that cannot be
-  // built) leaves commands on this computer, and the owner is offered the choice once instead.
-  async _decideNewProfile() {
-    let answers = false;
-    try {
-      await this.launcherFactory({ ownerId: PROBE_OWNER, platform: this.platform }).detect();
-      answers = true;
-    } catch { /* stays on the host */ }
-    if (this.intro !== 'new' || this.enabled) return; // the owner chose while Docker was asked
-    if (answers) {
-      await this._changeSettings({ enabled: true }, false).catch(() => {});
-      if (this.enabled && this.state === 'ready') return;
-      if (this.enabled) await this._changeSettings({ enabled: false }, false).catch(() => {});
-    }
-    if (!this.enabled) this._setIntro('offer');
-  }
   async start() {
-    if (this.defaultOnAllowed && this.intro === 'new' && !this.enabled) {
-      await this._decideNewProfile();
-      if (this.enabled && this.state === 'ready') return this.getState(); // prepared just now
-    }
+    if (this.intro === 'new' && this.configService?.isFreshInstall?.() === false) this._setIntro('offer');
+    // A new profile waits for the first-run sheet choice before probing or building Docker (D1 A).
     // A disabled fresh profile needs no Docker resources or daemon access.
     const exists = await fs.stat(this.directory).then(() => true, () => false);
     if (!this.enabled && !exists) return this.getState();

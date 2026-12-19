@@ -46,24 +46,36 @@
       }
     }
 
+    let activePreviewPaletteId = null;
+    let previewSeq = 0;
+
     function applyAppearancePreferences(preferences, { persist = true } = {}) {
+      const hadPreview = activePreviewPaletteId !== null;
+      activePreviewPaletteId = null;
+      previewSeq += 1;
       let normalized = normalizeAppearancePreferences(preferences);
       if (persist) {
         const saved = saveAppearancePreferences(normalized);
-        if (!saved) return state.ui.appearance;
+        if (!saved) {
+          if (hadPreview) paintDocumentAppearance(normalizeAppearancePreferences(state.ui.appearance));
+          return state.ui.appearance;
+        }
         normalized = saved;
       }
       const sheets = globalThis.stylesheetLoaderUtils; // row 236 W1.1: a palette shows once its sheet has loaded or failed
-      if (sheets && !sheets.isPaletteStylesheetReady(normalized.paletteId)) {
+      const effectivePaletteId = typeof globalThis.appearanceUtils?.resolveEffectivePaletteId === 'function'
+        ? globalThis.appearanceUtils.resolveEffectivePaletteId(normalized, windowObject)
+        : normalized.paletteId;
+      if (sheets && !sheets.isPaletteStylesheetReady(effectivePaletteId)) {
         state.ui.appearance = normalized; // saved now; a later choice replaces this one before it shows
-        sheets.ensurePaletteStylesheet(normalized.paletteId).then(() => state.ui.appearance === normalized && showAppearance(normalized));
+        sheets.ensurePaletteStylesheet(effectivePaletteId).then(() => state.ui.appearance === normalized && activePreviewPaletteId === null && showAppearance(normalized));
         return normalized;
       }
       return showAppearance(normalized);
     }
 
-    function showAppearance(normalized) {
-      state.ui.appearance = applyAppearanceToDocument(documentObject, normalized);
+    function paintDocumentAppearance(normalized) {
+      const applied = applyAppearanceToDocument(documentObject, normalized);
       globalThis.rendererPretextUtils?.invalidateAll?.();
       call.refreshActiveSurfaceEffect?.();
       globalThis.rendererMermaidThemeBridge?.refreshSharedMermaidTheme?.();
@@ -81,7 +93,61 @@
           refreshAppearanceSurfaces();
         }
       }
+      return applied;
+    }
+
+    function showAppearance(normalized) {
+      state.ui.appearance = paintDocumentAppearance(normalized);
       return state.ui.appearance;
+    }
+
+    // Row 260 D3 A: live non-persisting palette preview on hover/keyboard focus.
+    // Never writes localStorage and never mutates committed state.ui.appearance.
+    function previewAppearancePalette(paletteId) {
+      const committed = normalizeAppearancePreferences(state.ui.appearance);
+      const previewPrefs = normalizeAppearancePreferences({ ...committed, paletteId, followSystemTheme: false });
+      const targetId = previewPrefs.paletteId;
+      const effectiveCommittedId = typeof globalThis.appearanceUtils?.resolveEffectivePaletteId === 'function'
+        ? globalThis.appearanceUtils.resolveEffectivePaletteId(committed, windowObject)
+        : committed.paletteId;
+      if (targetId === effectiveCommittedId) {
+        clearAppearancePalettePreview();
+        return false;
+      }
+      if (activePreviewPaletteId === targetId) return true;
+      activePreviewPaletteId = targetId;
+      const seq = ++previewSeq;
+      const sheets = globalThis.stylesheetLoaderUtils;
+      if (sheets && !sheets.isPaletteStylesheetReady(targetId)) {
+        sheets.ensurePaletteStylesheet(targetId).then(() => {
+          if (seq === previewSeq && activePreviewPaletteId === targetId) {
+            paintDocumentAppearance(previewPrefs);
+          }
+        });
+        return true;
+      }
+      paintDocumentAppearance(previewPrefs);
+      return true;
+    }
+
+    function clearAppearancePalettePreview() {
+      const hadPreview = activePreviewPaletteId !== null;
+      activePreviewPaletteId = null;
+      previewSeq += 1;
+      if (!hadPreview) return false;
+      const committed = normalizeAppearancePreferences(state.ui.appearance);
+      const sheets = globalThis.stylesheetLoaderUtils;
+      if (sheets && !sheets.isPaletteStylesheetReady(committed.paletteId)) {
+        const seq = previewSeq;
+        sheets.ensurePaletteStylesheet(committed.paletteId).then(() => {
+          if (seq === previewSeq && activePreviewPaletteId === null) {
+            paintDocumentAppearance(committed);
+          }
+        });
+        return true;
+      }
+      paintDocumentAppearance(committed);
+      return true;
     }
 
     function refreshChatZoomLayout() {
@@ -239,7 +305,31 @@
       } catch (_error) { /* an unsendable reply degrades to main's timeout */ }
     }
     let relayUnsubscribe = null;
+    let systemThemeListener = null;
+    function handleSystemThemeChanged(event) {
+      const latest = normalizeAppearancePreferences(event?.detail?.preferences || state.ui.appearance);
+      if (latest.followSystemTheme !== true || activePreviewPaletteId !== null) return;
+      state.ui.appearance = latest;
+      const effectivePaletteId = typeof appearanceModel()?.resolveEffectivePaletteId === 'function'
+        ? appearanceModel().resolveEffectivePaletteId(latest, windowObject)
+        : latest.paletteId;
+      const sheets = globalThis.stylesheetLoaderUtils;
+      const finish = () => {
+        if (activePreviewPaletteId !== null) return;
+        paintDocumentAppearance(latest);
+        if (state.ui?.activeView === 'settings') fwd.renderSettings?.();
+      };
+      if (sheets && !sheets.isPaletteStylesheetReady(effectivePaletteId)) {
+        sheets.ensurePaletteStylesheet(effectivePaletteId).then(finish);
+      } else {
+        finish();
+      }
+    }
     function bindAppearanceRelay() {
+      if (!systemThemeListener && typeof windowObject?.addEventListener === 'function') {
+        systemThemeListener = handleSystemThemeChanged;
+        windowObject.addEventListener('jenny:system-theme-changed', systemThemeListener);
+      }
       if (relayUnsubscribe) return disposeAppearanceRelay;
       const subscribe = windowObject?.jennyShell?.appearance?.onRelayRequest;
       if (typeof subscribe !== 'function') return disposeAppearanceRelay;
@@ -251,6 +341,10 @@
       return disposeAppearanceRelay;
     }
     function disposeAppearanceRelay() {
+      if (systemThemeListener && typeof windowObject?.removeEventListener === 'function') {
+        windowObject.removeEventListener('jenny:system-theme-changed', systemThemeListener);
+      }
+      systemThemeListener = null;
       const unsubscribe = relayUnsubscribe;
       relayUnsubscribe = null;
       if (typeof unsubscribe === 'function') { try { unsubscribe(); } catch (_error) { /* best effort */ } }
@@ -279,6 +373,8 @@
       adjustChatZoomPercent: adjustAppZoomPercent,
       adjustAppZoomPercent,
       applyAppearancePreferences,
+      previewAppearancePalette,
+      clearAppearancePalettePreview,
       applyAppZoomPercent,
       applyChatZoomPercent,
       bindAppearanceRelay,

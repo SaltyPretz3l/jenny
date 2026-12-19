@@ -13,6 +13,9 @@ This module is pure: no Electron, renderer or container imports.
 from __future__ import annotations
 
 from typing import Any
+from weakref import WeakKeyDictionary
+
+_MID_TURN_GATES: WeakKeyDictionary[Any, tuple[bool, bool]] = WeakKeyDictionary()
 
 CHAT_WORKSPACE_VERSION = 1
 # Stage flags advertise only implemented, qualified operations.
@@ -99,12 +102,36 @@ def latch_session_handoff(brain_container: Any, enabled: bool) -> None:
         latch(enabled)
 
 
+def latch_mid_turn_gates(brain_container: Any, *, mail: bool, steer: bool) -> None:
+    if brain_container is None:
+        return
+    try:
+        _MID_TURN_GATES[brain_container] = (mail is True, steer is True)
+    except TypeError:
+        pass
+
+
+def mid_turn_gates_for(brain_container: Any) -> tuple[bool, bool]:
+    """Return ``(mid_turn_mail, mid_turn_steer)`` negotiated for ``brain_container``."""
+    if brain_container is None:
+        return (False, False)
+    try:
+        return _MID_TURN_GATES.get(brain_container, (False, False))
+    except TypeError:
+        return (False, False)
+
+
 def negotiate_and_latch(brain_container: Any, params: Any, *, hosted: bool) -> dict[str, Any]:
     """Negotiate the initialize request and latch the session-message and handoff grants."""
     requested = params.get("chat_workspace_capabilities") if isinstance(params, dict) else None
     negotiated = negotiate(requested, hosted=hosted)
     latch_session_messages(brain_container, session_messages_negotiated(negotiated))
     latch_session_handoff(brain_container, session_handoff_negotiated(negotiated))
+    latch_mid_turn_gates(
+        brain_container,
+        mail=negotiated.get("mid_turn_mail") is True,
+        steer=negotiated.get("mid_turn_steer") is True,
+    )
     return negotiated
 
 
@@ -122,3 +149,31 @@ def session_handoff_negotiated(capabilities: Any) -> bool:
     return isinstance(capabilities, dict) and SESSION_HANDOFF_CONTEXT_KIND in (
         capabilities.get("context_kinds") or []
     )
+
+
+def sync_multiplexer_capabilities(multiplexer: Any, brain_container: Any) -> None:
+    """Sync host policy and negotiated mid-turn mail/steer gates to the multiplexer (JB-206)."""
+    from sidecar.ai.host_policy import container_host_policy_is_enforced
+
+    mail_enabled, steer_enabled = mid_turn_gates_for(brain_container)
+    multiplexer.host_policy_enforced = container_host_policy_is_enforced(brain_container)
+    multiplexer.mid_turn_mail_enabled = mail_enabled
+    multiplexer.mid_turn_steer_enabled = steer_enabled
+
+
+def dispatch_gated_session_notification(
+    method: str, handler: Any, params: Any, lookup: Any, logger: Any, transport: Any,
+) -> None:
+    """Gate mid-turn mail and steer notifications by negotiated capabilities (JB-206)."""
+    hosted = bool(getattr(transport, "host_policy_enforced", False))
+    mail_ok = not hosted and getattr(transport, "mid_turn_mail_enabled", None) is not False
+    steer_ok = not hosted and getattr(transport, "mid_turn_steer_enabled", None) is not False
+    if (method == "session.mail_arrived" and not mail_ok) or (
+        method in {"session.user_steer_arrived", "session.user_steer_withdrawn"} and not steer_ok
+    ):
+        logger.warning(
+            "Ignored unnegotiated session turn notification",
+            extra={"event": "sidecar.runtime.session_notification.unnegotiated", "method": method},
+        )
+        return
+    handler(params, lookup, logger)

@@ -123,8 +123,29 @@ function offerChecked(service, { sessionId, itemId, prompt, attachments }) {
   }
   const images = list.filter((entry) => String(entry.kind || '').trim().toLowerCase() === 'image');
   if (images.length > MAX_STEER_IMAGES) return refuse('over_budget');
+  const { resolveTurnAttachmentBudget } = require('./managed-sidecar-chat-helpers');
+  const { estimateMessagesTokens } = require('./context-budget-trimmer');
+  const sessionSummary = service?.sessionStore?.getSessionSummary?.(sessionId) || null;
+  const turnBudget = resolveTurnAttachmentBudget(service, sessionSummary);
+  const storedHistoryTokens = Number(sessionSummary?.context_usage?.prompt_tokens)
+    || Number(sessionSummary?.context_usage?.total_tokens)
+    || 0;
+  let historyTokens = Number.isFinite(storedHistoryTokens) && storedHistoryTokens > 0
+    ? storedHistoryTokens
+    : 0;
+  const storedMessages = service?.sessionStore?.getSession?.(sessionId)?.messages;
+  if (Array.isArray(storedMessages) && storedMessages.length) {
+    historyTokens = Math.max(historyTokens, estimateMessagesTokens(storedMessages));
+  }
+  // JB-199: charge existing conversation history, tool schemas, prior steers, and current prompt.
+  const steerTokens = Math.ceil((state.acceptedBytes + Buffer.byteLength(prompt, 'utf8')) / 4);
+  const steerBudget = {
+    ...turnBudget,
+    historyTokens: historyTokens + steerTokens,
+    totalCharLimit: MAX_STEER_BYTES,
+  };
   // An image-only message still reaches the model as a user turn; the images ride beside this line.
-  const content = buildPromptWithAttachments(prompt, list) || (images.length ? IMAGE_ONLY_CONTENT : '');
+  const content = buildPromptWithAttachments(prompt, list, steerBudget) || (images.length ? IMAGE_ONLY_CONTENT : '');
   if (!content) return refuse('invalid');
   const bytes = Buffer.byteLength(content, 'utf8');
   if (state.reserved.size >= MAX_STEER_ITEMS || state.acceptedBytes + bytes > MAX_STEER_BYTES
@@ -135,7 +156,7 @@ function offerChecked(service, { sessionId, itemId, prompt, attachments }) {
     return refuse('invalid');
   }
   state.reserved.set(itemId, {
-    prompt: prompt.trim(), attachments: normalizeAttachmentMetadataList(budgetAttachmentEntries(list).accepted),
+    prompt: prompt.trim(), attachments: normalizeAttachmentMetadataList(budgetAttachmentEntries(list, steerBudget).accepted),
   });
   let sent;
   try {

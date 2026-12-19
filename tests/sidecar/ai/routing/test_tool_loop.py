@@ -3238,6 +3238,7 @@ def test_web_calls_capped_at_new_default_per_turn() -> None:
         mcp_client=mcp_client,
         extra_snapshot_tools=("web_search",),
     )
+    router._config = replace(router._config, max_web_tool_calls_per_turn=100)
     events: list[object] = []
 
     router.build_chat_decision(
@@ -3254,7 +3255,8 @@ def test_web_calls_capped_at_new_default_per_turn() -> None:
         ),
     )
 
-    assert RuntimeConfig().max_web_tool_calls_per_turn == 100
+    assert RuntimeConfig().max_web_tool_calls_per_turn == 0
+    assert RuntimeConfig().cloud_max_web_tool_calls_per_turn == 100
     web_blocks = _web_per_turn_blocks(events)
     assert len(web_blocks) == 1
     assert web_blocks[0].metadata["cap"] == 100

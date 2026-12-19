@@ -94,6 +94,13 @@ def _reason(value: Any, fallback: str) -> str:
     return str(reason or fallback)[:200]
 
 
+class _UnansweredInferenceExchange(InferenceAdmissionRefused):
+    """Admit exchange ended ambiguously after bytes may have reached the host (JB-205)."""
+
+
+_UNANSWERED_STAGES = frozenset({"write_failed", "cancelled", "timeout", "incomplete", "read_failed"})
+
+
 _EXCHANGE_ERRORS = {
     "bridge_unavailable": "inference_authority_bridge_unavailable",
     "not_serializable": "inference_request_not_serializable",
@@ -134,9 +141,13 @@ def _exchange(  # noqa: PLR0913
             max_request_bytes=_MAX_REQUEST_BYTES,
         )
     except ReverseRpcError as error:
-        raise InferenceAdmissionRefused(
-            _EXCHANGE_ERRORS.get(error.stage, "inference_rejected")
-        ) from error
+        reason = _EXCHANGE_ERRORS.get(error.stage, "inference_rejected")
+        err_cls = (
+            _UnansweredInferenceExchange
+            if error.stage in _UNANSWERED_STAGES
+            else InferenceAdmissionRefused
+        )
+        raise err_cls(reason) from error
     response_error = response_error_reason(response, "inference_rejected")
     if response_error is not None:
         raise InferenceAdmissionRefused(response_error)
@@ -345,22 +356,46 @@ def _build_callback(  # noqa: PLR0913
                 "authority_revision": authority_revision_cell[0],
                 "operation_id": operation_id,
             }
-            result = _exchange(
-                params={
-                    **base_params,
-                    "phase": "admit",
-                    "engine_type": trusted_engine_type,
-                    **({"maxima": _reservation_maxima(context)} if require_budget else {}),
-                },
-                operation_id=operation_id,
-                expected_statuses=frozenset({"granted", "waiting", "rejected"}),
-                write_message=write_message,
-                response_reader_factory=response_reader_factory,
-                # Electron answers an admit at once. Reading its answer through a
-                # cancel means a grant is never left unsettled (stranded capacity).
-                cancel_handle=None,
-                timeout_seconds=_ADMIT_TIMEOUT_SECONDS,
-            )
+            try:
+                result = _exchange(
+                    params={
+                        **base_params,
+                        "phase": "admit",
+                        "engine_type": trusted_engine_type,
+                        **({"maxima": _reservation_maxima(context)} if require_budget else {}),
+                    },
+                    operation_id=operation_id,
+                    expected_statuses=frozenset({"granted", "waiting", "rejected"}),
+                    write_message=write_message,
+                    response_reader_factory=response_reader_factory,
+                    # Electron answers an admit at once. Reading its answer through a
+                    # cancel means a grant is never left unsettled (stranded capacity).
+                    cancel_handle=None,
+                    timeout_seconds=_ADMIT_TIMEOUT_SECONDS,
+                )
+            except _UnansweredInferenceExchange:
+                # JB-205: best-effort compensating settle so a late grant does not
+                # strand lane capacity until the request closes.
+                try:
+                    _exchange(
+                        params={
+                            **base_params,
+                            "phase": "settle",
+                            "status": "cancelled",
+                            "cleanup": "confirmed",
+                            "consumption": "unknown",
+                            "charge_consumption": True,
+                        },
+                        operation_id=operation_id,
+                        expected_statuses=frozenset({"settled", "rejected"}),
+                        write_message=write_message,
+                        response_reader_factory=response_reader_factory,
+                        cancel_handle=None,
+                        timeout_seconds=_SETTLE_TIMEOUT_SECONDS,
+                    )
+                except Exception:  # noqa: BLE001 - compensation is best-effort
+                    pass
+                raise
             return base_params, result
 
         base_params, result = _admit_waiting_for_capacity(

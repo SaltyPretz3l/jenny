@@ -36,11 +36,11 @@ def test_local_per_chat_tool_budget_defaults_to_the_cloud_budget() -> None:
     local = parse_runtime_config({"engine_type": "llama-server"})
     cloud = parse_runtime_config({"engine_type": "chatgpt"})
 
-    assert local.max_tool_calls_per_session == 10_000
-    assert effective_max_tool_calls_per_session(local) == 10_000
+    assert local.max_tool_calls_per_session == 0
+    assert effective_max_tool_calls_per_session(local) == 0
     assert effective_max_tool_calls_per_session(cloud) == 10_000
-    assert policy_from_config(local).max_tool_calls_per_session == 10_000
-    # User-adjustable up to the shared ceiling; values above it fail open to the default.
+    assert policy_from_config(local).max_tool_calls_per_session == 0
+    # User-adjustable up to the shared ceiling; values above it fail open to the default (0 = unlimited).
     assert parse_runtime_config({"max_tool_calls_per_session": 150}).max_tool_calls_per_session == 150
     assert (
         parse_runtime_config({"max_tool_calls_per_session": 100_000}).max_tool_calls_per_session
@@ -48,7 +48,7 @@ def test_local_per_chat_tool_budget_defaults_to_the_cloud_budget() -> None:
     )
     assert (
         parse_runtime_config({"max_tool_calls_per_session": 100_001}).max_tool_calls_per_session
-        == 10_000
+        == 0
     )
 
 

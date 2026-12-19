@@ -33,7 +33,7 @@ test('the owner sees pending and active members with device fingerprints; a memb
   ]);
   const patEntry = asOwner.members.find((member) => member.member_id === pat.member_id);
   assert.deepEqual(Object.keys(patEntry), [
-    'member_id', 'display_name', 'role', 'state', 'created_at', 'admitted_at', 'devices']);
+    'member_id', 'display_name', 'role', 'state', 'avatar_icon', 'avatar_color', 'created_at', 'admitted_at', 'devices']);
   assert.equal(patEntry.admitted_at, null);
   assert.deepEqual(patEntry.devices, [{
     device_id: pat.device_id, label: 'Laptop', state: 'active', fingerprint: fingerprintOf(pat.key),
@@ -43,9 +43,9 @@ test('the owner sees pending and active members with device fingerprints; a memb
 
   const asMember = await f.send(alice, 'team.members.list');
   assert.deepEqual(asMember.members, [
-    { member_id: owner.member_id, display_name: 'Olive Owner', role: 'owner', state: 'active' },
-    { member_id: alice.member_id, display_name: 'Alice', role: 'member', state: 'active' },
-    { member_id: rae.member_id, display_name: 'Rae', role: 'read_only', state: 'active' },
+    { member_id: owner.member_id, display_name: 'Olive Owner', role: 'owner', state: 'active', avatar_icon: null, avatar_color: null },
+    { member_id: alice.member_id, display_name: 'Alice', role: 'member', state: 'active', avatar_icon: null, avatar_color: null },
+    { member_id: rae.member_id, display_name: 'Rae', role: 'read_only', state: 'active', avatar_icon: null, avatar_color: null },
   ]);
   assert.equal(JSON.stringify(asMember).includes('devices'), false);
   assert.equal(JSON.stringify(asMember).includes(pat.member_id), false);

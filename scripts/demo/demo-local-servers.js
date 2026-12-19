@@ -96,6 +96,7 @@ async function startMockLocalLlmServer({
   replies = [
     'Checked `src/parser.js`: currency-prefix parsing stays clean if we strip a leading `$` before splitting commas. Ready to apply once approved under Second Eyes.',
   ],
+  responder = null,
   chunkDelayMs = 28,
 } = {}) {
   let turnIndex = 0;
@@ -125,18 +126,36 @@ async function startMockLocalLlmServer({
         } catch (_error) {
           // Keep default empty object on malformed JSON.
         }
-        const replyText = replies[turnIndex % replies.length] || 'Done.';
+        const currentTurn = turnIndex;
         turnIndex += 1;
+        const custom = typeof responder === 'function' ? responder(parsed, { turnIndex: currentTurn }) : null;
+        const replyText = custom && typeof custom === 'object'
+          ? String(custom.content || '')
+          : (typeof custom === 'string' ? custom : (replies[currentTurn % replies.length] || 'Done.'));
+        const toolCalls = custom && Array.isArray(custom.tool_calls) && custom.tool_calls.length > 0
+          ? custom.tool_calls
+          : null;
         const created = Math.floor(Date.now() / 1000);
         const completionId = `chatcmpl_demo_${turnIndex}`;
         if (parsed.stream === false) {
+          const message = { role: 'assistant', content: replyText };
+          if (toolCalls) {
+            message.tool_calls = toolCalls.map((call, index) => ({
+              id: call.id || `call_demo_${turnIndex}_${index}`,
+              type: 'function',
+              function: {
+                name: call.name,
+                arguments: typeof call.arguments === 'string' ? call.arguments : JSON.stringify(call.arguments || {}),
+              },
+            }));
+          }
           res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({
             id: completionId,
             object: 'chat.completion',
             created,
             model: modelId,
-            choices: [{ index: 0, message: { role: 'assistant', content: replyText }, finish_reason: 'stop' }],
+            choices: [{ index: 0, message, finish_reason: toolCalls ? 'tool_calls' : 'stop' }],
           }));
           return;
         }
@@ -166,7 +185,26 @@ async function startMockLocalLlmServer({
             setTimeout(step, Math.max(0, Number(chunkDelayMs) || 0));
             return;
           }
-          writeChunk({}, 'stop');
+          if (toolCalls) {
+            toolCalls.forEach((call, index) => {
+              writeChunk({
+                tool_calls: [{
+                  index,
+                  id: call.id || `call_demo_${turnIndex}_${index}`,
+                  type: 'function',
+                  function: {
+                    name: call.name,
+                    arguments: typeof call.arguments === 'string'
+                      ? call.arguments
+                      : JSON.stringify(call.arguments || {}),
+                  },
+                }],
+              });
+            });
+            writeChunk({}, 'tool_calls');
+          } else {
+            writeChunk({}, 'stop');
+          }
           res.write('data: [DONE]\n\n');
           res.end();
         };

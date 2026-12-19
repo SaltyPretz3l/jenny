@@ -116,6 +116,13 @@ def open_locked(duckdb: Any, request: dict[str, Any]) -> Any:
     con.execute("SET allowed_paths = ?", [allowed])
     deadline = time.monotonic() + int(request["max_execution_ms"]) / 1000.0
     is_query = request.get("op") != "inspect"
+    sqlite_snapshot_dir = str(request["spill_dir"])
+    sqlite_snapshot_budget = [
+        min(
+            _sqlite.MAX_WAL_SNAPSHOT_BYTES,
+            max(1, int(request["max_spill_gb"])) * 1024 * 1024 * 1024,
+        )
+    ]
     for source in request["sources"]:
         reader = source["reader"]
         if reader == "excel":
@@ -123,7 +130,13 @@ def open_locked(duckdb: Any, request: dict[str, Any]) -> Any:
                 _excel.stage_excel_source(con, source, deadline)
         elif reader == "sqlite":
             if is_query:
-                _sqlite.stage_sqlite_source(con, source, deadline)
+                _sqlite.stage_sqlite_source(
+                    con,
+                    source,
+                    deadline,
+                    snapshot_dir=sqlite_snapshot_dir,
+                    snapshot_budget=sqlite_snapshot_budget,
+                )
         else:
             view_name = _quote_ident(source["name"])
             con.execute(f"CREATE VIEW {view_name} AS SELECT * FROM {_reader_call(source)}")

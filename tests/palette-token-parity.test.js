@@ -50,6 +50,14 @@ const SYNTAX_TOKENS = [
   '--syntax-constant',
 ];
 
+const STATE_TOKENS = [
+  '--state-info',
+  '--state-warning',
+  '--state-success',
+  '--state-danger',
+  '--state-pending',
+];
+
 function listFiles(dir, extensions, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
@@ -89,14 +97,14 @@ test('every palette sheet sets every palette token', () => {
   assert.deepEqual(failures, [], failures.join('\n'));
 });
 
-test('every palette, Midnight included, sets the eight editor colours', () => {
+test('every palette, Midnight included, sets the eight editor colours and five semantic state colours', () => {
   const foundation = readFoundationTokens();
   const failures = [];
   for (const { file, tokens } of [{ file: 'foundation.css', tokens: foundation }, ...sheets]) {
-    const missing = SYNTAX_TOKENS.filter((name) => !tokens.has(name));
+    const missing = [...SYNTAX_TOKENS, ...STATE_TOKENS].filter((name) => !tokens.has(name));
     if (missing.length) failures.push(`${file}: ${missing.join(', ')}`);
   }
-  assert.deepEqual(failures, [], `editor colours missing:\n${failures.join('\n')}`);
+  assert.deepEqual(failures, [], `editor or semantic state colours missing:\n${failures.join('\n')}`);
 });
 
 test('every token a palette sets is read somewhere', () => {

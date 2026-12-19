@@ -310,10 +310,12 @@ def test_parse_runtime_config_reads_max_tools_per_turn() -> None:
 
 
 def test_parse_runtime_config_clamps_max_tools_per_turn_to_bounds() -> None:
-    assert parse_runtime_config({"max_tools_per_turn": 0}).max_tools_per_turn == 500
+    assert parse_runtime_config({"max_tools_per_turn": 0}).max_tools_per_turn == 0
     assert parse_runtime_config({"max_tools_per_turn": 200}).max_tools_per_turn == 200
     assert parse_runtime_config({"max_tools_per_turn": 1000}).max_tools_per_turn == 1000
-    assert parse_runtime_config({"max_tools_per_turn": 1001}).max_tools_per_turn == 500
+    assert parse_runtime_config({"max_tools_per_turn": 100_000}).max_tools_per_turn == 100_000
+    assert parse_runtime_config({"max_tools_per_turn": 100_001}).max_tools_per_turn == 0
+    assert parse_runtime_config({"max_tools_per_turn": -1}).max_tools_per_turn == 0
 
 
 @pytest.mark.parametrize(
@@ -328,14 +330,14 @@ def test_parse_runtime_config_rejects_nonfinite_or_non_integral_integer_fields(
         {"tool_policy_snapshot": {"version": invalid_value, "rules": []}}
     )
 
-    assert config.max_tools_per_turn == 500
+    assert config.max_tools_per_turn == 0
     assert snapshot_config.tool_policy_snapshot is not None
     assert snapshot_config.tool_policy_snapshot.version == 1
 
 
 def test_parse_runtime_config_defaults_max_tools_per_turn() -> None:
     config = parse_runtime_config({})
-    assert config.max_tools_per_turn == 500
+    assert config.max_tools_per_turn == 0
 
 
 def test_parse_runtime_config_reads_loop_caps() -> None:
@@ -360,8 +362,8 @@ def test_parse_runtime_config_defaults_loop_caps() -> None:
     config = parse_runtime_config({})
 
     assert config.max_loop_iterations == 8
-    assert config.max_chat_loop_iterations == 300
-    assert config.max_task_loop_iterations == 300
+    assert config.max_chat_loop_iterations == 0
+    assert config.max_task_loop_iterations == 0
     assert config.max_sub_agent_loop_iterations == 60
     assert config.max_sub_agent_concurrency == 1
     assert config.max_cloud_sub_agent_concurrency == 3
@@ -370,13 +372,15 @@ def test_parse_runtime_config_defaults_loop_caps() -> None:
 def test_parse_runtime_config_clamps_loop_caps() -> None:
     assert parse_runtime_config({"max_loop_iterations": 0}).max_loop_iterations == 8
     assert parse_runtime_config({"max_loop_iterations": 99}).max_loop_iterations == 8
-    assert parse_runtime_config({"max_chat_loop_iterations": 0}).max_chat_loop_iterations == 300
+    assert parse_runtime_config({"max_chat_loop_iterations": 0}).max_chat_loop_iterations == 0
     assert parse_runtime_config({"max_chat_loop_iterations": 1000}).max_chat_loop_iterations == 1000
-    assert parse_runtime_config({"max_chat_loop_iterations": 1001}).max_chat_loop_iterations == 300
-    assert parse_runtime_config({"max_task_loop_iterations": 0}).max_task_loop_iterations == 300
+    assert parse_runtime_config({"max_chat_loop_iterations": 10_000}).max_chat_loop_iterations == 10_000
+    assert parse_runtime_config({"max_chat_loop_iterations": 10_001}).max_chat_loop_iterations == 0
+    assert parse_runtime_config({"max_task_loop_iterations": 0}).max_task_loop_iterations == 0
     assert parse_runtime_config({"max_task_loop_iterations": 99}).max_task_loop_iterations == 99
     assert parse_runtime_config({"max_task_loop_iterations": 1000}).max_task_loop_iterations == 1000
-    assert parse_runtime_config({"max_task_loop_iterations": 1001}).max_task_loop_iterations == 300
+    assert parse_runtime_config({"max_task_loop_iterations": 10_000}).max_task_loop_iterations == 10_000
+    assert parse_runtime_config({"max_task_loop_iterations": 10_001}).max_task_loop_iterations == 0
     assert (
         parse_runtime_config({"max_sub_agent_loop_iterations": 0}).max_sub_agent_loop_iterations
         == 60
@@ -416,9 +420,9 @@ def test_parse_runtime_config_reads_phase10_tool_budget_caps() -> None:
 def test_parse_runtime_config_defaults_phase10_tool_budget_caps() -> None:
     config = parse_runtime_config({})
 
-    assert config.max_web_tool_calls_per_turn == 100
+    assert config.max_web_tool_calls_per_turn == 0
     assert config.max_code_intelligence_tool_calls_per_turn == 50
-    assert config.max_tool_calls_per_session == 10_000
+    assert config.max_tool_calls_per_session == 0
 
 
 def test_parse_runtime_config_defaults_cloud_loop_profile_caps() -> None:
@@ -511,20 +515,20 @@ def test_parse_runtime_config_clamps_cloud_loop_profile_caps() -> None:
 
 
 def test_parse_runtime_config_local_working_time_default_and_ceiling() -> None:
-    # Out-of-range values fall back to the default; a stored old default stays.
-    assert RuntimeConfig().max_loop_wall_seconds == 7_200.0
-    assert parse_runtime_config({}).max_loop_wall_seconds == 7_200.0
+    # Out-of-range values fall back to the default (0.0 = explicit unlimited); explicit finite caps stay.
+    assert RuntimeConfig().max_loop_wall_seconds == 0.0
+    assert parse_runtime_config({}).max_loop_wall_seconds == 0.0
+    assert parse_runtime_config({"max_loop_wall_seconds": 0.0}).max_loop_wall_seconds == 0.0
     assert parse_runtime_config({"max_loop_wall_seconds": 28_800.0}).max_loop_wall_seconds == 28_800.0
     assert parse_runtime_config({"max_loop_wall_seconds": 3_600.0}).max_loop_wall_seconds == 3_600.0
     assert parse_runtime_config({"max_loop_wall_seconds": 86_400.0}).max_loop_wall_seconds == 86_400.0
-    assert parse_runtime_config({"max_loop_wall_seconds": 86_430.0}).max_loop_wall_seconds == 7_200.0
-    assert parse_runtime_config({"max_loop_wall_seconds": 29.0}).max_loop_wall_seconds == 7_200.0
+    assert parse_runtime_config({"max_loop_wall_seconds": 86_430.0}).max_loop_wall_seconds == 0.0
+    assert parse_runtime_config({"max_loop_wall_seconds": -1.0}).max_loop_wall_seconds == 0.0
 
 
 def test_parse_runtime_config_cloud_bounds_admit_values_the_local_bounds_reject() -> None:
     # The local keys cap wall clock at 86400s / tool timeout at 600s; the cloud tool
-    # timeout accepts more. Tools per turn (1000) and per-chat calls (100000) share
-    # one ceiling on both profiles.
+    # timeout accepts more. Local explicit unlimited is 0; cloud retains bounded caps.
     config = parse_runtime_config(
         {
             "max_loop_wall_seconds": 90_000.0,
@@ -538,7 +542,7 @@ def test_parse_runtime_config_cloud_bounds_admit_values_the_local_bounds_reject(
         }
     )
 
-    assert config.max_loop_wall_seconds == 7_200.0
+    assert config.max_loop_wall_seconds == 0.0
     assert config.tools_execution_timeout_seconds == 120.0
     assert config.max_tools_per_turn == 1000
     assert config.max_tool_calls_per_session == 100_000
@@ -1210,12 +1214,18 @@ def test_parse_runtime_config_normalizes_drawing_instructions() -> None:
 
 
 def test_parse_runtime_config_normalizes_auto_approve_streak_cap() -> None:
+    from sidecar.ai.routing.request_safety import request_safety_from_params
+
     assert parse_runtime_config({}).auto_approve_streak_cap == 250
     assert parse_runtime_config({"auto_approve_streak_cap": 0}).auto_approve_streak_cap == 0
     assert parse_runtime_config({"auto_approve_streak_cap": -10}).auto_approve_streak_cap == 0
     assert parse_runtime_config({"auto_approve_streak_cap": 0.5}).auto_approve_streak_cap == 0
     assert parse_runtime_config({"auto_approve_streak_cap": 250.9}).auto_approve_streak_cap == 250
-    assert parse_runtime_config({"auto_approve_streak_cap": 900}).auto_approve_streak_cap == 500
+    assert parse_runtime_config({"auto_approve_streak_cap": 1000}).auto_approve_streak_cap == 1000
+    assert parse_runtime_config({"auto_approve_streak_cap": 10_000}).auto_approve_streak_cap == 10_000
+    assert parse_runtime_config({"auto_approve_streak_cap": 15_000}).auto_approve_streak_cap == 10_000
+    req_1000 = request_safety_from_params({"auto_approve_streak_cap": 1000})
+    assert req_1000 is not None and req_1000.auto_approve_streak_cap == 1000
     for value in (None, "50", "", float("nan"), {}):
         assert parse_runtime_config({"auto_approve_streak_cap": value}).auto_approve_streak_cap == 250
 

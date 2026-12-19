@@ -225,7 +225,7 @@
       if (model.taskPhase(item.state) !== 'running') return;
       const source = text(item.source_kind);
       const opId = text(item.operation_id) || `row-${index}`;
-      const stopping = text(item.state) === 'killing';
+      const stopping = text(item.state) === 'killing' && !item.stop_retryable;
       if (source === 'background_job') {
         const jobId = text(item.job_id);
         const command = text(item.command) || jt('chat.backgroundJobs.backgroundJob', 'background job');

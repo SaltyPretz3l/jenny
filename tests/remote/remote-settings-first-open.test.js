@@ -87,7 +87,8 @@ function browserUtils() {
     appearanceUtils: require('../../shared/appearance-utils'), rendererSettingsSupport: require('../../renderer/shell/renderer-settings-support'),
     rendererSettingsCoreRenderers: require('../../renderer/shell/renderer-settings-core-renderers'), rendererSettingsSectionRegistry: require('../../renderer/shell/renderer-settings-section-registry'),
     rendererSettingsFoundation: require('../../renderer/shell/renderer-settings-foundation'), rendererSettingsControlTowerUtils: require('../../renderer/shell/renderer-settings-control-tower-utils'),
-    rendererSettingsLazyRenderers: require('../../renderer/shell/renderer-settings-lazy-renderers'), rendererSettingsV2Surfaces: require('../../renderer/shell/renderer-settings-v2-surfaces') };
+    rendererSettingsLazyRenderers: require('../../renderer/shell/renderer-settings-lazy-renderers'), rendererSettingsV2Surfaces: require('../../renderer/shell/renderer-settings-v2-surfaces'),
+    rendererSettingsAppearancePicker: require('../../renderer/shell/renderer-settings-appearance-picker') };
   sandbox.globalThis = sandbox;
   vm.runInNewContext(SOURCE, sandbox, { filename: 'renderer-settings-utils.js' });
   return { utils: sandbox.rendererSettingsUtils, amdRequireCalls };

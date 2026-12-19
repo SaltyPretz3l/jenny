@@ -33,6 +33,7 @@
   function createCommandSandboxOffer({ bridge, showToastMessage, openSettingsSection, storage, deferWhile, recheckMs = RECHECK_MS, maxRechecks = MAX_RECHECKS } = {}) {
     let started = false;
     let shown = false;
+    let answered = false;
     let unsubscribe = null;
     let timer = null; // the re-check while the offer is held back
     let rounds = 0;
@@ -50,13 +51,28 @@
       try { return Promise.resolve(call()).catch(() => null); } catch (_error) { return Promise.resolve(null); }
     };
 
+    function markAnswered() {
+      if (answered) return Promise.resolve(null);
+      answered = true;
+      return settle(() => bridge.setEnabled({ enabled: false })).then(() => null);
+    }
+
     function turnOn() {
+      answered = true;
       return settle(() => bridge.setEnabled({ enabled: true })).then((answer) => {
         if ((!answer || answer.ok === false) && typeof openSettingsSection === 'function') openSettingsSection('tools');
       });
     }
 
-    const keep = () => settle(() => bridge.setEnabled({ enabled: false })).then(() => null);
+    function openTools() {
+      const done = markAnswered();
+      if (typeof openSettingsSection === 'function') openSettingsSection('tools');
+      return done;
+    }
+
+    function onExpire() {
+      return markAnswered();
+    }
 
     // Held back: look again after `recheckMs`, up to `maxRechecks` timer rounds (a state change looks again either way and
     // does not spend a round).
@@ -73,14 +89,15 @@
       shown = true;
       try { if (storage) storage.setItem(SHOWN_KEY, '1'); } catch (_error) { /* a mark that cannot be kept is not a reason to skip the offer */ }
       try {
-        showToastMessage(jt('commandSandbox.offer.body', 'Docker is installed on this computer. Jenny can run the commands a model asks for in a sandbox with no network, instead of directly on this computer. Nothing changes unless you turn it on.'), {
-          title: jt('commandSandbox.offer.title', 'Run commands in a sandbox?'),
+        showToastMessage(jt('commandSandbox.offer.body', 'Commands can run offline inside Docker instead of directly on this PC.'), {
+          title: jt('commandSandbox.offer.title', 'Docker sandbox available'),
           tone: 'info',
-          sticky: true,
+          sticky: false,
           dedupeKey: 'command-sandbox-offer',
+          onExpire,
           actions: [
-            { id: 'command_sandbox_offer_turn_on', label: jt('commandSandbox.offer.turnOn', 'Turn it on'), onClick: turnOn },
-            { id: 'command_sandbox_offer_keep', label: jt('commandSandbox.offer.keep', 'Keep commands on this computer'), onClick: keep },
+            { id: 'command_sandbox_offer_turn_on', label: jt('commandSandbox.offer.turnOn', 'Turn on'), kind: 'secondary', onClick: turnOn },
+            { id: 'command_sandbox_offer_settings', label: jt('commandSandbox.offer.settings', 'Open Settings \u203A Tools'), onClick: openTools },
           ],
         });
       } catch (_error) { /* a toast is a courtesy */ }

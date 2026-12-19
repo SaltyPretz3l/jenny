@@ -173,15 +173,123 @@ function hasSeparateStorageRoot() {
   return Boolean(resolvedRoot && resolvedRoot.source === 'setting');
 }
 
+// Row 261: resolves the single effective directory for Jenny-managed model files.
+// When `modelsDownloadDir` is set (e.g. `~/Jenny Models` on fresh profiles or a
+// user-chosen folder), it is used directly without appending a duplicate `models`
+// child and without redirecting unrelated profile data (engines, runtimes, DBs).
+// Otherwise falls back to `<storageRoot>/models` so existing profiles stay untouched.
+function resolveModelsDirectory({
+  userDataPath = '',
+  storageRoot = '',
+  modelsDownloadDir = '',
+  platform = process.platform,
+  fsApi = fs,
+} = {}) {
+  const pathApi = platform === 'win32' ? path.win32 : path.posix;
+  const configured = typeof modelsDownloadDir === 'string' ? modelsDownloadDir.trim() : '';
+  if (configured) {
+    const check = resolveStorageRoot({ userDataPath, configured, platform, fsApi });
+    if (!check.problem && check.root) {
+      return {
+        source: 'download_dir',
+        dir: check.root,
+        configured,
+        missing: check.missing === true,
+        problem: null,
+      };
+    }
+    return {
+      source: 'download_dir',
+      dir: '',
+      configured,
+      missing: false,
+      problem: check.problem || 'it is not a valid local folder',
+    };
+  }
+  const base = String(storageRoot || userDataPath || '').trim();
+  return {
+    source: 'storage_root',
+    dir: base ? pathApi.join(base, 'models') : '',
+    configured: '',
+    missing: false,
+    problem: null,
+  };
+}
+
+function getModelsDirectory(app, shellConfigService = null, { platform = process.platform, fsApi = fs } = {}) {
+  const userDataPath = (() => {
+    try { return app && typeof app.getPath === 'function' ? app.getPath('userData') : ''; } catch (_error) { return ''; }
+  })();
+  const storageRoot = getStorageRoot(app);
+  const configured = String(shellConfigService?.getState?.()?.storage?.modelsDownloadDir || '').trim();
+  const resolved = resolveModelsDirectory({ userDataPath, storageRoot, modelsDownloadDir: configured, platform, fsApi });
+  if (!resolved.problem && resolved.dir) return resolved.dir;
+  return path.join(storageRoot || userDataPath, 'models');
+}
+
+// Row 261: when a destination drive is tight on free space, suggest another local
+// drive that has enough room without ever switching silently.
+async function suggestAlternateLocalDrive({
+  excludePath = '',
+  requiredBytes = 0,
+  folderName = 'Jenny Models',
+  platform = process.platform,
+  fsApi = fs,
+  statfsImpl = fs.promises.statfs,
+} = {}) {
+  if (typeof statfsImpl !== 'function') return null;
+  const need = Number(requiredBytes) > 0 ? Number(requiredBytes) : 0;
+  const pathApi = platform === 'win32' ? path.win32 : path.posix;
+  const excludeRoot = excludePath ? pathApi.parse(pathApi.resolve(excludePath)).root.toLowerCase() : '';
+  const candidates = [];
+  if (platform === 'win32') {
+    for (let code = 67; code <= 90; code += 1) {
+      const root = `${String.fromCharCode(code)}:\\`;
+      if (root.toLowerCase() === excludeRoot) continue;
+      try {
+        if (fsApi.existsSync(root)) candidates.push(root);
+      } catch (_error) { /* ignore inaccessible drive */ }
+    }
+  } else if (platform === 'darwin') {
+    try {
+      for (const name of fsApi.readdirSync('/Volumes')) {
+        const vol = pathApi.join('/Volumes', name);
+        if (vol.toLowerCase() === excludeRoot) continue;
+        candidates.push(vol);
+      }
+    } catch (_error) { /* ignore */ }
+  }
+  let best = null;
+  for (const root of candidates) {
+    try {
+      const info = await statfsImpl(root);
+      const freeBytes = Number(info?.bavail) * Number(info?.bsize);
+      if (!Number.isFinite(freeBytes) || freeBytes <= 0) continue;
+      if (need > 0 && freeBytes < need) continue;
+      if (!best || freeBytes > best.freeBytes) {
+        best = {
+          drive: root,
+          freeBytes,
+          suggestedPath: pathApi.join(root, folderName),
+        };
+      }
+    } catch (_error) { /* ignore unreadable volume */ }
+  }
+  return best;
+}
+
 function resetStorageRootForTests() {
   resolvedRoot = null;
 }
 
 module.exports = {
   applyStorageRoot,
+  getModelsDirectory,
   getStorageRoot,
   hasSeparateStorageRoot,
   readConfiguredModelsFolder,
   resetStorageRootForTests,
+  resolveModelsDirectory,
   resolveStorageRoot,
+  suggestAlternateLocalDrive,
 };

@@ -170,6 +170,7 @@ class BackendService extends EventEmitter {
       // chat chunks — see services/backend/ollama-process-manager.js).
       onEngineActivity: () => {
         try {
+          // Server telemetry is process-wide. Background generations are absent from activeStreams.
           this.sidecarClient?.notifyEngineActivity?.();
         } catch (_error) {
           /* best-effort */

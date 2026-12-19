@@ -344,6 +344,20 @@ def _read_only_command_listed(descriptor: CanonicalToolDescriptor, config: Any) 
     )
 
 
+GENERAL_SCRATCH_ALLOWED_TOOLS = frozenset(
+    {
+        "read_file",
+        "write_file",
+        "edit_file",
+        "move_file",
+        "delete_file",
+        "list_dir",
+        "glob_files",
+        "grep_search",
+    }
+)
+
+
 def _strict_safety_mode_blocks(
     descriptor: CanonicalToolDescriptor,
     context: ToolAssemblyContext,
@@ -393,8 +407,12 @@ def _base_unavailable_reason(
         return PLATFORM_UNSUPPORTED_REASON
     if descriptor.tool_family == "computer_use" and not context.engine_supports_vision:
         return VISION_REQUIRED_REASON
-    if descriptor.availability.workspace_required and not _workspace_root_present(context):
-        return WORKSPACE_REQUIRED_REASON
+    if descriptor.availability.workspace_required:
+        if getattr(context.config, "general_scratch_only", False):
+            if descriptor.name not in GENERAL_SCRATCH_ALLOWED_TOOLS:
+                return WORKSPACE_REQUIRED_REASON
+        elif not _workspace_root_present(context):
+            return WORKSPACE_REQUIRED_REASON
     if not descriptor.runtime_registered:
         return RUNTIME_UNAVAILABLE_REASON
     if context.enforce_mode_policy:

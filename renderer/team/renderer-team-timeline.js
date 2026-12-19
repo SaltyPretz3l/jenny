@@ -210,7 +210,7 @@
         const jennyAfter = jenny().afterFor(message, c, { frame: jenny().liveFrame(chat, teamId, channelId, message.id) });
         const block = files.row(message, c); // built again only when its signature changed
         items.push({ key: 'msg:' + message.id, kind: 'msg', message, first, body: html, files: block.html, pending: '', edit: part.edit, chips: part.chips, facts: part.facts, foot: part.foot, acts: part.acts, fresh, after: (part.after || '') + (jennyAfter.html || ''), versionsOpen: part.versionsOpen,
-          sig: part.sig === 'edit' ? 'edit' : [message.rev, first, author.name, author.former, deletedBy, message.edited_at, message.reply_count, message.last_reply_at, fresh, names, part.sig, block.sig, jennyAfter.sig].join('|') });
+          sig: part.sig === 'edit' ? 'edit' : [message.rev, first, author.name, author.former, author.avatarKey || '', deletedBy, message.edited_at, message.reply_count, message.last_reply_at, fresh, names, part.sig, block.sig, jennyAfter.sig].join('|') });
         prev = message;
         const after = placed.after.get(message.seq);
         if (after) { items.push(...lines(after)); prev = null; }
@@ -221,8 +221,9 @@
         const part = acts.pendingParts(entry, c);
         const mentions = chatWrites.tokenIds(entry.text);
         const names = rows.mentionKey(mentions, c, entry.text);
+        const pendingAuthor = c.author(message.author);
         items.push({ key: 'out:' + entry.entry_id, kind: 'msg', message, first: true, pending: entry.state, foot: part.foot,
-          body: body('out:' + entry.entry_id, entry.text, names, entry.text, mentions), sig: [part.sig, c.author(message.author).name, names].join('|') });
+          body: body('out:' + entry.entry_id, entry.text, names, entry.text, mentions), sig: [part.sig, pendingAuthor.name, pendingAuthor.avatarKey || '', names].join('|') });
       }
       return items;
     }

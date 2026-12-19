@@ -291,7 +291,7 @@ test('strict load: an unknown field at any level breaks the store', async (t) =>
 });
 
 test('strict load: a newer or unknown schema_version is unsupported and the bytes stay', async (t) => {
-  for (const version of [5, 99, 0]) {
+  for (const version of [6, 99, 0]) {
     const fx = createFixture(t);
     await writeDoc(fx, (doc) => { doc.schema_version = version; doc.future_field = { a: 1 }; });
     await assertBroken(fx, 'team_store_schema_unsupported');

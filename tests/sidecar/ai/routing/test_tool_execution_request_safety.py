@@ -170,13 +170,14 @@ def test_request_values_count_only_when_the_config_parser_accepts_them_unchanged
         return _in_chat_send(params, read)
 
     # A clamped value never lowers the guard: fractional, negative and oversized
-    # caps fall back to the config instead of becoming 7, 0 or 500.
+    # caps fall back to the config instead of becoming 7, 0 or 10000.
     assert resolved({"safety_mode": " PARANOID ", "auto_approve_streak_cap": 7.9}) == (
         "paranoid",
         50,
     )
     assert resolved({"safety_mode": "strict", "auto_approve_streak_cap": -3}) == ("strict", 50)
-    assert resolved({"auto_approve_streak_cap": 900}) == ("normal", 50)
+    assert resolved({"auto_approve_streak_cap": 20000}) == ("normal", 50)
+    assert resolved({"auto_approve_streak_cap": 1000}) == ("normal", 1000)
     assert resolved({"auto_approve_streak_cap": 0}) == ("normal", 0)
     assert resolved({"auto_approve_streak_cap": 12.0}) == ("normal", 12)
     assert route_policy_runtime.resolve_safety_mode(None, config) == "normal"

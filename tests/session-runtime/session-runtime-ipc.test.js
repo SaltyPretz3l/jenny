@@ -21,6 +21,10 @@ const METHOD_PATHS = [
   'projects.chooseRoot',
   'projects.createFromFolder',
   'projects.revealFolder',
+  'projects.listGeneralScratch',
+  'projects.promoteGeneralScratch',
+  'projects.exportGeneralScratch',
+  'projects.deleteGeneralScratch',
   'permissionReview.getState',
   'permissionReview.resolve',
 ];
@@ -44,6 +48,10 @@ test('preload contract exposes the closed project and permission-review invoke s
   await bridge.projects.chooseRoot({ project_id: 'project_alpha', expected_root_revision: 1 });
   await bridge.projects.createFromFolder({});
   await bridge.projects.revealFolder({ project_id: 'project_alpha' });
+  await bridge.projects.listGeneralScratch({ session_id: 'sess_one' });
+  await bridge.projects.promoteGeneralScratch({ session_id: 'sess_one' });
+  await bridge.projects.exportGeneralScratch({ session_id: 'sess_one' });
+  await bridge.projects.deleteGeneralScratch({ session_id: 'sess_one' });
   await bridge.permissionReview.getState();
   await bridge.permissionReview.resolve({ review_id: 'review_one', decision: 'dismiss' });
 
@@ -65,6 +73,10 @@ test('desktop registration forwards snake-case payloads and denies untrusted sen
     chooseProjectRoot: (payload) => { calls.push(['choose', payload]); return { ok: true }; },
     createProjectFromFolder: (payload) => { calls.push(['createFromFolder', payload]); return { ok: true }; },
     revealProjectFolder: (payload) => { calls.push(['reveal', payload]); return { ok: true }; },
+    listGeneralScratch: (payload) => { calls.push(['listScratch', payload]); return { ok: true, files: [] }; },
+    promoteGeneralScratch: (payload) => { calls.push(['promoteScratch', payload]); return { ok: true }; },
+    exportGeneralScratch: (payload) => { calls.push(['exportScratch', payload]); return { ok: true }; },
+    deleteGeneralScratch: (payload) => { calls.push(['deleteScratch', payload]); return { ok: true }; },
     getPermissionReviewState: () => ({ pending_count: 0, pending: [], history: [] }),
     resolvePermissionReview: (payload) => { calls.push(['resolve', payload]); return { ok: true }; },
   };

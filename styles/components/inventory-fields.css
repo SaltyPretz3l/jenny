@@ -48,7 +48,7 @@
 .inv-text-field-control:focus,
 .inv-url-field-control:focus,
 .inv-select-field-control:focus {
-  outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
+  outline: 2px solid var(--focus-outline);
   outline-offset: 1px;
 }
 

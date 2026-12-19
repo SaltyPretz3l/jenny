@@ -222,6 +222,7 @@ class SessionExecutionAuthority {
     permissionStore,
     knowledgeService,
     skillsService = null,
+    generalScratchService = null,
     resolveProjectWorkspaceServices,
     resolveSessionDisabledTools = null,
     resolveExternalToolDescriptor = null,
@@ -246,11 +247,10 @@ class SessionExecutionAuthority {
     this._permissionStore = permissionStore;
     this._knowledgeService = knowledgeService;
     this._skillsService = skillsService;
+    this._generalScratch = generalScratchService || null;
     this._resolveProjectWorkspaceServices = resolveProjectWorkspaceServices;
     this._createUUID = createUUID;
     this._resolveSessionDisabledTools = resolveSessionDisabledTools;
-    // Approved standalone MCP tools (row 53): built-in descriptors stay the
-    // registry; this resolver only answers for a server the host vouches for.
     this._resolveExternalToolDescriptor = typeof resolveExternalToolDescriptor === 'function'
       ? resolveExternalToolDescriptor : null;
     this._readOnlyCommandsEnabled = typeof isReadOnlyCommandsEnabled === 'function' ? isReadOnlyCommandsEnabled : () => false;
@@ -311,10 +311,14 @@ class SessionExecutionAuthority {
     const capturedMode = runState?.mode || requestedMode;
     const capturedPropose = runState?.runMode === 'propose';
     const capturedReadOnly = readOnly === true || capturedMode === 'plan' || capturedPropose;
+    const allowed = this._generalScratch;
+    const generalScratchEligible = !authority.root_path && Boolean(allowed?.isEligibleGeneralSession?.(normalizedSessionId));
+    const plannedScratchRoot = generalScratchEligible ? (allowed?.plannedScratchDir?.(normalizedSessionId) || null) : null;
     const executionContext = deepFreeze({
       schema_version: EXECUTION_CONTEXT_SCHEMA_VERSION,
       authority_revision: authorityRevision,
       ...authority,
+      ...(plannedScratchRoot ? { general_scratch_root: plannedScratchRoot } : {}),
       tool_policy_snapshot: policySnapshot,
       knowledge_roots: knowledgeRoots,
       skills_config: skillsConfig,
@@ -344,26 +348,15 @@ class SessionExecutionAuthority {
       },
     });
     bindingStates.set(binding, {
-      authority,
-      services: frozenServices,
-      approved: new Map(),
-      autoRun: approvalMode === 'auto_run',
-      capturedRunMode: runState?.runMode || '',
-      authorityRevision,
-      binding,
-      closed: false,
-      liveDisabledTools: new Set(),
-      executionContext,
-      mode: capturedMode,
-      nonPlanMode,
-      planApprovals: new Map(),
-      readOnlyCommandGrants: new Map(),
-      nonPlanReadOnly: readOnly === true,
-      proposeMode: capturedPropose,
-      readOnly: capturedReadOnly,
-      requestId: normalizedRequestId,
-      sessionId: normalizedSessionId,
-      signal,
+      authority, services: frozenServices,
+      generalScratchEligible,
+      generalScratchToolAllowed: (name) => Boolean(allowed?.isToolAllowedInScratch?.(name)),
+      approved: new Map(), autoRun: approvalMode === 'auto_run',
+      capturedRunMode: runState?.runMode || '', authorityRevision, binding, closed: false,
+      liveDisabledTools: new Set(), executionContext, mode: capturedMode, nonPlanMode,
+      planApprovals: new Map(), readOnlyCommandGrants: new Map(), nonPlanReadOnly: readOnly === true,
+      proposeMode: capturedPropose, readOnly: capturedReadOnly, requestId: normalizedRequestId,
+      sessionId: normalizedSessionId, signal,
       toolPreferences: isPlainRecord(toolPreferences) ? cloneJson(toolPreferences, 'Tool preferences', 64 * 1024) : null,
       trustedContext,
     });
@@ -433,7 +426,7 @@ class SessionExecutionAuthority {
     return state.authority;
   }
 
-  currentRootPath(binding) { return String(bindingStates.get(binding)?.authority?.root_path || ''); } // no IO; follows a worktree switch
+  currentRootPath(binding) { const s = bindingStates.get(binding); return String(s?.authority?.root_path || s?.generalScratchRoot || ''); } // no IO; follows worktree/scratch
   noteApproved(binding, { operationId, toolName, arguments: args, decision } = {}) {
     const state = bindingStates.get(binding);
     this.requireCurrent(binding);
@@ -521,7 +514,11 @@ class SessionExecutionAuthority {
     const roGrant = grants.readOnlyCommandGrantApplies(validation, this._readOnlyCommandsEnabled(),
       state.readOnlyCommandGrants.get(validation.operationId) === signature);
     const descriptor = this._executionDescriptor(validation.toolName);
-    if (!descriptor || (descriptor.workspace_required && !state.authority.root_path)) {
+    const effectiveRootPath = state.authority.root_path
+      || (descriptor?.workspace_required && state.generalScratchEligible && state.generalScratchToolAllowed(validation.toolName)
+        ? (state.generalScratchRoot || (state.generalScratchRoot = this._generalScratch?.resolveToolRoot?.(state.sessionId, validation.toolName) || null))
+        : null);
+    if (!descriptor || (descriptor.workspace_required && !effectiveRootPath)) {
       return rejected(validation.operationId, TOOL_ERROR_CODES.DISABLED, 'tool_unavailable',
         'The tool is unavailable for this captured project authority.');
     }
@@ -567,10 +564,9 @@ class SessionExecutionAuthority {
       return rejected(validation.operationId, TOOL_ERROR_CODES.POLICY_DENIED, 'policy_rejected',
         'The user\'s tool permissions do not allow this call and it was not approved. Do not repeat it: use a tool that is allowed, or tell the user which permission it needs.');
     }
-    // Record each grant-admitted call (a saved auto rule too): the lease re-check carries no grant.
     if (roGrant) state.readOnlyCommandGrants.set(validation.operationId, signature);
     return grantedOperation({ schemaVersion: EXECUTION_CONTEXT_SCHEMA_VERSION, operationId: validation.operationId,
-      toolName: validation.toolName, rootPath: state.authority.root_path, resolveOverlay: this._resolveCommandOverlay });
+      toolName: validation.toolName, rootPath: effectiveRootPath, resolveOverlay: this._resolveCommandOverlay });
   }
 
   close(binding) {

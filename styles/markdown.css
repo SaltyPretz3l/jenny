@@ -113,9 +113,9 @@
 
 /* —— Links —— */
 .chat-bubble-markdown a {
-  color: var(--accent);
+  color: var(--text-link);
   text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--text-link) 50%, transparent);
   text-decoration-thickness: 1px;
   text-underline-offset: 2px;
   transition: color var(--motion-duration-fast) var(--motion-ease-standard),
@@ -123,8 +123,8 @@
 }
 
 .chat-bubble-markdown a:hover {
-  text-decoration-color: var(--accent);
-  color: var(--accent);
+  text-decoration-color: var(--text-link);
+  color: var(--text-link);
 }
 
 :is(.chat-bubble-markdown, .tool-result-body) a:focus-visible {
@@ -253,9 +253,9 @@
 .markdown-table-header .inv-table-copy[data-copy-status="copied"],
 .markdown-code-header .inv-codeblock-copy[data-copy-status="copied"],
 .markdown-code-header .inv-codeblock-wrap-toggle[aria-pressed="true"] {
-  color: var(--accent-cyan);
-  border-color: color-mix(in srgb, var(--accent-cyan) 40%, transparent);
-  background: color-mix(in srgb, var(--accent-cyan) 10%, transparent);
+  color: var(--state-info);
+  border-color: color-mix(in srgb, var(--state-info) 40%, transparent);
+  background: color-mix(in srgb, var(--state-info) 10%, transparent);
 }
 
 /* Collapsible Code Blocks */

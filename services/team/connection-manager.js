@@ -30,6 +30,8 @@
 // `offline` with `host_name_unresolved`.
 
 const { STATES_SEEN } = require('./client-file');
+const { isCleanText } = require('../../server/team/member-schema');
+const { readAvatarColor, readAvatarIcon } = require('../../shared/team-avatar-constants');
 const { DEFAULT_BACKOFF, addressSets, backoffDelay, cleanAddresses, createRefusalWindow, createWaits, openLink } = require('./bridge-link');
 const { sendCommand } = require('./command-send');
 const { createDialSecrets } = require('./dial-secrets');
@@ -90,9 +92,38 @@ function createConnectionManager({
   // Host events across reconnects (event-feed.js); its remembered id is cleared on stop, revoke and identity loss.
   const feed = createEventFeed({ log: (level, event, fields) => say(event, fields) });
   // Row 201: the owner's rename reaches every device live (`team_renamed`), not only the one that renamed.
+  // Team member sprites: own profile edits from another device also update this snapshot live (`team_member_profile`).
   feed.onEvent((event) => {
-    const name = event?.event_type === 'team_renamed' ? event.name : null;
-    if (typeof name === 'string' && name.length >= 1 && name.length <= 128 && name !== facts.team_name) { facts = { ...facts, team_name: name }; notify(); }
+    if (event?.event_type === 'team_renamed') {
+      const name = event.name;
+      if (typeof name === 'string' && name.length >= 1 && name.length <= 128 && name !== facts.team_name) {
+        facts = { ...facts, team_name: name };
+        notify();
+      }
+      return;
+    }
+    if (event?.event_type === 'team_member_profile' && event.member_id === record.member_id) {
+      if (stopped) return;
+      const nextIcon = readAvatarIcon(event.avatar_icon === undefined ? null : event.avatar_icon);
+      const nextColor = readAvatarColor(event.avatar_color === undefined ? null : event.avatar_color);
+      if (!isCleanText(event.display_name) || nextIcon === undefined || nextColor === undefined) return;
+      let moved = false;
+      if (record.display_name !== event.display_name) { record.display_name = event.display_name; moved = true; }
+      if ((record.avatar_icon ?? null) !== nextIcon) {
+        if (nextIcon === null) delete record.avatar_icon; else record.avatar_icon = nextIcon;
+        moved = true;
+      }
+      if ((record.avatar_color ?? null) !== nextColor) {
+        if (nextColor === null) delete record.avatar_color; else record.avatar_color = nextColor;
+        moved = true;
+      }
+      if (moved) {
+        let saved;
+        try { saved = saveRecord(record); } catch { saved = null; }
+        if (!saved || saved.ok !== true) say('team.client_file.write_failed');
+        notify();
+      }
+    }
   });
 
   function notify() {
@@ -115,7 +146,9 @@ function createConnectionManager({
   function snapshot() {
     return { team_id: teamId, team_name: facts.team_name, state: current.state, reason: current.reason,
       code: current.code, since: current.since, member_id: record.member_id, device_id: record.device_id,
-      display_name: record.display_name, label: record.label ?? null, role: facts.role, member_state: facts.member_state,
+      display_name: record.display_name, label: record.label ?? null,
+      avatar_icon: record.avatar_icon ?? null, avatar_color: record.avatar_color ?? null,
+      role: facts.role, member_state: facts.member_state,
       path: current.state === STATES.ONLINE ? link?.bridge?.path?.() ?? null : null };
   }
 

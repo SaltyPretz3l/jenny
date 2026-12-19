@@ -153,7 +153,7 @@
       redraw: () => drawBox(), redrawLog: () => { ch.invalidate(); draw(); }, land: (what) => landing.land(what) }); // row 223 Phase 7 (C12, C14): # links, File chips, sent chips, the Board chip
     const stage = { teamId, key: sessionId, pick: (space) => store.call('chatAttachPick', { team_id: teamId, room: space }), upload: (file) => store.call('conversationAttach', { ...ids, ...file }), cancel: (uploadId) => store.call('conversationAttachCancel', { team_id: teamId, upload_id: uploadId }) }; // files for Jenny and for a thread reply
     const attachments = teamModule('rendererTeamProjectAttachments', './renderer-team-project-attachments').createAttachments({ teamId, projectId, sessionId, call: (method, payload) => store.call(method, payload), online: () => !connection(), changed: () => { if (!s.disposed) { ch.invalidate(); s.patchLog = true; draw(); s.patchLog = false; } } }); // row 223 L73, L74.2: the files of a sent ask and of a reply
-    const rows = channelRows.createRows({ nameOf: (id) => c().nameOf(id), markdown, liveMarkdown, timeText: msgRow.timeText, dayLabel: (key) => msgRow.dayLabel(key, clock()),
+    const rows = channelRows.createRows({ nameOf: (id) => c().nameOf(id), avatarOf: (id) => (c().avatarOf ? c().avatarOf(id) : null), markdown, liveMarkdown, timeText: msgRow.timeText, dayLabel: (key) => msgRow.dayLabel(key, clock()),
       roleOf: (id) => acts.roleOf(id), online: () => !connection(), marks: (m) => reactions.of(m), threads: () => pop, refChips: refsUi, files: attachments, versionsOpen: (id) => acts.versionsOpen(id) });
     // Row 145 C6, C7: what a running command's output brought, for its live line and the Work panel; painted once a window.
     const execLive = (teamModule('rendererTeamExecLive', './renderer-team-exec-live') || { createExecLive: () => NO_EXEC }).createExecLive();
@@ -211,7 +211,7 @@
       turns: () => ch.view().turns, more: () => history.more(), earlier, moved: () => onScroll(), changes: (opts) => pop.openChanges(opts) });
     const pop = sides.createSide({ s, ch, popper: () => popper, host: regions.pop, root, scroller, board, questions, asking, mayAnswer: mayWrite, draw, earlier, stop, focusBox, renders, tint: landing.tint,
       memoryKey: draftKey, teamId, projectId, sessionId, listen: (fn) => (typeof store.subscribe === 'function' ? store.subscribe(fn) : () => {}), projectName, call: (method, payload) => store.call(method, payload), filesOk: () => paths.enabled(), field: () => boxEls.field, onFindRefresh: (now) => find.refresh(now), redraw: () => { ch.invalidate(); s.patchLog = true; draw(); s.patchLog = false; }, threads: {
-        files: attachments, stage, call: (method, payload) => call(method, { project_id: projectId, ...payload }), me, mayWrite, online: () => !connection(), nameOf: (id) => c().nameOf(id), roleOf: (id) => acts.roleOf(id), timeText: msgRow.timeText,
+        files: attachments, stage, call: (method, payload) => call(method, { project_id: projectId, ...payload }), me, mayWrite, online: () => !connection(), nameOf: (id) => c().nameOf(id), avatarOf: (id) => (c().avatarOf ? c().avatarOf(id) : null), roleOf: (id) => acts.roleOf(id), timeText: msgRow.timeText,
         markdown: (text, mentions) => markdown(text, mentions), people: () => acts.mentionable(), errorText, messages: () => history.messages(), createReactions: (opts) => room.createReactions({ teamId, sessionId, ...opts }) } });
     // Row 223: the @ list holds Jenny, then the project's members who can read this conversation, then its files.
     const paths = (teamModule('rendererTeamProjectPaths', './renderer-team-project-paths') || { createPaths: () => NO_PATHS }).createPaths({ root, teamId, projectId, projectName, off: Boolean(board), call: (method, payload) => store.call(method, payload),
@@ -558,7 +558,7 @@
       // The team's projects changing can change this member's role here; the roster changes names.
       update(change) {
         if (!change || change.team_id !== teamId || s.disposed) return;
-        if (change.type === 'list') drawHead(); else if (change.type === 'board') { drawHead(); drawBox(); } else if (change.type === 'projects' || change.type === 'roster') { ch.invalidate(); draw(); paths.refresh(); acts.refresh(); attachments.hydrate(); }
+        if (change.type === 'list') drawHead(); else if (change.type === 'board') { drawHead(); drawBox(); } else if (change.type === 'projects' || change.type === 'roster') { ch.invalidate(); if (change.type === 'roster') pop.refreshThread(); draw(); paths.refresh(); acts.refresh(); attachments.hydrate(); }
         // The team back online after a failed open: one more try (Try again stays for the next).
         if (change.type === 'roster' && s.error && !retried && c().team.state === 'online') { retried = true; void open(); }
       },

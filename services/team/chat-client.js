@@ -41,7 +41,7 @@
 
 const { LIMITS } = require('../host/team-chat-schema');
 const { CHANNELS_MAX, createChatCache } = require('./chat-cache');
-const { checkedMembers, checkedPresence, checkedTyping, createPresenceHold, createTypingGate } = require('./chat-live');
+const { checkedMemberProfile, checkedMembers, checkedPresence, checkedTyping, createPresenceHold, createTypingGate } = require('./chat-live');
 const { createChatChannels } = require('./chat-channels');
 const { checkedCatchUp, createChatCollab } = require('./chat-collab');
 const { createChatDirectOps } = require('./chat-direct-ops');
@@ -61,7 +61,7 @@ const BUFFER_MAX = 2000;
 const RESYNC_BACKOFF = Object.freeze({ initialMs: 1000, maxMs: 60_000 });
 const RESYNC_FLOOR_MS = 1000;
 const CHAT_EVENTS = new Set(['team_chat_message', 'team_chat_channel', 'resync_required', 'team_presence',
-  'team_chat_typing', 'team_chat_read', 'team_project_changed', 'team_chat_jenny_stream']);
+  'team_member_profile', 'team_chat_typing', 'team_chat_read', 'team_project_changed', 'team_chat_jenny_stream']);
 // Live only: never cached, and dropped during a resync.
 const LIVE_ONLY = new Set(['team_chat_typing', 'team_chat_jenny_stream']);
 // Slice 2b-3: a project change that can move a project channel's audience asks for one overview resync.
@@ -185,6 +185,10 @@ function createChatClient({
         const changed = checkedPresence(event);
         if (changed && !cache.hasMember(changed.member_id)) needResync = true;
         else if (changed && cache.patchPresence(changed)) send('presence', changed);
+      } else if (event.event_type === 'team_member_profile') {
+        const profile = checkedMemberProfile(event);
+        if (profile && !cache.hasMember(profile.member_id)) needResync = true;
+        else if (profile && cache.patchMemberProfile(profile)) send('members', { members: cache.memberList() });
       } else if (event.event_type === 'team_chat_typing') {
         // Never cached: only another listed member typing in a listed channel reaches the renderer.
         const typing = checkedTyping(event);

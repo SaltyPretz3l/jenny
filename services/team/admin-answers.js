@@ -11,6 +11,7 @@ const { MAX_INVITE_CHARS } = require('../../server/team/invites');
 const {
   INVITE_KINDS, LIMITS, MEMBER_STATES, ROLES, isCleanText, isProjectId,
 } = require('../../server/team/member-schema');
+const { readAvatarColor, readAvatarIcon } = require('../../shared/team-avatar-constants');
 const { BAD, boundedText, count, fields, flag, is, list, nullable, oneOf, optional, record } = require('./answer-rules');
 const { DEPS_STATES } = require('./approval-answers');
 const { failureAnswer, invalidRequest } = require('./team-errors');
@@ -41,7 +42,12 @@ const DEVICE = {
   device_id: id('device'), label: text, state: oneOf(DEVICE_STATES), fingerprint, created_at: count,
   last_seen_at: nullable(count),
 };
-const MEMBER = { member_id: id('member'), display_name: text, role: oneOf(ROLES), state: oneOf(MEMBER_STATES) };
+const avatarIcon = optional((value) => { const v = readAvatarIcon(value); return v === undefined ? BAD : v; });
+const avatarColor = optional((value) => { const v = readAvatarColor(value); return v === undefined ? BAD : v; });
+const MEMBER = {
+  member_id: id('member'), display_name: text, role: oneOf(ROLES), state: oneOf(MEMBER_STATES),
+  avatar_icon: avatarIcon, avatar_color: avatarColor,
+};
 // What the owner sees of each member besides the base: present and checked as a group, or absent.
 const OWNER_FIELDS = {
   created_at: count, admitted_at: nullable(count), devices: list(record(DEVICE), LIMITS.MAX_DEVICE_RECORDS),

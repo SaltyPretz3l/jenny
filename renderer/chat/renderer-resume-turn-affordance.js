@@ -11,7 +11,7 @@
   const RESUMABLE_STOP_KINDS = Object.freeze([
     'tool_cap',
     'max_iterations',
-    'diminishing_returns',
+    'uncertain_progress', 'diminishing_returns',
     'context_budget',
   ]);
 

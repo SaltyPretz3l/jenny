@@ -3,11 +3,11 @@
  * come from `hostSummary`, read once per show and never on a timer. The store, the focus and the redraw stay with the caller. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shell/renderer-settings-team-strings'), require('../shell/renderer-settings-team-view'), require('./renderer-team-store'));
+    module.exports = factory(require('../shell/renderer-settings-team-strings'), require('../shell/renderer-settings-team-view'), require('./renderer-team-store'), require('./renderer-team-avatars'));
     return;
   }
-  root.rendererTeamServer = factory(root.rendererSettingsTeamStrings, root.rendererSettingsTeamView, root.rendererTeamStore);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, view, teamStore) {
+  root.rendererTeamServer = factory(root.rendererSettingsTeamStrings, root.rendererSettingsTeamView, root.rendererTeamStore, root.rendererTeamAvatars);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, view, teamStore, avatars) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -179,27 +179,51 @@
       return view.group('server', jt('settings.team.server.heading', 'This server'), { body });
     }
 
-    // The names this PC holds in a team: the row's, the device's label while the row has none.
+    // The names and chat avatar this PC holds in a team: the row's, falling back to the device/roster list while absent.
     function profileOf(data, team) {
-      const device = ((data.lists[team.team_id] || {}).devices || []).find((item) => item.device_id === team.device_id);
-      const base = { name: String(team.display_name || ''), label: String(team.label || (device && device.label) || '') };
+      const lists = data.lists[team.team_id] || {};
+      const device = (lists.devices || []).find((item) => item.device_id === team.device_id);
+      const rosterMember = (lists.roster || []).find((item) => item.member_id === team.member_id);
+      const cleanIcon = (v) => (avatars && typeof avatars.cleanIcon === 'function' ? avatars.cleanIcon(v) : null);
+      const cleanColor = (v) => (avatars && typeof avatars.cleanColor === 'function' ? avatars.cleanColor(v) : null);
+      const base = {
+        name: String(team.display_name || ''),
+        label: String(team.label || (device && device.label) || ''),
+        icon: cleanIcon(team.avatar_icon !== undefined ? team.avatar_icon : (rosterMember && rosterMember.avatar_icon)),
+        color: cleanColor(team.avatar_color !== undefined ? team.avatar_color : (rosterMember && rosterMember.avatar_color)),
+      };
       const draft = s.drafts[team.team_id] || {};
-      return { base, name: draft.name ?? base.name, label: draft.label ?? base.label };
+      return {
+        base,
+        name: draft.name ?? base.name,
+        label: draft.label ?? base.label,
+        icon: Object.hasOwn(draft, 'icon') ? cleanIcon(draft.icon) : base.icon,
+        color: Object.hasOwn(draft, 'color') ? cleanColor(draft.color) : base.color,
+        trayOpen: Boolean(draft.trayOpen),
+      };
     }
 
-    const nothingToSave = ({ base, name, label }) => !okText(name) || !okText(label) || (name.trim() === base.name && label.trim() === base.label);
+    const nothingToSave = ({ base, name, label, icon, color }) => !okText(name) || !okText(label)
+      || (name.trim() === base.name && label.trim() === base.label && icon === base.icon && color === base.color);
 
     function profileRow(data, team, index, many) {
-      const { base, name, label } = profileOf(data, team);
+      const { base, name, label, icon, color, trayOpen } = profileOf(data, team);
       const key = 'profile:' + team.team_id;
       const off = team.state !== 'online' || s.busy.has(key);
       const reason = team.state === 'online' ? '' : jt('settings.team.profile.offline', 'Connect to the team to change this.');
       const field = (id, text, value) => textFieldFn()({ id, label: text, value, maxLength: 40, disabled: off, className: 'team-set-profile__field' });
       const save = button('profile-save', jt('settings.team.rename.save', 'Save'), { variant: 'primary', data: { 'team-id': team.team_id }, ...(reason ? { title: reason } : {}),
-        disabled: off || nothingToSave({ base, name, label }) });
+        disabled: off || nothingToSave({ base, name, label, icon, color }) });
+      const trigger = avatars && typeof avatars.profileTriggerHtml === 'function'
+        ? avatars.profileTriggerHtml({ teamId: team.team_id, index, name, icon, color, open: trayOpen && team.state === 'online', disabled: off, reason, teamLabel: many ? words.teamName(team) : '', attr })
+        : '';
+      const tray = trayOpen && team.state === 'online' && avatars && typeof avatars.profileTrayHtml === 'function'
+        ? avatars.profileTrayHtml({ teamId: team.team_id, index, name, icon, color, disabled: off, attr })
+        : '';
       return inv().settingsField({ id: 'teamProfileRow-' + index, variant: 'row', label: many ? words.teamName(team) : '', help: reason,
-        controlHtml: '<div class="team-set-inline team-set-profile" data-team-profile="' + escapeHtml(team.team_id) + '">'
-          + field('teamProfileName-' + index, jt('settings.team.you.name', 'Your name'), name) + field('teamProfilePc-' + index, jt('settings.team.you.pc', 'This PC’s name'), label) + save + '</div>' })
+        controlHtml: '<div class="team-set-profile-wrap"><div class="team-set-inline team-set-profile" data-team-profile="' + escapeHtml(team.team_id) + '">'
+          + trigger + field('teamProfileName-' + index, jt('settings.team.you.name', 'Your name'), name) + field('teamProfilePc-' + index, jt('settings.team.you.pc', 'This PC’s name'), label) + save + '</div>'
+          + tray + '</div>' })
         + note(key);
     }
 
@@ -267,18 +291,32 @@
       const data = store.snapshot();
       const team = data.teams.find((item) => item.team_id === teamId);
       if (!team || team.state !== 'online') return;
-      const { base, name, label } = profileOf(data, team);
+      const { base, name, label, icon, color } = profileOf(data, team);
       if (!okText(name) || !okText(label)) return;
       const payload = { team_id: teamId };
       if (name.trim() !== base.name) payload.display_name = name.trim();
       if (label.trim() !== base.label) payload.label = label.trim();
+      if (icon !== base.icon) payload.avatar_icon = icon;
+      if (color !== base.color) payload.avatar_color = color;
       if (Object.keys(payload).length === 1) return;
       const state = s;
       void run('profile:' + teamId, async () => {
         const answer = await store.call('profileSet', payload);
-        if (answer.ok && state === s) delete state.drafts[teamId];
+        if (answer.ok && state === s) {
+          delete state.drafts[teamId];
+          if (typeof store.refreshLists === 'function') void store.refreshLists();
+        }
         return answer;
       }, ctx);
+    }
+
+    function updateAvatarDraft(teamId, patch, ctx) {
+      if (!teamId) return;
+      const team = getStore().snapshot().teams.find((item) => item.team_id === teamId);
+      if (!team || team.state !== 'online' || s.busy.has('profile:' + teamId)) return;
+      const draft = s.drafts[teamId] || (s.drafts[teamId] = {});
+      Object.assign(draft, patch);
+      ctx.render();
     }
 
     // `ctx`: { render, target }. True when the action was this module's.
@@ -317,6 +355,29 @@
           return true;
         }
         case 'profile-save': saveProfile(ctx.target && ctx.target.dataset ? ctx.target.dataset.teamId : '', ctx); return true;
+        case 'profile-avatar-toggle': {
+          const id = ctx.target && ctx.target.dataset ? ctx.target.dataset.teamId : '';
+          const cur = Boolean(s.drafts[id] && s.drafts[id].trayOpen);
+          updateAvatarDraft(id, { trayOpen: !cur }, ctx);
+          return true;
+        }
+        case 'profile-avatar-icon': {
+          const ds = ctx.target && ctx.target.dataset ? ctx.target.dataset : {};
+          const next = avatars && typeof avatars.cleanIcon === 'function' ? avatars.cleanIcon(ds.icon) : null;
+          updateAvatarDraft(ds.teamId, { icon: next }, ctx);
+          return true;
+        }
+        case 'profile-avatar-color': {
+          const ds = ctx.target && ctx.target.dataset ? ctx.target.dataset : {};
+          const next = ds.color === 'default' ? null : (avatars && typeof avatars.cleanColor === 'function' ? avatars.cleanColor(ds.color) : null);
+          updateAvatarDraft(ds.teamId, { color: next }, ctx);
+          return true;
+        }
+        case 'profile-avatar-reset': {
+          const id = ctx.target && ctx.target.dataset ? ctx.target.dataset.teamId : '';
+          updateAvatarDraft(id, { icon: null, color: null }, ctx);
+          return true;
+        }
         default: return false;
       }
     }
@@ -329,17 +390,52 @@
       if (!box) return false;
       const teamId = box.getAttribute('data-team-profile');
       const draft = s.drafts[teamId] || (s.drafts[teamId] = {});
-      draft[/^teamProfileName-/.test(el.id) ? 'name' : 'label'] = String(el.value || '');
+      const isName = /^teamProfileName-/.test(el.id);
+      draft[isName ? 'name' : 'label'] = String(el.value || '');
       const data = getStore().snapshot();
       const team = data.teams.find((item) => item.team_id === teamId);
       const save = box.querySelector('[data-' + attr + '="profile-save"]');
       if (team && save) save.disabled = team.state !== 'online' || s.busy.has('profile:' + teamId) || nothingToSave(profileOf(data, team));
+      if (isName && box.parentElement) {
+        const trimmed = String(el.value || '').trim();
+        const letter = Array.from(trimmed)[0] || '?';
+        const btnTile = box.querySelector('.team-avatar-btn .team-avatar:not([data-icon])');
+        if (btnTile) btnTile.textContent = letter;
+        const tray = box.parentElement.querySelector('[data-team-avatar-tray]');
+        if (tray) {
+          const metaName = tray.querySelector('.team-avatar-tray__meta b');
+          if (metaName) metaName.textContent = trimmed || jt('settings.team.you.previewName', 'You');
+          const previewTile = tray.querySelector('.team-avatar-tray__preview .team-avatar:not([data-icon])');
+          if (previewTile) previewTile.textContent = letter;
+          const initialOpt = tray.querySelector('[data-icon=""]');
+          if (initialOpt) initialOpt.textContent = letter;
+        }
+      }
+      return true;
+    }
+
+    function onKeydown(event, ctx) {
+      if (!event || event.key !== 'Escape') return false;
+      const el = event.target;
+      const tray = el && typeof el.closest === 'function' ? el.closest('[data-team-avatar-tray]') : null;
+      if (!tray) return false;
+      const teamId = tray.getAttribute('data-team-avatar-tray');
+      if (!teamId || !s.drafts[teamId] || !s.drafts[teamId].trayOpen) return false;
+      event.preventDefault();
+      event.stopPropagation();
+      const doc = tray.ownerDocument;
+      const btn = tray.parentElement && tray.parentElement.querySelector('[data-' + attr + '="profile-avatar-toggle"]');
+      const btnId = btn && btn.id;
+      s.drafts[teamId].trayOpen = false;
+      ctx.render();
+      const liveBtn = btnId && doc ? doc.getElementById(btnId) : null;
+      if (liveBtn && typeof liveBtn.focus === 'function') liveBtn.focus();
       return true;
     }
 
     function reset() { clearTimeout(copyTimer); s = fresh(); }
 
-    return { pageHtml, groupHtml, profileHtml, fill, ensure, action, onInput, reset };
+    return { pageHtml, groupHtml, profileHtml, fill, ensure, action, onInput, onKeydown, reset };
   }
 
   return { create, tab: create('tab'), settings: create('settings'), factsLine, parseSummary };

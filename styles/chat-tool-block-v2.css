@@ -127,12 +127,12 @@
 
 .tool-call-row--minimal .tool-path-chip:hover,
 .tool-call-row--minimal .tool-path-chip:focus-visible {
-  color: var(--accent, var(--text-primary));
+  color: var(--text-link, var(--text-primary));
   text-decoration-color: currentColor;
 }
 
 .tool-call-row--minimal .tool-path-chip:focus-visible {
-  outline: 1px solid var(--accent, currentColor);
+  outline: 2px solid var(--focus-outline);
   outline-offset: 1px;
 }
 

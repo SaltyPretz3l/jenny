@@ -42,7 +42,7 @@
     // Before every boot sheet, where the Team sheets landed when they were appended to <head>.
     ...lazyRun('team', 'before-core', [
       'team-settings', 'team-tab',
-      'team-chat-shell', 'team-chat-timeline', 'team-chat-threads-dm', 'team-chat-reactions-files', 'team-chat-previews-channels', 'team-chat-jenny',
+      'team-chat-shell', 'team-chat-timeline', 'team-avatars', 'team-chat-threads-dm', 'team-chat-reactions-files', 'team-chat-previews-channels', 'team-chat-jenny',
       'team-projects-page', 'team-projects-transfer', 'team-projects-conversation', 'team-projects-side', 'team-projects-tools-files', 'team-composer', 'team-projects-settings',
       'board-team',
     ].map((name) => `styles/${name}.css`)),
@@ -260,6 +260,8 @@
       'styles/settings-api-providers.css', 'styles/settings-runs.css', 'styles/settings-changed.css',
       // Row 252's Permissions > File access: its own class names, so it loads with Settings rather than at boot.
       'styles/settings-file-access.css',
+      // Row 260 D3 A's Settings > Appearance grouped palette picker: lazy with Settings, zero boot cost.
+      'styles/settings-appearance-picker.css',
     ]),
     ...container('styles/boot-core-6.css', [
       'styles/markdown.css',

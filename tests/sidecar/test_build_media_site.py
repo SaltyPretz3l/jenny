@@ -89,9 +89,13 @@ def test_prune_removes_script_and_bytecode_directories(tmp_path: Path) -> None:
     kept = site / "pkg" / "module.py"
     kept.write_text("VALUE = 1\n", encoding="utf-8")
 
+    metadata = site / "pkg.dist-info" / "direct_url.json"
+    metadata.parent.mkdir()
+    metadata.write_text("file:///private/path")
     removed = builder._prune_site(site)
+    assert not metadata.exists()
 
-    assert removed == ("Scripts", "bin", "pkg/__pycache__")
+    assert removed == ("Scripts", "bin", "pkg.dist-info/direct_url.json", "pkg/__pycache__")
     assert kept.is_file()
     assert not (site / "bin").exists()
     assert not (site / "Scripts").exists()

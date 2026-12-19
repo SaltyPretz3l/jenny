@@ -61,10 +61,10 @@ def test_runtime_section_publishes_the_local_loop_profile(tmp_path: Path) -> Non
 
     assert loop_profile == {
         "profile": "local",
-        "max_iterations_chat": 300,
-        "max_iterations_task": 300,
-        "max_loop_wall_seconds": 7_200.0,
-        "max_tools_per_turn": 500,
+        "max_iterations_chat": 100_000,
+        "max_iterations_task": 100_000,
+        "max_loop_wall_seconds": 0.0,
+        "max_tools_per_turn": 100_000,
         "tools_execution_timeout_seconds": 120.0,
         "chunk_inactivity_seconds": 120.0,
     }

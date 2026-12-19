@@ -532,13 +532,11 @@ class _ToolCallRoundMixin(_ToolCallStateMixin):
             self,
             num_tools=self.budget_tracker.num_tools,
         )
+        round_outcomes = self.outcomes[outcomes_len_before_tool_phase:]
         self.budget_tracker.record_iteration(
             result.usage.output_tokens if result.usage is not None else None,
             current_context_tokens,
-            made_tool_progress=any(
-                outcome.success
-                for outcome in self.outcomes[outcomes_len_before_tool_phase:]
-            ),
+            made_tool_progress=any(outcome.success for outcome in round_outcomes),
         )
         # E3: the per-iteration context figure the loop already paid to
         # compute, published to the composer ring instead of discarded.
@@ -547,7 +545,35 @@ class _ToolCallRoundMixin(_ToolCallStateMixin):
             result=result,
             current_context_tokens=current_context_tokens,
         )
-        if self.budget_tracker.check_should_continue():
+        # Row 261 CP4: on uncertain progress when the primary budget tracker has not
+        # already triggered a stop, attempt ONE bounded safe recovery before pausing
+        # with a summary and Continue / change approach / Stop guidance.
+        progress_tracker = getattr(self, "_progress_recovery", None)
+        if progress_tracker is None:
+            progress_tracker = _tl_hub.progress_recovery.ProgressRecoveryTracker()
+            self._progress_recovery = progress_tracker
+        recovery_action = progress_tracker.record_round(round_outcomes)
+        stop_reason_fn = getattr(self.budget_tracker, "stop_reason", None)
+        stop_reason = stop_reason_fn() if callable(stop_reason_fn) else None
+        if stop_reason is None:
+            if recovery_action == "recover" and not getattr(self, "is_sub_agent_request", False):
+                self.working_messages.append(
+                    {
+                        "role": "user",
+                        "content": _tl_hub.progress_recovery.UNCERTAIN_PROGRESS_RECOVERY_NUDGE,
+                    }
+                )
+                _tl_hub.emit_degradation_status(
+                    self,
+                    text="Uncertain progress detected; trying one safe recovery step before pausing.",
+                    event="ai.router.uncertain_progress_recovery",
+                    data={"iteration": iteration, "tool_calls_used": int(self.runtime.tool_calls_consumed)},
+                    log_level=_tl_hub.logging.INFO,
+                )
+                return _NEXT_PHASE
+            if recovery_action == "pause":
+                stop_reason = "uncertain_progress"
+        if stop_reason is None and self.budget_tracker.check_should_continue():
             return _NEXT_PHASE
         if self._request_sub_agent_budget_finalization(
             iteration=iteration,
@@ -557,5 +583,5 @@ class _ToolCallRoundMixin(_ToolCallStateMixin):
             return None
         return _tl_hub.tool_loop_recovery.budget_exhausted_wind_down(
             self,
-            result, reason=self.budget_tracker.stop_reason() or "diminishing_returns",
+            result, reason=stop_reason or "diminishing_returns",
         )

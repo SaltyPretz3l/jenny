@@ -302,10 +302,17 @@
         write: (view) => {
           const current = appearanceModel.normalizeAppearancePreferences(state.ui.appearance);
           let next = storedOf(view);
+          const paletteSelect = appearanceSettingsSection?.querySelector?.('#appearancePaletteSelect') || null;
+          const explicitPalettePick = paletteSelect?.dataset?.explicitPalettePick === 'true';
+          if (explicitPalettePick && paletteSelect?.dataset) delete paletteSelect.dataset.explicitPalettePick;
           // A bundle owns palette, typography, surface and the Composer border:
           // Text size and Chat width survive a bundle switch.
           const bundle = view.themeBundleId !== bundleIdOf(current) ? appearanceModel.resolveThemeBundle(view.themeBundleId) : null;
-          if (bundle) next = appearanceModel.normalizeAppearancePreferences({ ...next, ...appearanceModel.pickThemeBundleAxes(bundle.preferences) });
+          if (bundle) {
+            next = appearanceModel.normalizeAppearancePreferences({ ...next, ...appearanceModel.pickThemeBundleAxes(bundle.preferences), followSystemTheme: false });
+          } else if (next.followSystemTheme === current.followSystemTheme && (next.paletteId !== current.paletteId || explicitPalettePick)) {
+            next = appearanceModel.normalizeAppearancePreferences({ ...next, followSystemTheme: false });
+          }
           // 'custom', an unknown bundle or an unchanged view writes nothing.
           if (JSON.stringify(next) === JSON.stringify(current)) return { applied: current, written: next };
           return { applied: applyAppearancePreferences(next), written: next };

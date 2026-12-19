@@ -273,3 +273,80 @@ def test_cancelling_one_concurrent_call_does_not_abort_sibling_call(
     finally:
         slow_cancel.cancel()
         transport.close()
+
+
+def test_workspace_commands_queue_with_edits_without_using_waiter_threads(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from sidecar.ai.mcp.builtin_request_scope import TRUSTED_EXECUTION_CONTEXT_KEY
+    from sidecar.ai.mcp.builtin_server_io import (
+        MutationQueue,
+        needs_workspace_mutation_lock,
+    )
+    from sidecar.ai.tools.workspace import WorkspaceGuard
+
+    root_a = tmp_path / "proj_a"
+    root_b = tmp_path / "proj_b"
+    scratch = tmp_path / "general-scratch" / "chat1"
+    for folder in (root_a, root_b, scratch):
+        folder.mkdir(parents=True)
+
+    # JB-189 / JB-200: verify lock exemptions and read-only run_command bypass.
+    guard_a = WorkspaceGuard(str(root_a))
+    for exempt in (
+        "python_execute", "todo_write", "stop_background_job",
+        "browser", "computer", "verify", "monitor", "ask_user", "memory",
+    ):
+        assert needs_workspace_mutation_lock(exempt, guard_a, side_effecting=True) is False, exempt
+    for serial in ("write_file", "edit_file", "delete_file", "move_file", "create_artifact", "run_temp_script"):
+        assert needs_workspace_mutation_lock(serial, guard_a, side_effecting=True) is True, serial
+    assert needs_workspace_mutation_lock(
+        "run_command", guard_a, side_effecting=True, arguments={"command": "git status"},
+    ) is False
+    assert needs_workspace_mutation_lock(
+        "run_command", guard_a, side_effecting=True, arguments={"command": "npm test"},
+    ) is True
+
+    # JB-185 / JB-189: exercise production key path (root_path & general_scratch_root with WorkspaceGuard(None)).
+    scheduled = []
+    completed = []
+    cancelled_ids = []
+    executor = SimpleNamespace(submit=lambda fn, arg: scheduled.append((fn, arg)))
+    queue = MutationQueue(
+        executor,
+        lambda item: completed.append(item["id"]),
+        on_cancelled=lambda item: cancelled_ids.append(item["id"]),
+    )
+    tools = {
+        name: SimpleNamespace(name=name, side_effecting=True)
+        for name in ("run_command", "run_temp_script", "edit_file", "python_execute")
+    }
+    legacy = WorkspaceGuard(None)
+    ctx_a = {TRUSTED_EXECUTION_CONTEXT_KEY: {"root_path": str(root_a)}}
+    ctx_b = {TRUSTED_EXECUTION_CONTEXT_KEY: {"root_path": str(root_b)}}
+    ctx_scratch = {TRUSTED_EXECUTION_CONTEXT_KEY: {"root_path": None, "general_scratch_root": str(scratch)}}
+
+    # Mutating run_command + edit_file on root_a share one drain; read-only run_command bypasses it.
+    queue.submit({"id": "a-cmd", "params": {"name": "run_command", "arguments": {**ctx_a, "command": "npm test"}}}, tools, legacy)
+    queue.submit({"id": "a-edit-1", "params": {"name": "edit_file", "arguments": dict(ctx_a)}}, tools, legacy)
+    queue.submit({"id": "a-edit-cancel", "params": {"name": "edit_file", "arguments": dict(ctx_a)}}, tools, legacy)
+    queue.submit({"id": "a-readonly", "params": {"name": "run_command", "arguments": {**ctx_a, "command": "git status"}}}, tools, legacy)
+    queue.submit({"id": "b-edit", "params": {"name": "edit_file", "arguments": dict(ctx_b)}}, tools, legacy)
+    queue.submit({"id": "scratch-1", "params": {"name": "edit_file", "arguments": dict(ctx_scratch)}}, tools, legacy)
+    queue.submit({"id": "scratch-2", "params": {"name": "edit_file", "arguments": dict(ctx_scratch)}}, tools, legacy)
+    queue.submit({"id": "py", "params": {"name": "python_execute", "arguments": dict(ctx_a)}}, tools, legacy)
+
+    # JB-185: cancel a queued item before the drain reaches it.
+    assert queue.cancel_request("a-edit-cancel") is True
+    assert queue.cancel_request("nonexistent") is False
+
+    # Expected scheduled submissions: drain(root_a), dispatch(a-readonly), drain(root_b),
+    # drain(scratch), dispatch(py), on_cancelled(a-edit-cancel) -> 6 items.
+    assert len(scheduled) == 6
+    for fn, arg in scheduled:
+        fn(arg)
+    assert cancelled_ids == ["a-edit-cancel"]
+    assert "a-edit-cancel" not in completed
+    assert completed.index("a-cmd") < completed.index("a-edit-1")
+    assert completed.index("scratch-1") < completed.index("scratch-2")
+    assert set(completed) == {"a-cmd", "a-edit-1", "a-readonly", "b-edit", "scratch-1", "scratch-2", "py"}

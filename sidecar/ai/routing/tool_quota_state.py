@@ -67,12 +67,13 @@ def normalize_quota_state(value: Any) -> dict[str, Any]:
         value["policy"], {"web_per_turn", "code_per_turn", "session_calls", "cooldown_ms"}
     )
     for key, maximum in {
-        "web_per_turn": 500,
+        "web_per_turn": 1000,
         "code_per_turn": 500,
         "session_calls": 100000,
         "cooldown_ms": 604800000,
     }.items():
-        if type(policy[key]) is not int or not int(key != "cooldown_ms") <= policy[key] <= maximum:
+        min_val = 0 if key in ("web_per_turn", "session_calls", "cooldown_ms") else 1
+        if type(policy[key]) is not int or not min_val <= policy[key] <= maximum:
             raise ValueError("quota_state_policy_invalid")
     admissions = []
     for raw in value["admissions"]:
@@ -104,10 +105,20 @@ def normalize_quota_state(value: Any) -> dict[str, Any]:
     ):
         raise ValueError("quota_state_admissions_invalid")
     if (
-        sum(item["web"] and not item["web_refunded"] for item in admissions)
-        > policy["web_per_turn"]
-        or sum(item["code"] for item in admissions) > policy["code_per_turn"]
-        or (admissions and value["session_baseline"] + len(admissions) > policy["session_calls"])
+        (
+            policy["web_per_turn"] > 0
+            and sum(item["web"] and not item["web_refunded"] for item in admissions)
+            > policy["web_per_turn"]
+        )
+        or (
+            policy["code_per_turn"] > 0
+            and sum(item["code"] for item in admissions) > policy["code_per_turn"]
+        )
+        or (
+            policy["session_calls"] > 0
+            and admissions
+            and value["session_baseline"] + len(admissions) > policy["session_calls"]
+        )
     ):
         raise ValueError("quota_state_limits_invalid")
     return {**value, "policy": dict(policy), "admissions": admissions, "cooldowns": cooldowns}

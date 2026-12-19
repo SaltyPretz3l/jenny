@@ -18,11 +18,18 @@
   --text-secondary: #4d5465;
   --text-muted: #5d6474; /* UIUX-022 readable muted (>=4.5:1 vs core bgs) */
   --text-decorative: #81889a;
-  --accent: #3568f0;
+  --accent: #23539e;
   --accent-primary: var(--accent);
-  --accent-strong: #2755cf;
+  --accent-strong: #1b4382;
+  --text-link: #1b4382;
+  --text-active: #1b4382;
   --accent-cyan: #157ec7;
   --accent-amber: #b87913;
+  --state-info: #0f5c96;
+  --state-warning: #784904;
+  --state-success: #165e35;
+  --state-danger: #a32636;
+  --state-pending: #1b4382;
   /* File-map language tints: darker inks for a light canvas. */
   --atlas-lang-js: #8a6d00;
   --atlas-lang-ts: #2f6aa3;
@@ -35,7 +42,7 @@
   /* Editor colours: dark inks for the cream ground. */
   --syntax-keyword: #2755cf;
   --syntax-string: #1e6b44;
-  --syntax-comment: #6d7486;
+  --syntax-comment: #5b6273;
   --syntax-number: #94560a;
   --syntax-function: #7442a8;
   --syntax-type: #176b60;
@@ -91,22 +98,16 @@
     none;
   --surface-main-stage-glow:
     none;
-  --surface-card-background:
-    linear-gradient(180deg, rgba(255, 252, 247, 0.94), rgba(245, 239, 229, 0.98)),
-    radial-gradient(circle at top left, rgba(53, 104, 240, 0.08), transparent 58%);
+  --surface-card-background: #f6f2eb;
   --surface-input-background: rgba(255, 255, 255, 0.9);
   --surface-input-background-strong: rgba(250, 247, 242, 0.92);
   --surface-toolbar-background: rgba(250, 247, 242, 0.82);
-  --surface-interactive-card-background:
-    linear-gradient(180deg, rgba(255, 252, 247, 0.98), rgba(245, 238, 227, 0.96)),
-    radial-gradient(circle at top left, rgba(53, 104, 240, 0.08), transparent 48%);
-  --surface-composer-inner:
-    linear-gradient(180deg, rgba(255, 252, 248, 0.96), rgba(244, 238, 228, 0.96)),
-    rgba(248, 243, 235, 0.96);
+  --surface-interactive-card-background: #f6f2eb;
+  --surface-composer-inner: #f8f5ef;
   --surface-composer-signal-background: rgba(236, 230, 220, 0.86);
   --surface-composer-mode-background: rgba(236, 230, 220, 0.82);
   --surface-auth-overlay: rgba(228, 221, 210, 0.74);
-  --surface-popover-background: linear-gradient(180deg, rgba(255, 252, 248, 0.98), rgba(243, 236, 225, 0.98));
+  --surface-popover-background: #f9f6f0;
   --surface-popover-row: rgba(235, 229, 218, 0.88);
   --surface-popover-row-hover: rgba(222, 216, 205, 0.94);
 
@@ -125,35 +126,35 @@
     0 2px 6px rgba(67, 76, 97, 0.06);
 
   /* ── Widget tokens ── */
-  --widget-button-primary-bg: linear-gradient(180deg, #3568f0, #2755cf);
+  --widget-button-primary-bg: #23539e;
   --widget-button-primary-color: #ffffff;
-  --widget-button-primary-shadow: rgba(53, 104, 240, 0.22);
+  --widget-button-primary-shadow: rgba(35, 83, 158, 0.24);
   --widget-button-secondary-bg: rgba(236, 230, 220, 0.92);
   --widget-button-secondary-border: rgba(82, 91, 118, 0.18);
   --widget-button-secondary-color: #3a3d4a;
   --widget-button-danger-bg: rgba(214, 84, 103, 0.12);
   --widget-button-danger-border: rgba(214, 84, 103, 0.22);
-  --widget-button-danger-color: #a33848;
+  --widget-button-danger-color: #a32636;
   --widget-close-hover-bg: #c44040;
-  --widget-item-active-bg: linear-gradient(180deg, rgba(53, 104, 240, 0.08), rgba(53, 104, 240, 0.03));
-  --widget-item-active-border: rgba(53, 104, 240, 0.16);
+  --widget-item-active-bg: rgba(35, 83, 158, 0.10);
+  --widget-item-active-border: rgba(35, 83, 158, 0.20);
   --widget-action-bg: rgba(0, 0, 0, 0.03);
-  --widget-action-hover-bg: rgba(53, 104, 240, 0.08);
-  --widget-action-hover-border: rgba(53, 104, 240, 0.22);
+  --widget-action-hover-bg: rgba(35, 83, 158, 0.09);
+  --widget-action-hover-border: rgba(35, 83, 158, 0.26);
   --widget-action-hover-color: #1f2635;
   --widget-scrollbar-color: rgba(82, 91, 118, 0.22);
-  --widget-chat-meta-error-color: #a33848;
-  --widget-copy-chip-bg: linear-gradient(180deg, rgba(255, 252, 247, 0.98), rgba(245, 239, 229, 0.98));
+  --widget-chat-meta-error-color: #a32636;
+  --widget-copy-chip-bg: #f6f2eb;
   --widget-copy-chip-border: rgba(82, 91, 118, 0.18);
   --widget-copy-chip-color: #2a3040;
   --widget-placeholder-color: #646b7d;
   --widget-placeholder-focus-color: #4d5465;
-  --widget-composer-mode-active-bg: rgba(53, 104, 240, 0.12);
-  --widget-send-bg: rgba(53, 104, 240, 0.1);
-  --widget-send-border: rgba(82, 91, 118, 0.14);
-  --widget-send-color: #3568f0;
-  --widget-send-hover-bg: rgba(53, 104, 240, 0.2);
-  --widget-send-hover-color: #2755cf;
+  --widget-composer-mode-active-bg: rgba(35, 83, 158, 0.14);
+  --widget-send-bg: #23539e;
+  --widget-send-border: rgba(35, 83, 158, 0.34);
+  --widget-send-color: #ffffff;
+  --widget-send-hover-bg: #1b4382;
+  --widget-send-hover-color: #ffffff;
   --widget-select-caret-color: #81889a;
   --widget-select-hover-color: #1f2635;
   --widget-select-option-bg: #f6f2eb;
@@ -161,23 +162,21 @@
   --widget-composer-meta-color: #646b7d;
   --widget-composer-signal-border: rgba(82, 91, 118, 0.16);
   --widget-token-pill-bg: rgba(236, 230, 220, 0.68);
-  --widget-token-pill-color: #616a7f;
+  --widget-token-pill-color: #495062;
   --widget-sprite-color: rgba(31, 38, 53, 0.92);
   --widget-face-glow-color: var(--accent-cyan);
   --widget-face-shine-color: rgba(255, 255, 255, 0.82);
   --widget-face-aura-primary: rgba(21, 126, 199, 0.08);
-  --widget-face-aura-secondary: rgba(53, 104, 240, 0.06);
-  --widget-tool-bg:
-    linear-gradient(180deg, rgba(255, 252, 247, 0.94), rgba(245, 239, 229, 0.96)),
-    radial-gradient(circle at left center, rgba(53, 104, 240, 0.06), transparent 55%);
-  --widget-tool-border: rgba(82, 91, 118, 0.16);
+  --widget-face-aura-secondary: rgba(35, 83, 158, 0.06);
+  --widget-tool-bg: #f6f2eb;
+  --widget-tool-border: rgba(82, 91, 118, 0.18);
   --widget-tool-color: #2a3040;
-  --widget-tool-success-color: rgba(34, 140, 80, 0.9);
-  --widget-tool-error-color: rgba(214, 84, 103, 0.9);
+  --widget-tool-success-color: #165e35;
+  --widget-tool-error-color: #a32636;
   --widget-tool-denied-color: rgba(130, 130, 140, 0.7);
   --widget-tool-code-bg: rgba(0, 0, 0, 0.06);
   --widget-tool-code-color: rgba(31, 38, 53, 0.88);
-  --widget-approve-bg: linear-gradient(180deg, rgba(53, 104, 240, 0.97), rgba(39, 85, 207, 0.98));
+  --widget-approve-bg: #23539e;
   --widget-approve-color: #ffffff;
   --widget-interactive-card-border: rgba(82, 91, 118, 0.2);
   --widget-interactive-intro-color: rgba(31, 38, 53, 0.92);
@@ -185,49 +184,49 @@
   --widget-interactive-option-border: rgba(82, 91, 118, 0.16);
   --widget-interactive-option-color: rgba(31, 38, 53, 0.9);
   --widget-interactive-option-hover-bg: rgba(245, 239, 229, 0.56);
-  --widget-interactive-option-hover-border: rgba(53, 104, 240, 0.26);
-  --widget-interactive-option-selected-bg: rgba(53, 104, 240, 0.14);
-  --widget-interactive-option-selected-border: rgba(53, 104, 240, 0.36);
-  --widget-interactive-option-selected-color: #2755cf;
+  --widget-interactive-option-hover-border: rgba(35, 83, 158, 0.28);
+  --widget-interactive-option-selected-bg: rgba(35, 83, 158, 0.14);
+  --widget-interactive-option-selected-border: rgba(35, 83, 158, 0.38);
+  --widget-interactive-option-selected-color: #183c75;
   --widget-interactive-input-bg: rgba(255, 255, 255, 0.88);
   --widget-interactive-input-color: rgba(31, 38, 53, 0.92);
   --widget-interactive-label-color: rgba(82, 91, 118, 0.78);
   --widget-interactive-prompt-color: rgba(31, 38, 53, 0.94);
   --widget-interactive-note-color: rgba(82, 91, 118, 0.66);
   --widget-interactive-disabled-color: rgba(82, 91, 118, 0.5);
-  --widget-settings-badge-bg: rgba(53, 104, 240, 0.12);
+  --widget-settings-badge-bg: rgba(35, 83, 158, 0.12);
   --settings-shell-accent: var(--mat-live-accent);
   --settings-shell-nav-bg: var(--surface-sidebar-background);
   --settings-shell-masthead-bg: var(--surface-card-background);
   --settings-shell-panel-bg: var(--surface-card-background);
   --settings-shell-field-bg: var(--surface-input-background);
-  --widget-input-focus-border: rgba(53, 104, 240, 0.34);
-  --widget-input-focus-glow: rgba(53, 104, 240, 0.16);
+  --widget-input-focus-border: rgba(27, 67, 130, 0.45);
+  --widget-input-focus-glow: rgba(27, 67, 130, 0.18);
   --widget-stop-bg: rgba(214, 84, 103, 0.14);
-  --widget-stop-color: #a33848;
+  --widget-stop-color: #a32636;
   --widget-attachment-bg: rgba(245, 239, 229, 0.88);
   --widget-attachment-border: rgba(82, 91, 118, 0.16);
   --widget-attachment-color: #2a3040;
-  --widget-attachment-meta-color: #81889a;
+  --widget-attachment-meta-color: #555c6e;
   --widget-attachment-remove-color: #616a7f;
-  --widget-attachment-clear-color: #81889a;
-  --widget-activity-pending-color: #2755cf;
+  --widget-attachment-clear-color: #555c6e;
+  --widget-activity-pending-color: #1b4382;
   --text-bright: #1f2635;
-  --text-danger-soft: #a83a4c;
-  --text-accent-soft: #3d5299;
-  --text-success-soft: #1e6b44;
-  --text-danger-emphasis: #c03848;
-  --border-subtle: rgba(82, 91, 118, 0.08);
-  --border-default: rgba(82, 91, 118, 0.14);
-  --border-strong: rgba(82, 91, 118, 0.22);
-  --border-focus: rgba(53, 104, 240, 0.28);
-  --focus-outline: rgba(53, 104, 240, 0.62);
-  --shadow-elevation-1: 0 1px 4px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(53, 104, 240, 0.06);
-  --shadow-elevation-2: 0 4px 16px rgba(0, 0, 0, 0.10), 0 0 0 1px rgba(53, 104, 240, 0.08);
-  --shadow-elevation-3: 0 8px 32px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(53, 104, 240, 0.08);
-  --composer-holo-opacity-active: 0.62;
-  --composer-holo-opacity-streaming: 0.54;
-  --composer-holo-draw-glow-alpha-scale: 1.6;
+  --text-danger-soft: #a32636;
+  --text-accent-soft: #27447d;
+  --text-success-soft: #165e35;
+  --text-danger-emphasis: #a32636;
+  --border-subtle: rgba(82, 91, 118, 0.10);
+  --border-default: rgba(82, 91, 118, 0.16);
+  --border-strong: rgba(82, 91, 118, 0.24);
+  --border-focus: rgba(27, 67, 130, 0.55);
+  --focus-outline: rgba(27, 67, 130, 0.85);
+  --shadow-elevation-1: 0 1px 4px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(35, 83, 158, 0.06);
+  --shadow-elevation-2: 0 4px 16px rgba(0, 0, 0, 0.10), 0 0 0 1px rgba(35, 83, 158, 0.08);
+  --shadow-elevation-3: 0 8px 32px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(35, 83, 158, 0.08);
+  --composer-holo-opacity-active: 0.42;
+  --composer-holo-opacity-streaming: 0.36;
+  --composer-holo-draw-glow-alpha-scale: 1.15;
 }
 
 @supports not (backdrop-filter: blur(1px)) {

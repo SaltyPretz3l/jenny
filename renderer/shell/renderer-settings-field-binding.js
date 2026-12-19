@@ -534,9 +534,11 @@
     if (patchOptions) {
       const options = descriptor.control === 'choice' ? choiceOptions(descriptor, value) : optionsFor(descriptor, opts);
       const selectField = inventoryFn('selectField', opts && opts.inventory);
-      const signature = (list, read) => Array.prototype.map.call(list, read).join('\u0001');
-      if (options.length && selectField && typeof selectField.optionsMarkup === 'function'
-        && signature(options, (o) => String(o.value) + '\u0000' + String(o.label == null ? o.value : o.label)) !== signature(input.options, (o) => o.value + '\u0000' + o.textContent)) {
+      const flatOptions = descriptors.flattenSettingOptions(options) || [];
+      const sig = (list, read) => Array.prototype.map.call(list, read).join('\u0001');
+      if (flatOptions.length && selectField && typeof selectField.optionsMarkup === 'function'
+        && sig(flatOptions, (o) => `${o.group}\u0000${o.value}\u0000${o.label == null ? o.value : o.label}`)
+          !== sig(input.options, (o) => `${o.parentElement?.tagName === 'OPTGROUP' ? (o.parentElement.getAttribute('label') || '') : ''}\u0000${o.value}\u0000${o.textContent}`)) {
         input.innerHTML = selectField.optionsMarkup(options, value);
       }
     }
@@ -545,6 +547,9 @@
     if (input && 'value' in input && (!isFocused(input) || (opts && opts.force === true))) {
       const off = descriptor.control === 'optionalNumber' && value === descriptor.offValue;
       input.value = value == null || off ? '' : String(['number', 'optionalNumber'].includes(descriptor.control) ? displayNumber(descriptor, value) : value);
+    }
+    if (descriptor.id === 'appearancePaletteSelect' && value != null) {
+      globalThis.rendererSettingsAppearancePicker?.syncMountedPicker?.(container, String(value), { force: Boolean(opts?.force === true) });
     }
     container.querySelectorAll('[data-setting-preset="' + descriptor.id + '"]').forEach((pill) => {
       const pressed = value != null && Number(pill.getAttribute('data-setting-preset-value')) === Number(value);
@@ -775,7 +780,10 @@
       let el = controlElements(container, d).find(isFocused);
       if (!el) return '';
       // A successful Revert removes itself, so focus goes to the control it reset.
-      if (el.hasAttribute('data-setting-revert')) el = controlElements(container, d)[0];
+      if (el.hasAttribute('data-setting-revert')) {
+        if (d.id === 'appearancePaletteSelect' && container.querySelector('[data-palette-picker] [data-palette-card]')) return '[data-palette-picker] [data-palette-card][aria-checked="true"]';
+        el = controlElements(container, d)[0];
+      }
       if (el.classList.contains('inv-segmented-option')) return '[data-inv-segmented="' + d.controlId + '"] .inv-segmented-option[aria-checked="true"]';
       // Quick picks carry no DOM id; a repainted pick is found by its value.
       if (el.hasAttribute('data-setting-preset')) return '[data-setting-preset="' + d.id + '"][data-setting-preset-value="' + el.getAttribute('data-setting-preset-value') + '"]';

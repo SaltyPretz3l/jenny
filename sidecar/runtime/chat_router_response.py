@@ -124,7 +124,11 @@ def _runtime_common_kwargs(
             mode=request_context.mode,
             agent_surface=request_context.agent_surface,
         ),
-        "wall_clock_deadline": (time.monotonic() + effective_max_loop_wall_seconds(stack.config)),
+        "wall_clock_deadline": (
+            None
+            if effective_max_loop_wall_seconds(stack.config) <= 0.0
+            else time.monotonic() + effective_max_loop_wall_seconds(stack.config)
+        ),
         "chunk_inactivity_seconds": effective_chunk_inactivity_seconds(stack.config),
         "model_load_grace_seconds": stack.config.model_load_grace_seconds,
         "cancel_handle": inputs.cancel_handle,

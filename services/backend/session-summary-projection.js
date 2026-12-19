@@ -21,6 +21,7 @@ function buildSessionSummary(session) {
   const origin = normalizeSpawnedFrom(session.spawned_from);
   return {
     id: session.id,
+    ...(session.general_scratch_enabled === true ? { general_scratch_enabled: true } : {}),
     project_id: session.project_id,
     title: session.title,
     session_type: session.session_type,

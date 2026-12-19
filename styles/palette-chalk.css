@@ -26,9 +26,9 @@
   --text-link: #1f6fa8;
   --text-active: #15181c;
   --text-accent-soft: color-mix(in srgb, #1f6fa8 52%, var(--text-primary));
-  --text-danger-soft: #a8372f;
-  --text-success-soft: #1a7447;
-  --text-danger-emphasis: #b3261e;
+  --text-danger-soft: #9e221b;
+  --text-success-soft: #15603b;
+  --text-danger-emphasis: #a12018;
 
   /* ── Accents — a single deep slate-blue signal owns chrome; the chalk canvas itself never gets a blue wash ── */
   --accent: #1f6fa8;
@@ -36,6 +36,11 @@
   --accent-strong: #17598a;
   --accent-cyan: #0e7490;
   --accent-amber: #8a5a00;
+  --state-info: #0a5e75;
+  --state-warning: #7c4f00;
+  --state-success: #15603b;
+  --state-danger: #a12018;
+  --state-pending: #17598a;
   /* File-map language tints: darker inks for a light canvas. */
   --atlas-lang-js: #8a6d00;
   --atlas-lang-ts: #2f6aa3;
@@ -53,7 +58,7 @@
   /* ── Syntax tokens — quiet slate-blue daylight set read by the Monaco theme bridge (scoped to Chalk) ── */
   --syntax-keyword: #1f6fa8;
   --syntax-string: #2c6e2f;
-  --syntax-comment: #6b7581;
+  --syntax-comment: #57616d;
   --syntax-number: #8f5200;
   --syntax-function: #6d4fa0;
   --syntax-type: #0e6f7a;
@@ -97,10 +102,10 @@
   --shadow-elevation-2: 0 2px 10px rgba(21, 24, 28, 0.08), 0 0 0 1px rgba(21, 24, 28, 0.08);
   --shadow-elevation-3: 0 6px 22px rgba(21, 24, 28, 0.12), 0 0 0 1px rgba(21, 24, 28, 0.10);
 
-  /* ── Borders — neutral ink seams, with slate blue reserved for explicit focus states ── */
-  --border-subtle: rgba(21, 24, 28, 0.08);
-  --border-default: rgba(21, 24, 28, 0.12);
-  --border-strong: rgba(21, 24, 28, 0.20);
+  /* ── Borders — crisp neutral ink seams separating white cards from chalk canvas (row 260 D1 A) ── */
+  --border-subtle: rgba(21, 24, 28, 0.10);
+  --border-default: rgba(21, 24, 28, 0.16);
+  --border-strong: rgba(21, 24, 28, 0.24);
   --border-focus: rgba(31, 111, 168, 0.75);
   --focus-outline: rgba(31, 111, 168, 0.80);
 
@@ -200,10 +205,10 @@
   /* Tool calls — slate-blue running and approval signals */
   --widget-tool-bg:
     #ffffff;
-  --widget-tool-border: rgba(21, 24, 28, 0.12);
+  --widget-tool-border: rgba(21, 24, 28, 0.16);
   --widget-tool-color: var(--text-secondary);
-  --widget-tool-success-color: #1a7447;
-  --widget-tool-error-color: #b3261e;
+  --widget-tool-success-color: #15603b;
+  --widget-tool-error-color: #a12018;
   --widget-tool-denied-color: #8a5a00;
   --widget-tool-code-bg: #eef1f4;
   --widget-tool-code-color: #47505b;
@@ -278,10 +283,10 @@
   --widget-stop-bg: rgba(179, 38, 30, 0.10);
   --widget-stop-color: #b3261e;
 
-  /* Composer holo draw — muted for users who override the bundle default */
-  --composer-holo-opacity-active: 0.62;
-  --composer-holo-opacity-streaming: 0.54;
-  --composer-holo-draw-glow-alpha-scale: 1.6;
+  /* Composer holo draw — whisper-minimal on quiet Chalk (row 260 D4 A) */
+  --composer-holo-opacity-active: 0.42;
+  --composer-holo-opacity-streaming: 0.36;
+  --composer-holo-draw-glow-alpha-scale: 1.15;
 }
 
 @supports not (backdrop-filter: blur(1px)) {

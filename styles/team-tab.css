@@ -443,7 +443,8 @@
 .team-ov__h h3 span { color: var(--text-muted); font-weight: 400; }
 .team-ov__h .team-ov__link { margin-inline-start: auto; }
 .team-ov__link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: var(--font-size-footnote); font-weight: 400; cursor: pointer; }
-.team-ov__link:hover { text-decoration: underline; }
+.team-ov__link:hover:not(:disabled) { text-decoration: underline; }
+.team-ov__link:disabled { color: var(--text-muted); opacity: 0.6; cursor: not-allowed; text-decoration: none; }
 .team-ov__link:focus-visible { outline: var(--focus-ring-width) solid var(--focus-outline); outline-offset: 1px; }
 .team-ov-facts, .team-ov-log, .team-ov-people { margin: 0; padding: 0; list-style: none; }
 
@@ -461,6 +462,7 @@
 .team-ov-people .team-row { padding-inline: 0; }
 /* The role sits beside its own name: at the cell's far edge it read as the next person's (live run 2026-11-25). */
 .team-ov-people .team-row__name { flex: 0 1 auto; }
+.team-ov-people__edit { flex: none; white-space: nowrap; }
 .team-ov-log { color: var(--text-secondary); }
 .team-ov-log li { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: var(--space-6); padding: var(--space-2) 0; }
 .team-ov-log time { color: var(--text-muted); font-size: var(--font-size-footnote); }

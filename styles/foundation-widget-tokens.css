@@ -45,8 +45,8 @@
   --widget-placeholder-color: #8a92b3;
   --widget-placeholder-focus-color: #949dcc;
   --widget-composer-mode-active-bg: rgba(86, 99, 145, 0.38);
-  --widget-notice-border: color-mix(in srgb, var(--accent-amber) 28%, var(--border-default));
-  --widget-notice-color: color-mix(in srgb, var(--accent-amber) 58%, var(--text-primary));
+  --widget-notice-border: color-mix(in srgb, var(--state-warning) 28%, var(--border-default));
+  --widget-notice-color: color-mix(in srgb, var(--state-warning) 72%, var(--text-primary));
   --widget-send-bg: rgba(56, 62, 90, 0.8);
   --widget-send-border: rgba(123, 129, 162, 0.14);
   --widget-send-color: var(--widget-collapsed-item-color);

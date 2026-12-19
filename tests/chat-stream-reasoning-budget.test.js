@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { appendPersistedReasoningEntry } = require('../services/backend/chat-stream-reasoning');
+const { appendPersistedReasoningEntry, buildPreparedMessages } = require('../services/backend/chat-stream-reasoning');
 const {
   resolvePersistedReasoningCap,
 } = require('../services/backend/chat-stream-reasoning-delta');
@@ -55,4 +55,16 @@ test('appendPersistedReasoningEntry places the truncation marker at a dynamic ca
   assert.equal(result.truncated, true);
   assert.match(result.entry.text, /_\[reasoning truncated - \d+ more characters not stored\]_$/);
   assert.equal(result.entries.reduce((sum, entry) => sum + entry.text.length, 0), maxTotalChars);
+});
+
+test('managed attachment budget reserves tools and charges the current prompt even without model metadata', () => {
+  const { resolveTurnAttachmentBudget } = require('../services/backend/managed-sidecar-chat-helpers');
+  const attachmentBudget = resolveTurnAttachmentBudget({}, {});
+  assert.ok(attachmentBudget.toolsTokens > 0);
+  const attachments = [{ promptName: 'notes.txt', text: 'z'.repeat(120000) }];
+  const prepare = (prompt) => buildPreparedMessages([], prompt, { attachments, attachmentBudget }).at(-1).content;
+  const short = prepare('read');
+  assert.match(short, /zzzz/);
+  assert.ok(short.length < 40000);
+  assert.doesNotMatch(prepare('long prompt '.repeat(4000)), /zzzz/);
 });

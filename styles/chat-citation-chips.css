@@ -15,14 +15,14 @@
 }
 
 .source-ref-link {
-  color: var(--accent);
+  color: var(--text-link);
   text-decoration: none;
   padding: 0 1px;
   border-radius: 3px;
 }
 
 .source-ref-link:visited {
-  color: var(--accent);
+  color: var(--text-link);
 }
 
 .source-ref-link:hover,

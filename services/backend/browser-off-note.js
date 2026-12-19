@@ -47,11 +47,30 @@ function computerOffNote(service, sessionId, { planMode = false, remoteControl =
   return session.tool_category_overrides?.computer_use !== true ? COMPUTER_OFF_NOTE : '';
 }
 
+const WEB_SEARCH_OFF_NOTE = 'Web search is turned off in Settings > Tools. If the user asks for live or up-to-date '
+  + 'web information, let them know they can turn on Web search in Settings > Tools (unless Force local is enabled) '
+  + 'rather than guessing or claiming you searched the web.';
+
+/** The note when web search is explicitly off and allowed by local-only / safety policy, or ''. */
+function webSearchOffNote(service, sessionId, { planMode = false, remoteControl = false } = {}) {
+  if (planMode || remoteControl || !service) return '';
+  if ((service.configService?.getChatUiState?.()?.safetyMode || 'normal') === 'strict') return '';
+  if (service.offlineIntelligenceService?.getMode?.() === 'local_only') return '';
+  const configState = service.configService?.getState?.();
+  if (configState?.offlineIntelligence?.mode === 'local_only') return '';
+  const session = service.sessionStore?.peekSession?.(sessionId);
+  if (session?.lockdown === true) return '';
+  const webGloballyOff = configState?.tools?.web === false;
+  const webSessionOff = session?.tool_category_overrides?.web === false;
+  return webGloballyOff || webSessionOff ? WEB_SEARCH_OFF_NOTE : '';
+}
+
 /** Combined session-level off-notes for leading system context (`chat_tool_notes`), or ''. */
 function chatToolOffNotes(service, sessionId, { planMode = false, remoteControl = false } = {}) {
   return [
     browserOffNote(service, sessionId, { planMode, remoteControl }),
     computerOffNote(service, sessionId, { planMode, remoteControl }),
+    webSearchOffNote(service, sessionId, { planMode, remoteControl }),
   ].filter(Boolean).join('\n\n');
 }
 
@@ -60,7 +79,9 @@ module.exports = {
   REMOTE_BROWSER_OFF_NOTE,
   COMPUTER_OFF_NOTE,
   REMOTE_COMPUTER_OFF_NOTE,
+  WEB_SEARCH_OFF_NOTE,
   browserOffNote,
   computerOffNote,
+  webSearchOffNote,
   chatToolOffNotes,
 };

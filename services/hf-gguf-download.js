@@ -74,6 +74,7 @@ function createHfGgufDownloadService({
   fetchImpl = globalThis.fetch,
   platform = process.platform,
   logger = null,
+  onStatusChange = null,
 } = {}) {
   if (typeof lister?.listing !== 'function' || typeof lister?.list !== 'function'
     || typeof getModelsRoot !== 'function' || typeof saveModel !== 'function') {
@@ -81,6 +82,17 @@ function createHfGgufDownloadService({
   }
   let job = null; // { repo, revision, versionId, controller, received: number[], totalBytes, promise }
   let view = IDLE;
+  let lastNotifyAt = 0;
+
+  const emitStatus = (force = false) => {
+    if (typeof onStatusChange !== 'function') return;
+    const now = Date.now();
+    if (!force && (now - lastNotifyAt) < 250) return;
+    lastNotifyAt = now;
+    try {
+      onStatusChange(status());
+    } catch (_error) { /* listeners never break a download */ }
+  };
 
   const log = (event, fields) => {
     try {
@@ -237,6 +249,7 @@ function createHfGgufDownloadService({
           onProgress: ({ receivedBytes }) => {
             stopIfLocalOnly();
             current.received[index] = Math.min(file.bytes, Math.max(0, Number(receivedBytes) || 0));
+            emitStatus(false);
           },
         });
         if (!result?.ok) throw downloadError(String(result?.reason || 'download_failed'));
@@ -275,6 +288,7 @@ function createHfGgufDownloadService({
     };
     if (job === current) job = null;
     log(state === 'done' ? 'done' : state, { reason: reason || 'ok', files: files.length });
+    emitStatus(true);
     return state === 'done' ? { ok: true } : { ok: false, reason };
   }
 
@@ -348,6 +362,7 @@ function createHfGgufDownloadService({
     job = current;
     view = { ...IDLE, state: 'running', repo, versionId, totalBytes };
     log('started', { files: files.length });
+    emitStatus(true);
     current.promise = run(current, files, folder, tag);
     return { ok: true };
   }

@@ -92,8 +92,8 @@
 
 .team-main--chat > [data-team-recap] {
   box-sizing: border-box;
-  inline-size: min(var(--team-col-max, calc(var(--chat-measure-cap) + 42px)), calc(100% - 36px));
-  max-inline-size: var(--team-col-max, calc(var(--chat-measure-cap) + 42px));
+  inline-size: min(var(--team-composer-col-max, var(--composer-measure-cap)), calc(100% - 2 * var(--team-rail-gutter, 18px)));
+  max-inline-size: var(--team-composer-col-max, var(--composer-measure-cap));
   margin-inline: auto;
 }
 
@@ -102,8 +102,8 @@
 }
 
 [data-conv-box="recap"] {
-  inline-size: min(var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px)), calc(100% - 36px));
-  max-inline-size: var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px));
+  inline-size: min(var(--team-composer-col-max, var(--composer-measure-cap)), calc(100% - 2 * var(--team-rail-gutter, 18px)));
+  max-inline-size: var(--team-composer-col-max, var(--composer-measure-cap));
   margin-inline: auto;
   box-sizing: border-box;
   padding-inline: var(--space-5);
@@ -418,4 +418,150 @@
 
 .team-live-line.team-live-line--writing {
   margin-block: 8px 0;
+}
+
+/* ---- Outside sprite rail for main Team channel & Project Chat timelines (matches Jenny personal) ----
+ * Loads after team-chat-threads-dm.css and team-chat-previews-channels.css so main timelines win
+ * cleanly while side threads (.team-thread, .team-col-thread) and Board columns keep inline avatars. */
+.team-main--chat .team-timeline > .team-scroll,
+.team-conv--channel:not([data-board="true"]) .team-conv__scroll {
+  --team-col-w: min(var(--team-col-max), calc(100cqi - 2 * var(--team-rail-gutter)));
+}
+
+.team-main--chat .team-timeline > .team-scroll > :is(
+  .team-day, .team-new, .team-conv-note, .team-pruned, .team-chan-event,
+  .team-timeline-error, .team-pulse, .team-empty, .team-thread-gone, .team-jenny-live
+),
+.team-conv--channel:not([data-board="true"]) .team-conv__scroll
+  :is([data-conv-region="log"], [data-conv-region="live"]) > :is(
+  .team-day, .team-new, .team-conv-note, .team-conv__receipts, .team-note-line
+) {
+  box-sizing: border-box;
+  inline-size: var(--team-col-w);
+  max-inline-size: none;
+  margin-inline: auto;
+  padding-inline: 0;
+}
+
+.team-main--chat .team-timeline > .team-scroll > .team-msg,
+.team-conv--channel:not([data-board="true"]) .team-conv__scroll
+  :is([data-conv-region="log"], [data-conv-region="live"]) > .team-msg {
+  box-sizing: border-box;
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: 0;
+  inline-size: calc(var(--team-col-w) + 2 * var(--team-msg-px));
+  margin-inline: auto;
+  padding-inline: var(--team-msg-px);
+}
+
+.team-main--chat .team-timeline > .team-scroll > .team-jenny-live .team-jenny-live__row {
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: 0;
+}
+
+.team-main--chat .team-timeline > .team-scroll > :is(.team-msg, .team-jenny-live .team-jenny-live__row) > .team-msg__body,
+.team-conv--channel:not([data-board="true"]) .team-conv__scroll
+  :is([data-conv-region="log"], [data-conv-region="live"]) > .team-msg > .team-msg__body {
+  grid-row: 1;
+  grid-column: 1;
+}
+
+.team-main--chat .team-timeline > .team-scroll > :is(.team-msg, .team-jenny-live .team-jenny-live__row) > .team-avatar,
+.team-conv--channel:not([data-board="true"]) .team-conv__scroll
+  :is([data-conv-region="log"], [data-conv-region="live"]) > .team-msg > .team-avatar {
+  grid-row: 1;
+  grid-column: 1;
+  align-self: start;
+  justify-self: start;
+  margin-inline-start: calc(-1 * var(--team-rail));
+}
+
+.team-main--chat .team-timeline > .team-scroll > .team-msg > .team-msg__gutter-time,
+.team-conv--channel:not([data-board="true"]) .team-conv__scroll
+  :is([data-conv-region="log"], [data-conv-region="live"]) > .team-msg > .team-msg__gutter-time {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: calc(100% - var(--team-msg-px) + 12px);
+  margin-inline-end: 0;
+}
+
+:root[data-team-density="compact"] .team-main--chat .team-timeline > .team-scroll > .team-msg > .team-msg__gutter-time,
+:root[data-team-density="compact"] .team-conv--channel:not([data-board="true"]) .team-conv__scroll
+  :is([data-conv-region="log"], [data-conv-region="live"]) > .team-msg > .team-msg__gutter-time {
+  inset-block-start: 0;
+  inset-inline-end: calc(100% - var(--team-msg-px) + 8px);
+}
+
+/* Narrow panes (<= 520px): keep avatars inline and give full width to the composer so nothing clips. */
+@container teamstage (max-width: 520px) {
+  .team-main--chat .team-composer-root > *,
+  .team-conv--channel:not([data-board="true"]) .team-conv__box > * {
+    --team-rail-gutter: 12px;
+  }
+
+  .team-main--chat .team-timeline > .team-scroll > :is(.team-day, .team-new, .team-conv-note, .team-pulse, .team-jenny-live),
+  .team-conv--channel:not([data-board="true"]) .team-conv__scroll
+    :is([data-conv-region="log"], [data-conv-region="live"]) > :is(.team-day, .team-new, .team-conv-note, .team-note-line) {
+    inline-size: 100%;
+    padding-inline: 12px;
+  }
+
+  .team-main--chat .team-timeline > .team-scroll > :is(.team-pruned, .team-chan-event, .team-timeline-error, .team-empty, .team-thread-gone),
+  .team-conv--channel:not([data-board="true"]) .team-conv__scroll
+    :is([data-conv-region="log"], [data-conv-region="live"]) > .team-conv__receipts {
+    inline-size: 100%;
+    padding-inline: 54px 12px;
+  }
+
+  .team-main--chat .team-timeline > .team-scroll > .team-msg,
+  .team-conv--channel:not([data-board="true"]) .team-conv__scroll
+    :is([data-conv-region="log"], [data-conv-region="live"]) > .team-msg {
+    grid-template-columns: 30px minmax(0, 1fr);
+    column-gap: 12px;
+    inline-size: 100%;
+    padding-inline: 12px;
+  }
+
+  .team-main--chat .team-timeline > .team-scroll > .team-jenny-live .team-jenny-live__row {
+    grid-template-columns: 30px minmax(0, 1fr);
+    column-gap: 12px;
+  }
+
+  .team-main--chat .team-timeline > .team-scroll > :is(.team-msg, .team-jenny-live .team-jenny-live__row) > .team-msg__body,
+  .team-conv--channel:not([data-board="true"]) .team-conv__scroll
+    :is([data-conv-region="log"], [data-conv-region="live"]) > .team-msg > .team-msg__body {
+    grid-column: 2;
+  }
+
+  .team-main--chat .team-timeline > .team-scroll > :is(.team-msg, .team-jenny-live .team-jenny-live__row) > .team-avatar,
+  .team-conv--channel:not([data-board="true"]) .team-conv__scroll
+    :is([data-conv-region="log"], [data-conv-region="live"]) > .team-msg > .team-avatar {
+    grid-column: 1;
+    margin-inline-start: 0;
+  }
+
+  .team-main--chat .team-timeline > .team-scroll > .team-msg > .team-msg__gutter-time,
+  .team-conv--channel:not([data-board="true"]) .team-conv__scroll
+    :is([data-conv-region="log"], [data-conv-region="live"]) > .team-msg > .team-msg__gutter-time {
+    position: static;
+    inset: auto;
+    margin-inline-end: -12px;
+  }
+
+  :root[data-team-density="compact"] .team-main--chat .team-timeline > .team-scroll > .team-msg,
+  :root[data-team-density="compact"] .team-conv--channel:not([data-board="true"]) .team-conv__scroll
+    :is([data-conv-region="log"], [data-conv-region="live"]) > .team-msg {
+    grid-template-columns: 64px minmax(0, 1fr);
+    column-gap: 8px;
+  }
+
+  :root[data-team-density="compact"] .team-main--chat .team-timeline > .team-scroll > .team-msg > .team-msg__gutter-time,
+  :root[data-team-density="compact"] .team-conv--channel:not([data-board="true"]) .team-conv__scroll
+    :is([data-conv-region="log"], [data-conv-region="live"]) > .team-msg > .team-msg__gutter-time {
+    margin-inline-end: 0;
+  }
+
+  :root[data-team-density="compact"] .team-main--chat .team-timeline > .team-scroll > :is(.team-pruned, .team-chan-event, .team-timeline-error, .team-empty) {
+    padding-inline-start: 78px;
+  }
 }

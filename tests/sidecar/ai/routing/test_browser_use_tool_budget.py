@@ -126,7 +126,8 @@ def test_the_raised_limit_stays_within_what_a_checkpoint_can_hold() -> None:
     assert turn_tool_call_limit(_config(240), browsing) == 270
     assert turn_tool_call_limit(_config(500), browsing) == 530
     assert turn_tool_call_limit(_config(1000), browsing) == 1030
-    assert turn_tool_call_limit(_config(1085), browsing) == 1090
+    assert turn_tool_call_limit(_config(100_000), browsing) == 100_030
+    assert turn_tool_call_limit(_config(100_085), browsing) == 100_090
 
 
 def test_an_approval_plan_from_a_browsing_turn_resumes_on_the_same_limit() -> None:

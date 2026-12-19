@@ -574,7 +574,7 @@ def test_question_snapshot_retains_unfrozen_pending_suffix():
     assert params["frozen_input"]["call_id"] == "question_1"
 
 
-@pytest.mark.parametrize("limit", [1091, 5000])
+@pytest.mark.parametrize("limit", [100_091, 200_000])
 def test_out_of_range_tool_call_limit_is_refused_and_logs_its_value(limit, caplog):
     from sidecar.runtime import continuation_checkpoint as checkpoint
 
@@ -599,22 +599,22 @@ def test_turn_budget_cap_covers_the_largest_setting_plus_browser_and_computer_st
         MAX_CONTINUATION_TOOL_CALLS,
     )
 
-    largest = 1000  # the settings maximum; one more falls back to the default
+    largest = 100_000  # the local settings maximum; one more falls back to the default (0 = unlimited)
     assert parse_runtime_config({"max_tools_per_turn": largest}).max_tools_per_turn == largest
-    assert parse_runtime_config({"max_tools_per_turn": largest + 1}).max_tools_per_turn == 500
+    assert parse_runtime_config({"max_tools_per_turn": largest + 1}).max_tools_per_turn == 0
     browsing = SimpleNamespace(executable_descriptor=lambda tool_id: object())
-    for engine_type in ("ollama", "api-provider"):
-        config = parse_runtime_config({
-            "engine_type": engine_type, "max_tools_per_turn": largest,
-            "cloud_max_tools_per_turn": largest,
-        })
-        assert iteration_limits.turn_tool_call_limit(config, browsing) == (
-            largest + iteration_limits.BROWSER_USE_TURN_STEPS + iteration_limits.COMPUTER_USE_TURN_STEPS
-        )
+    local_cfg = parse_runtime_config({"engine_type": "ollama", "max_tools_per_turn": largest})
+    assert iteration_limits.turn_tool_call_limit(local_cfg, browsing) == (
+        largest + iteration_limits.BROWSER_USE_TURN_STEPS + iteration_limits.COMPUTER_USE_TURN_STEPS
+    )
+    cloud_cfg = parse_runtime_config({"engine_type": "api-provider", "cloud_max_tools_per_turn": 1000})
+    assert iteration_limits.turn_tool_call_limit(cloud_cfg, browsing) == (
+        1000 + iteration_limits.BROWSER_USE_TURN_STEPS + iteration_limits.COMPUTER_USE_TURN_STEPS
+    )
     cap = (
         largest + iteration_limits.BROWSER_USE_TURN_STEPS + iteration_limits.COMPUTER_USE_TURN_STEPS
     )
-    assert cap == 1090
+    assert cap == 100_090
     assert checkpoint._MAX_TOOL_CALL_LIMIT == MAX_CONTINUATION_TOOL_CALL_LIMIT == cap
     assert iteration_limits._MAX_CHECKPOINTED_TOOL_CALLS == cap
     # One batch stays at 256 calls; only the turn's budget follows the setting.
@@ -622,3 +622,20 @@ def test_turn_budget_cap_covers_the_largest_setting_plus_browser_and_computer_st
     checkpoint._position(replace(_continuation(), tool_call_limit=cap))
     with pytest.raises(ToolExecutionFailure, match="continuation_tool_call_limit_invalid"):
         checkpoint._position(replace(_continuation(), tool_call_limit=cap + 1))
+
+
+def test_long_local_run_over_1000_calls_round_trips_checkpoint() -> None:
+    from sidecar.runtime import continuation_checkpoint as checkpoint
+
+    continuation = replace(
+        _continuation(),
+        completed_iterations=1_250,
+        current_iteration=1_250,
+        remaining_iterations=98_750,
+        tool_call_limit=100_000,
+    )
+    position = checkpoint._position(continuation)
+    assert position["completed_iterations"] == 1_250
+    assert position["current_iteration"] == 1_250
+    assert position["remaining_iterations"] == 98_750
+    assert position["tool_call_limit"] == 100_000

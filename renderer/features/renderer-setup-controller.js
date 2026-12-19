@@ -404,9 +404,11 @@
       // The first and changed variants stay up until the accept is saved; only the reopened one closes.
       var blocking = variant !== 'reopened';
       var closeIgnoredLogged = false;
+      var win = (documentRef && documentRef.defaultView) || globalRef || {};
       var scene = openScene(SHEET, Object.assign(engineActions(), {
         variant: variant,
         openRoute: route,
+        commandSandbox: win.jennyShell && win.jennyShell.commandSandbox,
         saveAcceptance: saveAcceptance,
         finish: function finish(options) { return finishSheet(variant, options); },
         // Focus starts on the open row, not on the first enabled footer button.
@@ -605,8 +607,25 @@
         showShellErrorToast: showShellErrorToast,
         appendClientLog: appendClientLog,
         persistPreferredModel: persistPreferredModel,
+        initialMemoryEnabled: state.features && state.features.memory
+          ? state.features.memory.takeNotes !== false
+          : true,
+        saveMemoryPreference: typeof d.saveMemoryPreference === 'function'
+          ? d.saveMemoryPreference
+          : function defaultSaveMemoryPreference(enabled) {
+            var win = documentRef && documentRef.defaultView || globalRef;
+            var bridge = win && win.jennyShell && win.jennyShell.features;
+            if (!bridge || typeof bridge.updateSettings !== 'function') return Promise.resolve(null);
+            return bridge.updateSettings({ memory: { takeNotes: Boolean(enabled), useInChats: Boolean(enabled) } }).then(function (res) {
+              if (res && res.memory && state.features) state.features.memory = res.memory;
+              return res;
+            });
+          },
+        openMemory: typeof d.openMemory === 'function'
+          ? d.openMemory
+          : (typeof callbacks.openMemory === 'function' ? callbacks.openMemory : null),
       };
-      ['variant', 'openRoute', 'saveAcceptance', 'finish', 'onEngineRetry', 'copyDetails', 'openDiagnostics'].forEach(function copySheetOverride(key) {
+      ['variant', 'openRoute', 'saveAcceptance', 'finish', 'onEngineRetry', 'copyDetails', 'openDiagnostics', 'initialMemoryEnabled', 'saveMemoryPreference', 'openMemory'].forEach(function copySheetOverride(key) {
         if (overrides && overrides[key] !== undefined) sceneDeps[key] = overrides[key];
       });
       var scene = factory(sceneDeps);

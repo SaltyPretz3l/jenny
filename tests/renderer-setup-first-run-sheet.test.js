@@ -549,3 +549,41 @@ test('a focused model radio keeps focus across a redraw, and a pressed button ho
   await settle();
   assert.notEqual(h.root.querySelector('[data-action="ollama.cancel"]'), button, 'the held redraw runs after release');
 });
+
+test('D1 A: Docker sandbox toggle appears only on first variant when setupOffer is true, keeps focus, and commits without blocking finish', async (t) => {
+  const hidden = makeHarness({ deps: { commandSandbox: { getState: async () => ({ setupOffer: false }), setEnabled: async () => ({ ok: true }) } } });
+  t.after(() => hidden.dom.window.close());
+  await settle();
+  assert.equal(hidden.root.querySelector('#firstRunCommandSandbox'), null, 'hidden when setupOffer is false');
+
+  const changedCalls = [];
+  const changed = makeHarness({ variant: 'changed', deps: { commandSandbox: { getState: async () => { changedCalls.push('get'); return { setupOffer: true }; }, setEnabled: async () => ({ ok: true }) } } });
+  t.after(() => changed.dom.window.close());
+  await settle();
+  assert.equal(changed.root.querySelector('#firstRunCommandSandbox'), null);
+  assert.deepEqual(changedCalls, []);
+
+  const enabledCalls = [];
+  const h = makeHarness({
+    deps: {
+      commandSandbox: {
+        getState: async () => ({ setupOffer: true }),
+        setEnabled: async (payload) => { enabledCalls.push(payload); throw new Error('docker stopped'); },
+      },
+    },
+  });
+  t.after(() => h.dom.window.close());
+  await settle();
+  const toggle = h.root.querySelector('#firstRunCommandSandbox');
+  assert.ok(toggle, 'shown when Docker is found on a new profile');
+  assert.equal(toggle.getAttribute('aria-checked'), 'true', 'default on');
+  toggle.focus();
+  toggle.click();
+  const toggled = h.root.querySelector('#firstRunCommandSandbox');
+  assert.equal(toggled.getAttribute('aria-checked'), 'false');
+  assert.equal(h.document.activeElement, toggled, 'focus stays on toggle after redraw');
+  h.root.querySelector('[data-step-modal-action="acceptStart"]').click();
+  await settle();
+  assert.deepEqual(enabledCalls, [{ enabled: false }]);
+  assert.deepEqual(h.order, ['save', 'commit', 'finish:true'], 'failing setEnabled never blocks setup finish');
+});

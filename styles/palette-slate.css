@@ -36,6 +36,11 @@
   --accent-strong: #9ccbec;
   --accent-cyan: #86c3e4;
   --accent-amber: #d9a860;
+  --state-info: #86c3e4;
+  --state-warning: #d9a860;
+  --state-success: #8fc9a8;
+  --state-danger: #ef98a0;
+  --state-pending: #9ccbec;
 
   /* ── Holo palette — muted ice-blue and violet on ink ── */
   --holo-periwinkle: #8fa4c9;
@@ -44,7 +49,7 @@
   /* ── Syntax tokens — quiet ice-blue set read by the Monaco theme bridge (scoped to Slate) ── */
   --syntax-keyword: #8fb6dd;
   --syntax-string: #a8c8a0;
-  --syntax-comment: #6b7280;
+  --syntax-comment: #8c95a3;
   --syntax-number: #d9b98a;
   --syntax-function: #d9c98a;
   --syntax-type: #8fc7c0;
@@ -228,7 +233,7 @@
   --widget-interactive-option-hover-border: rgba(168, 176, 188, 0.36);
   --widget-interactive-option-selected-bg: rgba(127, 182, 221, 0.36);
   --widget-interactive-option-selected-border: rgba(127, 182, 221, 0.50);
-  --widget-interactive-option-selected-color: #04141b;
+  --widget-interactive-option-selected-color: #f6f7f9;
   --widget-interactive-input-bg: rgba(11, 11, 14, 0.88);
   --widget-interactive-input-color: rgba(243, 243, 246, 0.94);
   --widget-interactive-label-color: rgba(150, 150, 158, 0.86);
@@ -253,7 +258,7 @@
   --widget-attachment-bg: rgba(22, 22, 26, 0.88);
   --widget-attachment-border: rgba(168, 176, 188, 0.18);
   --widget-attachment-color: #dfe0e3;
-  --widget-attachment-meta-color: #74747c;
+  --widget-attachment-meta-color: #9ca3af;
   --widget-attachment-remove-color: #b0b0b6;
   --widget-attachment-clear-color: #74747c;
 
@@ -261,10 +266,10 @@
   --widget-stop-bg: rgba(255, 110, 124, 0.16);
   --widget-stop-color: #ff9aa6;
 
-  /* Composer holo draw — muted for users who override the bundle default */
-  --composer-holo-opacity-active: 0.66;
-  --composer-holo-opacity-streaming: 0.58;
-  --composer-holo-draw-glow-alpha-scale: 1.85;
+  /* Composer holo draw — whisper-minimal on quiet Slate (row 260 D4 A) */
+  --composer-holo-opacity-active: 0.42;
+  --composer-holo-opacity-streaming: 0.36;
+  --composer-holo-draw-glow-alpha-scale: 1.15;
 }
 
 @supports not (backdrop-filter: blur(1px)) {

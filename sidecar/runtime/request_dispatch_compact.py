@@ -105,10 +105,9 @@ def _error_result(
 
 
 def _compactable_messages(params: dict[str, Any]) -> list[dict[str, Any]]:
-    raw = params.get("messages")
-    if not isinstance(raw, list):
-        return []
-    return [entry for entry in raw if isinstance(entry, dict)]
+    from sidecar.runtime.chat_message_validation import validate_auxiliary_messages
+
+    return validate_auxiliary_messages(params.get("messages"), method=CHAT_COMPACT_METHOD)
 
 
 def _split_rounds(
@@ -206,7 +205,15 @@ def _process_compact_request(context: _CompactRequestContext) -> ProcessOutcome:
     # "no_active_turn" is the wire reason for "nothing to compact": empty,
     # missing, or all-non-dict message lists all funnel here. The renderer
     # surfaces it as a benign "nothing to compact" note.
-    messages = _compactable_messages(safe_params)
+    try:
+        messages = _compactable_messages(safe_params)
+    except ValueError as error:
+        from sidecar.runtime.rpc import error_response
+
+        return _outcome(
+            initialized,
+            error_response(message_id, code=-32602, message=str(error)),
+        )
     if not messages:
         return _error_result(initialized, message_id, "no_active_turn")
 

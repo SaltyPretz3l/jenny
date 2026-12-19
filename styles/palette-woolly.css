@@ -20,9 +20,16 @@
   --text-decorative: #9a8a72;
   --accent: #388626;
   --accent-primary: var(--accent);
-  --accent-strong: #2d7a1e;
+  --accent-strong: #215c17;
+  --text-link: #215c17;
+  --text-active: #215c17;
   --accent-cyan: #3888cc;
   --accent-amber: #b8840e;
+  --state-info: #155382;
+  --state-warning: #6e4804;
+  --state-success: #1b5710;
+  --state-danger: #992433;
+  --state-pending: #215c17;
   /* File-map language tints: darker inks for a light canvas. */
   --atlas-lang-js: #8a6d00;
   --atlas-lang-ts: #2f6aa3;
@@ -35,7 +42,7 @@
   /* Editor colours: brown-leaning dark inks for the tan ground. */
   --syntax-keyword: #28691a;
   --syntax-string: #7a4a14;
-  --syntax-comment: #80735a;
+  --syntax-comment: #61533f;
   --syntax-number: #285d92;
   --syntax-function: #6a4fa8;
   --syntax-type: #19625a;
@@ -109,7 +116,7 @@
   --surface-popover-background: linear-gradient(180deg, rgba(255, 253, 248, 0.98), rgba(240, 232, 218, 0.98));
   --surface-popover-row: rgba(234, 224, 206, 0.88);
   --surface-popover-row-hover: rgba(221, 210, 190, 0.94);
-  --focus-outline: rgba(61, 140, 42, 0.58);
+  --focus-outline: rgba(33, 92, 23, 0.85);
 
   /* ── Material hierarchy ── */
   --mat-chrome-bg: #ddd2be;
@@ -162,7 +169,7 @@
   --widget-composer-meta-color: #766850;
   --widget-composer-signal-border: rgba(128, 112, 88, 0.18);
   --widget-token-pill-bg: rgba(128, 112, 88, 0.12);
-  --widget-token-pill-color: #6b5a42;
+  --widget-token-pill-color: #524532;
   --widget-sprite-color: rgba(44, 36, 23, 0.92);
   --widget-face-glow-color: #3d8c2a;
   --widget-face-shine-color: rgba(228, 242, 220, 0.82);
@@ -173,8 +180,8 @@
     radial-gradient(circle at left center, rgba(61, 140, 42, 0.06), transparent 55%);
   --widget-tool-border: rgba(108, 92, 66, 0.32);
   --widget-tool-color: #3a3020;
-  --widget-tool-success-color: rgba(38, 112, 24, 0.96);
-  --widget-tool-error-color: rgba(160, 46, 46, 0.96);
+  --widget-tool-success-color: #1b5710;
+  --widget-tool-error-color: #992433;
   --widget-tool-denied-color: rgba(96, 80, 58, 0.78);
   --widget-tool-code-bg: rgba(221, 210, 190, 0.5);
   --widget-tool-code-color: #3a3020;
@@ -189,7 +196,7 @@
   --widget-interactive-option-hover-border: rgba(61, 140, 42, 0.3);
   --widget-interactive-option-selected-bg: rgba(198, 226, 184, 0.5);
   --widget-interactive-option-selected-border: rgba(61, 140, 42, 0.4);
-  --widget-interactive-option-selected-color: #2d7a1e;
+  --widget-interactive-option-selected-color: #1c5213;
   --widget-interactive-input-bg: rgba(255, 253, 248, 0.88);
   --widget-interactive-input-color: #3a3020;
   --widget-interactive-label-color: rgba(107, 90, 66, 0.84);
@@ -205,29 +212,29 @@
   --widget-input-focus-border: rgba(61, 140, 42, 0.36);
   --widget-input-focus-glow: rgba(61, 140, 42, 0.18);
   --widget-stop-bg: rgba(184, 64, 64, 0.14);
-  --widget-stop-color: #9b2c2c;
+  --widget-stop-color: #992433;
   --widget-attachment-bg: rgba(243, 236, 222, 0.88);
   --widget-attachment-border: rgba(128, 112, 88, 0.18);
   --widget-attachment-color: #3a3020;
-  --widget-attachment-meta-color: #9a8a72;
+  --widget-attachment-meta-color: #5b4d39;
   --widget-attachment-remove-color: #6b5a42;
-  --widget-attachment-clear-color: #9a8a72;
-  --widget-activity-pending-color: #2d7a1e;
+  --widget-attachment-clear-color: #5b4d39;
+  --widget-activity-pending-color: #215c17;
   --text-bright: #2c2417;
-  --text-danger-soft: #993440;
+  --text-danger-soft: #992433;
   --text-accent-soft: #4a6233;
-  --text-success-soft: #2a6630;
-  --text-danger-emphasis: #b03040;
+  --text-success-soft: #1b5710;
+  --text-danger-emphasis: #992433;
   --border-subtle: rgba(128, 112, 88, 0.08);
   --border-default: rgba(128, 112, 88, 0.14);
   --border-strong: rgba(128, 112, 88, 0.22);
-  --border-focus: rgba(61, 140, 42, 0.28);
+  --border-focus: rgba(33, 92, 23, 0.45);
   --shadow-elevation-1: 0 1px 4px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(61, 140, 42, 0.06);
   --shadow-elevation-2: 0 4px 16px rgba(0, 0, 0, 0.10), 0 0 0 1px rgba(61, 140, 42, 0.08);
   --shadow-elevation-3: 0 8px 32px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(61, 140, 42, 0.08);
-  --composer-holo-opacity-active: 0.62;
-  --composer-holo-opacity-streaming: 0.54;
-  --composer-holo-draw-glow-alpha-scale: 1.6;
+  --composer-holo-opacity-active: 0.56;
+  --composer-holo-opacity-streaming: 0.48;
+  --composer-holo-draw-glow-alpha-scale: 1.45;
 }
 
 @supports not (backdrop-filter: blur(1px)) {

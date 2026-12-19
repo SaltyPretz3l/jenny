@@ -28,12 +28,19 @@
   --text-success-soft: #56e0a8;
   --text-danger-emphasis: #ff90a8;
 
-  /* ── Accents — XJ-9 lipstick/sparkle magenta leads; cyan reserved for HUD/eye-glow only ── */
+  /* ── Accents — navigation & links use cyan; primary actions use hot pink; highlights use pigtail yellow (row 260 D1 A) ── */
   --accent: #ff3d8e;
   --accent-primary: var(--accent);
   --accent-strong: #6a3aff;
+  --text-link: #79cdff;
+  --text-active: #79cdff;
   --accent-cyan: #29c0ff;
   --accent-amber: #f5cf3a;
+  --state-info: #29c0ff;
+  --state-warning: #f5cf3a;
+  --state-success: #56e0a8;
+  --state-danger: #ff90a8;
+  --state-pending: #ff7ab2;
 
   /* ── Holo palette — XJ-9 hover-jet aurora, magenta lead ── */
   --holo-periwinkle: #6a3aff;
@@ -42,7 +49,7 @@
   /* ── Syntax tokens — hot-pink, cyan and lavender set read by the Monaco theme bridge ── */
   --syntax-keyword: #ff6fae;
   --syntax-string: #8fe3c0;
-  --syntax-comment: #8d88b1;
+  --syntax-comment: #a19cc7;
   --syntax-number: #ffb86b;
   --syntax-function: #4fd0ff;
   --syntax-type: #c7a6ff;
@@ -89,8 +96,8 @@
   --border-subtle: rgba(255, 90, 160, 0.08);
   --border-default: rgba(255, 90, 160, 0.14);
   --border-strong: rgba(106, 58, 255, 0.28);
-  --border-focus: rgba(255, 61, 142, 0.40);
-  --focus-outline: rgba(255, 61, 142, 0.66);
+  --border-focus: rgba(41, 192, 255, 0.55);
+  --focus-outline: rgba(41, 192, 255, 0.85);
 
   /* ── Surface backgrounds — solid night-patrol fields; no washes, glows, or vignettes ── */
   --surface-body-background:
@@ -166,9 +173,9 @@
   --widget-button-danger-color: #ff95a8;
   --widget-close-hover-bg: #c44040;
 
-  /* Sidebar & item states */
-  --widget-item-active-bg: linear-gradient(180deg, rgba(255, 61, 142, 0.14), rgba(255, 61, 142, 0.04));
-  --widget-item-active-border: rgba(255, 61, 142, 0.22);
+  /* Sidebar & item states — cyan navigation selection (row 260 D1 A) */
+  --widget-item-active-bg: linear-gradient(180deg, rgba(41, 192, 255, 0.16), rgba(41, 192, 255, 0.05));
+  --widget-item-active-border: rgba(41, 192, 255, 0.32);
   --widget-action-bg: rgba(255, 255, 255, 0.04);
   --widget-action-hover-bg: rgba(255, 61, 142, 0.14);
   --widget-action-hover-border: rgba(255, 61, 142, 0.30);
@@ -241,8 +248,8 @@
   --widget-input-focus-border: rgba(255, 61, 142, 0.40);
   --widget-input-focus-glow: rgba(255, 61, 142, 0.20);
 
-  /* Settings shell — magenta accents */
-  --widget-settings-badge-bg: rgba(255, 61, 142, 0.18);
+  /* Settings shell — pigtail-yellow highlight badge (row 260 D1 A) */
+  --widget-settings-badge-bg: rgba(245, 207, 58, 0.18);
   --settings-shell-accent: var(--mat-live-accent);
   --settings-shell-nav-bg: var(--surface-sidebar-background);
   --settings-shell-masthead-bg: var(--surface-card-background);
@@ -256,17 +263,17 @@
   --widget-attachment-bg: rgba(22, 38, 80, 0.88);
   --widget-attachment-border: rgba(255, 90, 160, 0.18);
   --widget-attachment-color: #e6dcf8;
-  --widget-attachment-meta-color: #8079a8;
+  --widget-attachment-meta-color: #a8a0cc;
   --widget-attachment-remove-color: #b4a8d6;
-  --widget-attachment-clear-color: #8079a8;
+  --widget-attachment-clear-color: #a8a0cc;
 
   /* Popover badge & stop */
   --widget-stop-bg: rgba(255, 90, 120, 0.16);
   --widget-stop-color: #ff95a8;
 
-  /* Composer holo draw */
-  --composer-holo-opacity-active: 0.66;
-  --composer-holo-opacity-streaming: 0.58;
+  /* Composer holo draw — expressive night patrol glow (row 260 D4 A) */
+  --composer-holo-opacity-active: 0.68;
+  --composer-holo-opacity-streaming: 0.60;
   --composer-holo-draw-glow-alpha-scale: 1.85;
 }
 

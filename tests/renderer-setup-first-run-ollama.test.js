@@ -374,8 +374,8 @@ test('not running: warning badge, sentence, Check again is primary and re-detect
   assert.equal(badge, 'Not running');
   assert.ok(el.querySelector('.inv-badge--warning'));
   assert.match(text, /Ollama is installed but not running\. Start Ollama, then check again\./);
-  assert.deepEqual(h.buttonLabels(), ['Check again']);
-  assert.ok(h.button('ollama.recheck').classList.contains('btn--primary'));
+  assert.deepEqual(h.buttonLabels(), ['Start Ollama', 'Check again']);
+  assert.ok(h.button('ollama.startOllama').classList.contains('btn--primary'));
   assert.equal(view.reason, 'Start Ollama, or pick another option.');
   h.route.handleAction('ollama.recheck', null, null);
   await waitFor(() => detects === 2, 're-detect');

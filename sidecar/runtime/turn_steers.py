@@ -14,6 +14,7 @@ import logging
 import re
 import threading
 from collections.abc import Callable
+from collections import OrderedDict
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
@@ -58,7 +59,8 @@ class PendingSteerQueue:
     """
 
     _items: list[SteerItem] = field(default_factory=list)
-    _accepted_ids: set[str] = field(default_factory=set)
+    # JB-215: bounded history of accepted ids so repeated push/withdraw cycles stay bounded.
+    _accepted_ids: OrderedDict[str, None] = field(default_factory=OrderedDict)
     # Live allowance: item id -> content bytes (a withdrawal frees it, the id stays accepted).
     _counted: dict[str, int] = field(default_factory=dict)
     _images_taken: int = 0
@@ -81,7 +83,15 @@ class PendingSteerQueue:
                 ):
                     dropped += 1
                     continue
-                self._accepted_ids.add(item.item_id)
+                self._accepted_ids[item.item_id] = None
+                if len(self._accepted_ids) > 1024:
+                    # Evict oldest non-live withdrawn id first to bound memory (JB-215).
+                    live_ids = set(self._counted)
+                    for old_id in list(self._accepted_ids):
+                        if old_id not in live_ids:
+                            del self._accepted_ids[old_id]
+                            if len(self._accepted_ids) <= 1024:
+                                break
                 self._counted[item.item_id] = size
                 self._images_taken += len(item.images)
                 self._items.append(item)

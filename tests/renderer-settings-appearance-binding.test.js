@@ -158,17 +158,17 @@ test('the title-bar load document event persists the switch through the registry
   const toggle = () => doc.querySelector('[data-inv-toggle="appearanceTitlebarLoadToggle"]');
   const fire = (enabled) => doc.dispatchEvent(new window.CustomEvent('jenny:titlebar-load-toggle', { detail: { enabled } }));
 
-  fire(true);
+  fire(false);
   await waitForUi(window, 20);
-  assert.equal(storedAppearance(window).titlebarLoad, true);
-  assert.equal(doc.documentElement.dataset.titlebarLoad, 'on');
-  assert.equal(toggle().getAttribute('aria-checked'), 'true');
+  assert.equal(storedAppearance(window).titlebarLoad, false);
+  assert.equal(doc.documentElement.dataset.titlebarLoad, 'off');
+  assert.equal(toggle().getAttribute('aria-checked'), 'false');
 
   const restore = refuseAppearanceWrites(window);
   t.after(restore);
-  fire(false);
+  fire(true);
   await waitForUi(window, 20);
-  assert.equal(storedAppearance(window).titlebarLoad, true);
-  assert.equal(toggle().getAttribute('aria-checked'), 'true', 'the switch keeps the acknowledged value');
+  assert.equal(storedAppearance(window).titlebarLoad, false);
+  assert.equal(toggle().getAttribute('aria-checked'), 'false', 'the switch keeps the acknowledged value');
   assert.match(doc.getElementById('toastViewport').textContent, /could not be confirmed/i, 'the refused write is reported');
 });

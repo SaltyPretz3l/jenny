@@ -17,6 +17,7 @@
   // below instead.
   var DEFAULT_APPEARANCE = {
     paletteId: 'midnight',
+    followSystemTheme: false,
     typographyId: 'system',
     surfaceEffectId: 'none',
     composerHoloId: 'on',
@@ -29,8 +30,7 @@
     // the whole migration: no other field changes, so it is lossless.
     startupAnimation: true,
     // The title bar's machine-load read-out (top chrome, 2026-09-29). Default
-    // off; a record without the field normalizes to off, a lossless migration.
-    // CPU, GPU and VRAM always stay in the health popover.
+    // off for existing profiles; fresh profiles enable it below (row 261).
     titlebarLoad: false,
     artifactAutoOpen: false,
   };
@@ -39,7 +39,10 @@
   // the conservative baseline.
   var DEFAULT_FRESH_APPEARANCE = Object.assign({}, DEFAULT_APPEARANCE, {
     paletteId: 'slate',
+    followSystemTheme: true,
     typographyId: 'technical',
+    titlebarLoad: true,
+    artifactAutoOpen: true,
   });
   // Type-scale generation stamped on every persisted record. Only the storage
   // load path migrates; a live UI choice is never remapped. Each entry maps a
@@ -58,69 +61,86 @@
     1: { xlarge: 'large', large: 'default' },
     2: { xlarge: 'default', large: 'small', default: 'small' },
   };
+  var PALETTE_GROUPS = [
+    {
+      id: 'essentials',
+      label: jt('appearance.paletteGroup.essentials', 'Essentials'),
+      paletteIds: ['slate', 'chalk', 'pewter', 'obsidian', 'darkroom', 'paper'],
+    },
+    {
+      id: 'signature',
+      label: jt('appearance.paletteGroup.signature', 'Signature'),
+      paletteIds: ['midnight', 'aurora', 'lexicon'],
+    },
+    {
+      id: 'expressive',
+      label: jt('appearance.paletteGroup.expressive', 'Expressive'),
+      paletteIds: ['woolly', 'rocko', 'jenny-day', 'jenny-night'],
+    },
+  ];
   var PALETTE_PRESETS = {
     midnight: {
-      id: 'midnight', scheme: 'dark',
+      id: 'midnight', scheme: 'dark', group: 'signature',
       label: jt('appearance.palette.midnight.name', 'Midnight'),
       description: jt('appearance.palette.midnight.description', 'Current dark Jenny shell baseline.'),
     },
     pewter: {
-      id: 'pewter', scheme: 'dark',
+      id: 'pewter', scheme: 'dark', group: 'essentials',
       label: jt('appearance.palette.pewter.name', 'Pewter'),
       description: jt('appearance.palette.pewter.description', 'Tinted-charcoal monochrome with a quiet steel accent; vivid holo, syntax and live-cyan.'),
     },
     obsidian: {
-      id: 'obsidian', scheme: 'dark',
+      id: 'obsidian', scheme: 'dark', group: 'essentials',
       label: jt('appearance.palette.obsidian.name', 'Obsidian'),
       description: jt('appearance.palette.obsidian.description', 'Deep rich-black surfaces with neutral seams and a single vivid cyan signal accent — high-contrast dark theme.'),
     },
     darkroom: {
-      id: 'darkroom', scheme: 'dark',
+      id: 'darkroom', scheme: 'dark', group: 'essentials',
       label: jt('appearance.palette.darkroom.name', 'Darkroom'),
       description: jt('appearance.palette.darkroom.description', 'Matte warm near-black studio instrument — near-monochrome chalk-on-ink with a single muted lavender accent.'),
     },
     slate: {
-      id: 'slate', scheme: 'dark',
+      id: 'slate', scheme: 'dark', group: 'essentials',
       label: jt('appearance.palette.slate.name', 'Slate'),
       description: jt('appearance.palette.slate.description', 'One solid slate canvas — no gradients, no background effect, no timeline shading; hairlines and spacing carry the structure, with a quiet ice-blue accent.'),
     },
     chalk: {
-      id: 'chalk', scheme: 'light',
+      id: 'chalk', scheme: 'light', group: 'essentials',
       label: jt('appearance.palette.chalk.name', 'Chalk'),
       description: jt('appearance.palette.chalk.description', 'One solid chalk-white canvas: Slate in daylight, with no gradients or background effect and a deep slate-blue accent.'),
     },
     aurora: {
-      id: 'aurora', scheme: 'dark',
+      id: 'aurora', scheme: 'dark', group: 'signature',
       label: jt('appearance.palette.aurora.name', 'Aurora'),
       description: jt('appearance.palette.aurora.description', 'Night on a snow ridge: deep snow-shadow blue, cold white text, an aurora-green accent and lamp amber.'),
     },
     paper: {
-      id: 'paper', scheme: 'light',
+      id: 'paper', scheme: 'light', group: 'essentials',
       label: jt('appearance.palette.paper.name', 'Paper'),
       description: jt('appearance.palette.paper.description', 'Light neutral surfaces with softer accents.'),
     },
     woolly: {
-      id: 'woolly', scheme: 'light',
+      id: 'woolly', scheme: 'light', group: 'expressive',
       label: jt('appearance.palette.woolly.name', 'Woolly World'),
       description: jt('appearance.palette.woolly.description', 'Warm craft-paper tones with leaf green accents.'),
     },
     lexicon: {
-      id: 'lexicon', scheme: 'dark',
+      id: 'lexicon', scheme: 'dark', group: 'signature',
       label: jt('appearance.palette.lexicon.name', 'Lexicon'),
       description: jt('appearance.palette.lexicon.description', 'Dark editorial surfaces with text-forward glow accents.'),
     },
     rocko: {
-      id: 'rocko', scheme: 'dark',
+      id: 'rocko', scheme: 'dark', group: 'expressive',
       label: jt('appearance.palette.rocko.name', 'Retro Teal'),
       description: jt('appearance.palette.rocko.description', 'Dark teal surfaces with orange and hot-pink 90s cartoon energy.'),
     },
     'jenny-day': {
-      id: 'jenny-day', scheme: 'light',
+      id: 'jenny-day', scheme: 'light', group: 'expressive',
       label: jt('appearance.palette.jennyDay.name', 'Jenny XJ-9 — Daytime'),
       description: jt('appearance.palette.jennyDay.description', 'Cool icy teal-slate panels with Jenny-cyan body brand, dark-teal ink lines, and pigtail-amber and Brad-red pops.'),
     },
     'jenny-night': {
-      id: 'jenny-night', scheme: 'dark',
+      id: 'jenny-night', scheme: 'dark', group: 'expressive',
       label: jt('appearance.palette.jennyNight.name', 'Jenny XJ-9 — Night Patrol'),
       description: jt('appearance.palette.jennyNight.description', 'Deep blue-black combat sky with neon cyan eye-glow, hot pink, and pigtail yellow.'),
     },
@@ -386,11 +406,11 @@
       '--composer-holo-draw-alpha-scale': '0',
       '--composer-holo-draw-glow-alpha-scale': '0',
     },
+    // Palette sheets own active/streaming opacity and glow alpha when holo is on (row 260 D4 A);
+    // clear any inline off-state overrides so per-palette holo tiers take effect.
     on: {
       '--composer-holo-opacity-idle': '1',
       '--composer-holo-opacity-hover': '1',
-      '--composer-holo-opacity-active': '1',
-      '--composer-holo-opacity-streaming': '1',
       '--composer-holo-border-width-idle': '2px',
       '--composer-holo-border-width-active': '2px',
       '--composer-holo-filter-idle': 'none',
@@ -401,9 +421,13 @@
       '--composer-holo-draw-stroke-scale': '1',
       '--composer-holo-draw-glow-scale': '1',
       '--composer-holo-draw-alpha-scale': '1',
-      '--composer-holo-draw-glow-alpha-scale': '1',
     },
   };
+  var PALETTE_OWNED_HOLO_VARIABLES = [
+    '--composer-holo-opacity-active',
+    '--composer-holo-opacity-streaming',
+    '--composer-holo-draw-glow-alpha-scale',
+  ];
 
   var LEGACY_THREAD_STYLE_VARIABLE_NAMES = [
     '--thread-dot-size',
@@ -534,7 +558,7 @@
 
   // The rows of Settings > Appearance: what its Reset restores and what enables it. A preference that
   // shares the store but sits on another page (chat width, title-bar load, side panel) is not listed.
-  var APPEARANCE_PAGE_KEYS = ['paletteId', 'typographyId', 'surfaceEffectId', 'composerHoloId', 'fontScaleId', 'startupAnimation']; // Team chat density sits on the Team page (row 193)
+  var APPEARANCE_PAGE_KEYS = ['paletteId', 'followSystemTheme', 'typographyId', 'surfaceEffectId', 'composerHoloId', 'fontScaleId', 'startupAnimation']; // Team chat density sits on the Team page (row 193)
 
   function getDefaultAppearancePreferences() {
     return Object.assign({}, DEFAULT_FRESH_APPEARANCE);
@@ -572,12 +596,38 @@
     return token === 'off' ? 'off' : 'on';
   }
 
+  function resolveSystemPaletteId(winOrMatchMedia) {
+    try {
+      var matcher = typeof winOrMatchMedia === 'function'
+        ? winOrMatchMedia
+        : (winOrMatchMedia && typeof winOrMatchMedia.matchMedia === 'function'
+          ? winOrMatchMedia.matchMedia.bind(winOrMatchMedia)
+          : (typeof globalThis !== 'undefined' && typeof globalThis.matchMedia === 'function'
+            ? globalThis.matchMedia.bind(globalThis)
+            : null));
+      if (matcher && matcher('(prefers-color-scheme: light)').matches === true) {
+        return 'chalk';
+      }
+    } catch (_error) {
+      // Fall back to Slate dark when matchMedia is unavailable.
+    }
+    return 'slate';
+  }
+
+  function resolveEffectivePaletteId(preferences, winOrMatchMedia) {
+    var normalized = normalizeAppearancePreferences(preferences);
+    return normalized.followSystemTheme === true
+      ? resolveSystemPaletteId(winOrMatchMedia)
+      : normalized.paletteId;
+  }
+
   function normalizeAppearancePreferences(raw) {
     // spriteHoloId is still accepted in stored preferences and ignored: the
     // sprite holo was retired 2026-10-02.
     var source = raw && typeof raw === 'object' ? raw : {};
     return {
       paletteId: normalizePaletteId(source.paletteId),
+      followSystemTheme: source.followSystemTheme === true,
       typographyId: normalizePresetId(
         source.typographyId,
         TYPOGRAPHY_PRESETS,
@@ -625,6 +675,14 @@
     return clonePresetCollection(PALETTE_PRESETS);
   }
 
+  function getPaletteGroups() {
+    return PALETTE_GROUPS.map(function cloneGroup(group) {
+      return Object.assign({}, group, {
+        paletteIds: Array.isArray(group.paletteIds) ? group.paletteIds.slice() : [],
+      });
+    });
+  }
+
   function getTypographyPresets() {
     return clonePresetCollection(TYPOGRAPHY_PRESETS);
   }
@@ -637,13 +695,13 @@
   // curtain colours live here too. tests/appearance-boot-colors.test.js pins
   // them to the palette files. Order: background, text, secondary, cyan, accent.
   var PALETTE_BOOT_COLORS = {
-    midnight: ['#0b0d14', '#f3f4fc', '#b3b2c8', '#16e9ff', '#6d82ff'],
+    midnight: ['#0b0d14', '#f3f4fc', '#b3b2c8', '#48d6f0', '#6d82ff'],
     darkroom: ['#161517', '#f0efea', '#b4b1bb', '#9c8fbe', '#9c8fbe'],
     'jenny-day': ['#d4e0e3', '#0a2329', '#3a5860', '#5fc6cd', '#4fa9b0'],
     'jenny-night': ['#0a1230', '#f0e8ff', '#b4a8d6', '#29c0ff', '#ff3d8e'],
     lexicon: ['#100d11', '#f3ede4', '#b7aa98', '#a6b8cf', '#c88f52'],
     obsidian: ['#0a0a0c', '#f6f6f7', '#b0b0b6', '#3df0ff', '#1bd6ff'],
-    paper: ['#ebe6dc', '#1f2635', '#4d5465', '#157ec7', '#3568f0'],
+    paper: ['#ebe6dc', '#1f2635', '#4d5465', '#157ec7', '#23539e'],
     pewter: ['#0c0e12', '#eef1f7', '#aab2c2', '#22e0ff', '#6a809f'],
     rocko: ['#0c1e1b', '#f0e4cc', '#8db8b0', '#3dbfab', '#e8641a'],
     slate: ['#15181c', '#f6f7f9', '#d0d5dc', '#86c3e4', '#7fb6dd'],
@@ -802,8 +860,11 @@
     if (!rootElement) {
       return normalized;
     }
-    rootElement.dataset.palette = normalized.paletteId;
-    rootElement.dataset.scheme = resolvePaletteScheme(normalized.paletteId);
+    var view = docOrRoot && docOrRoot.defaultView ? docOrRoot.defaultView : null;
+    var effectivePaletteId = resolveEffectivePaletteId(normalized, view);
+    rootElement.dataset.palette = effectivePaletteId;
+    rootElement.dataset.scheme = resolvePaletteScheme(effectivePaletteId);
+    rootElement.dataset.followSystemTheme = normalized.followSystemTheme ? 'on' : 'off';
     rootElement.dataset.typography = normalized.typographyId;
     rootElement.dataset.motion = 'standard';
     rootElement.dataset.surfaceEffect = normalized.surfaceEffectId;
@@ -822,10 +883,15 @@
       LEGACY_THREAD_STYLE_VARIABLE_NAMES.forEach(function removeLegacyThreadVariable(name) {
         rootElement.style.removeProperty(name);
       });
+      if (normalized.composerHoloId === 'on') {
+        PALETTE_OWNED_HOLO_VARIABLES.forEach(function releasePaletteHoloVariable(name) {
+          rootElement.style.removeProperty(name);
+        });
+      }
     }
     applyCssVariables(rootElement, COMPOSER_HOLO_CSS_VARIABLES[normalized.composerHoloId]);
     applyCssVariables(rootElement, buildThreadAppearanceVariables(normalized));
-    applyCssVariables(rootElement, buildBootColorVariables(normalized.paletteId));
+    applyCssVariables(rootElement, buildBootColorVariables(effectivePaletteId));
     applyCssVariables(rootElement, {
       '--font-scale': String(resolveFontScaleValue(normalized.fontScaleId)),
     });
@@ -905,6 +971,8 @@
     STORAGE_KEY: STORAGE_KEY,
     LEGACY_STORAGE_KEY: LEGACY_STORAGE_KEY,
     applyAppearanceToDocument: applyAppearanceToDocument,
+    resolveEffectivePaletteId: resolveEffectivePaletteId,
+    resolveSystemPaletteId: resolveSystemPaletteId,
     resolvePaletteBootColors: resolvePaletteBootColors,
     resolvePaletteScheme: resolvePaletteScheme,
     APPEARANCE_PAGE_KEYS: APPEARANCE_PAGE_KEYS,
@@ -912,6 +980,7 @@
     getComposerHoloOptions: getComposerHoloOptions,
     getAppearanceToggleFields: getAppearanceToggleFields,
     getMachineStatusToggleFields: getMachineStatusToggleFields,
+    getPaletteGroups: getPaletteGroups,
     getPalettePresets: getPalettePresets,
     getSurfaceEffectPresets: getSurfaceEffectPresets,
     getThemeBundles: getThemeBundles,

@@ -70,9 +70,10 @@ def read_extra_verdict(
 
 
 def _git_grep_verdict(arguments: list[str]) -> tuple[bool, str] | None:
-    if any(map(_git_pager_option, arguments)):
+    pre_dash = arguments[: arguments.index("--")] if "--" in arguments else arguments
+    if any(map(_git_pager_option, pre_dash)):
         return False, "git grep pager option runs a program"
-    if any(_git_grep_untracked_option(arg) for arg in arguments):
+    if any(_git_grep_untracked_option(arg) for arg in pre_dash):
         return False, "git grep searches untracked or ignored files"
     return None
 
@@ -118,9 +119,11 @@ def _git_pager_option(argument: str) -> bool:
 
 
 def _git_grep_untracked_option(argument: str) -> bool:
-    """``--no-index`` or ``--untracked`` scans untracked/ignored files in ``git grep`` (JB-112)."""
+    """``--no-index`` or ``--untracked`` (or any unique prefix git accepts) in ``git grep`` (JB-112/134)."""
     lowered = argument.split("=", 1)[0].lower()
-    return lowered in ("--no-index", "--untracked")
+    if lowered.startswith("--no-i") and "--no-index".startswith(lowered):
+        return True
+    return lowered.startswith("--u") and "--untracked".startswith(lowered)
 
 
 def _findstr_list_option(argument: str) -> bool:

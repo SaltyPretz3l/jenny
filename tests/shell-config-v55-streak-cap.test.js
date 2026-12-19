@@ -19,11 +19,11 @@ const { ShellConfigService } = require('../services/shell-config-service');
 
 test('v55 streak-cap constants and normalizer are bounded', async (t) => {
   assert.equal(AUTO_APPROVE_STREAK_CAP_DEFAULT, 250);
-  assert.equal(AUTO_APPROVE_STREAK_CAP_MAX, 500);
+  assert.equal(AUTO_APPROVE_STREAK_CAP_MAX, 10000);
   assert.equal(Object.isFrozen(AUTO_APPROVE_STREAK_CAP_DEFAULT), true);
   assert.equal(Object.isFrozen(AUTO_APPROVE_STREAK_CAP_MAX), true);
   for (const [input, expected] of [
-    [0, 0], ['0', 0], [1, 1], ['30.9', 30], [900, 500],
+    [0, 0], ['0', 0], [1, 1], ['30.9', 30], [900, 900], [20000, 10000],
     [-1, 0], ['nope', 250], [NaN, 250], [null, 250], [undefined, 250], [{}, 250],
   ]) {
     await t.test(`autoApproveStreakCap ${String(input)}`, () => {
@@ -34,8 +34,8 @@ test('v55 streak-cap constants and normalizer are bounded', async (t) => {
 
 test('v55 migration adds the default and preserves valid forward values', () => {
   const migrated = normalizeState({ version: 54 });
-  assert.equal(CONFIG_VERSION, 63);
-  assert.equal(migrated.version, 63);
+  assert.equal(CONFIG_VERSION, 64);
+  assert.equal(migrated.version, 64);
   assert.equal(migrated.autoApproveStreakCap, 250);
   assert.equal(normalizeState({ version: 54, autoApproveStreakCap: 120 }).autoApproveStreakCap, 120);
 });

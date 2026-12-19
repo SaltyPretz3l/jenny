@@ -76,10 +76,13 @@ def decode_canonical_json(  # noqa: PLR0913
         )
     except CanonicalJsonError:
         raise
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
         raise CanonicalJsonError("invalid_json") from error
-    if require_canonical and encode_canonical_json(value, ensure_ascii=ensure_ascii) != body:
-        raise CanonicalJsonError("noncanonical")
+    try:
+        if require_canonical and encode_canonical_json(value, ensure_ascii=ensure_ascii) != body:
+            raise CanonicalJsonError("noncanonical")
+    except RecursionError as error:
+        raise CanonicalJsonError("invalid_json") from error
     return value
 
 

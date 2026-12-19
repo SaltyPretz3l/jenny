@@ -2,8 +2,8 @@
   "schema": 1,
   "totals": {
     "pending": 111,
-    "migrated": 19691,
-    "excluded": 16725,
+    "migrated": 19804,
+    "excluded": 16867,
     "by_kind": {
       "config_copy": {
         "pending": 6,
@@ -13,7 +13,7 @@
       "diagnostic": {
         "pending": 0,
         "migrated": 0,
-        "excluded": 2127
+        "excluded": 2126
       },
       "dom_attr": {
         "pending": 2,
@@ -23,7 +23,7 @@
       "dom_identity": {
         "pending": 0,
         "migrated": 0,
-        "excluded": 7072
+        "excluded": 7117
       },
       "dom_text": {
         "pending": 2,
@@ -37,50 +37,50 @@
       },
       "html_text": {
         "pending": 0,
-        "migrated": 184,
+        "migrated": 185,
         "excluded": 12
       },
       "ipc_message": {
         "pending": 0,
         "migrated": 0,
-        "excluded": 1498
+        "excluded": 1519
       },
       "prose": {
         "pending": 101,
         "migrated": 0,
-        "excluded": 839
+        "excluded": 841
       },
       "structural": {
         "pending": 0,
         "migrated": 0,
-        "excluded": 5093
+        "excluded": 5168
       },
       "translation": {
         "pending": 0,
-        "migrated": 19421,
+        "migrated": 19533,
         "excluded": 0
       }
     },
     "by_domain": {
       "index.html": {
         "pending": 0,
-        "migrated": 270,
+        "migrated": 271,
         "excluded": 12
       },
       "renderer/shell": {
         "pending": 9,
-        "migrated": 5930,
-        "excluded": 3772
+        "migrated": 5969,
+        "excluded": 3831
       },
       "renderer/chat": {
         "pending": 20,
         "migrated": 3435,
-        "excluded": 3526
+        "excluded": 3527
       },
       "renderer/features/setup-scenes": {
         "pending": 0,
-        "migrated": 253,
-        "excluded": 123
+        "migrated": 287,
+        "excluded": 141
       },
       "renderer/features": {
         "pending": 68,
@@ -94,23 +94,23 @@
       },
       "shared": {
         "pending": 0,
-        "migrated": 186,
-        "excluded": 182
+        "migrated": 183,
+        "excluded": 187
       },
       "renderer/inventory": {
         "pending": 6,
         "migrated": 136,
-        "excluded": 342
+        "excluded": 346
       },
       "renderer/app": {
         "pending": 4,
-        "migrated": 3427,
-        "excluded": 2517
+        "migrated": 3466,
+        "excluded": 2551
       },
       "services": {
         "pending": 0,
-        "migrated": 352,
-        "excluded": 1499
+        "migrated": 355,
+        "excluded": 1520
       }
     }
   },
@@ -1346,6 +1346,14 @@
       "kind": "html_text",
       "via": "literal",
       "text": "Limits",
+      "disposition": "migrated"
+    },
+    {
+      "id": "index.html|html_text|6316a974204d|1",
+      "file": "index.html",
+      "kind": "html_text",
+      "via": "literal",
+      "text": "Support Jenny on Ko-fi",
       "disposition": "migrated"
     },
     {
@@ -29970,6 +29978,14 @@
       "kind": "structural",
       "via": "identifier",
       "text": "failed",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/chat/renderer-hero-model-state.js|structural|6e3b9b7ef3e7|1",
+      "file": "renderer/chat/renderer-hero-model-state.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "hf_download_failed",
       "disposition": "excluded:wire"
     },
     {
@@ -144461,6 +144477,374 @@
       "disposition": "migrated"
     },
     {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|structural|11f9578d05e6|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "error",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|structural|1adbcc344b31|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "idle",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|structural|1adbcc344b31|2",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "idle",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|structural|1adbcc344b31|3",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "idle",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|structural|d432c3525b9d|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "radio",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|structural|d432c3525b9d|2",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "radio",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|structural|e5fd9cfe0e80|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "done",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|structural|e90ff2cfe4e5|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "scanning",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|000d8d42ed52|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Not enough free space to download {model}. Change the download folder or free up space, then try again.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|0108f4972e6f|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "incomplete download",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|0c8ec87434be|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Use selected model",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|13941e195495|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "recommended",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|13941e195495|2",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "recommended",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|194ab1582243|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Recommended for this computer: {model}, a {size} download.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|22254f02eb6c|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "No compatible GGUF models were found in standard LM Studio or Hugging Face folders.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|33b1d6c85c16|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "The download of {model} stopped. Check your internet connection, then try again.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|4b809d4368e7|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Another model download is already running. Wait for it to finish or cancel it first.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|4ee51b8ff634|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Skipped: {items}",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|53fe6fc4e442|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "that file",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|5e478073c153|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Jenny cannot run {file}. It is not a model file she can read. Choose a .gguf model file.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|64fbd995d3b6|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Change",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|6820d85637b3|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "The chosen download folder could not be used. Pick a regular local folder and try again.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|6e05d006d11a|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Jenny could not add {file}. Try again, or choose another file.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|714f7b974bf6|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "The downloaded file for {model} did not pass verification. Try again.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|77dfd2135f4d|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Cancel",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|7c859096e083|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Not enough free space to download {model}. Needs {need}, only {free} free. Change the download folder or free up space, then try again.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|87d47e303844|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Use {drive}",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|8e6e344412b4|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "{model} is already in your library or another file with that name is in the folder.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|a01ae6e0b16a|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Local only is on, so Jenny downloads nothing. Turn it off in Settings to download.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|a2b1ff710c4a|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "link outside cache folder",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|a58099dac4ce|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "unsupported model file",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|b32ff5d49acf|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Recommended for this computer: {model}, a {size} download that fits your {n} GB graphics card.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|b3e9e13774f1|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "{file}{size} is too large for your graphics card. It will still run, but part of it sits in ordinary memory, so replies will be slow.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|b5ba57fee19c|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "fits your {n} GB graphics card",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|bcc3b04b76a6|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Jenny could not read this computer's graphics card, so she suggests a small model that runs almost anywhere: {model}, a {size} download.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|bf0bb2abaceb|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Space is tight on this drive. {path} has {free} free.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|cdf70f87df05|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "This computer's graphics card has {n} GB of memory, too little for the model Jenny usually suggests. {model} (a {size} download) fits. Its answers are simpler.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|dbce77390215|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Jenny cannot run {file}. It is a helper file that goes with a model, not the model itself. Choose the model's own .gguf file.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|dc412f893237|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Saves to {dest}.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|ec0eb6a86eac|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Jenny uses the file where it is. If you move or delete the file, Jenny can't run it.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|ecda24e320db|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "helper or embedding file",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|f42d22a040fc|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Could not check LM Studio or Hugging Face folders. You can still choose a file manually.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|f437bdfbe6f4|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "missing split shards",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|f6c72cce1df4|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Found local GGUF models (used in place; Jenny does not grant chat access to these folders):",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|f7f820ef361f|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Saves to {dest} ({free} free).",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js|translation|fbb3011f1b51|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin-helpers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Checking LM Studio and Hugging Face folders…",
+      "disposition": "migrated"
+    },
+    {
       "id": "renderer/features/setup-scenes/first-run-route-builtin.js|diagnostic|1565bbfa67f8|1",
       "file": "renderer/features/setup-scenes/first-run-route-builtin.js",
       "kind": "diagnostic",
@@ -144474,14 +144858,6 @@
       "kind": "diagnostic",
       "via": "literal",
       "text": "WARN",
-      "disposition": "excluded:log"
-    },
-    {
-      "id": "renderer/features/setup-scenes/first-run-route-builtin.js|diagnostic|ecb252044b5e|1",
-      "file": "renderer/features/setup-scenes/first-run-route-builtin.js",
-      "kind": "diagnostic",
-      "via": "literal",
-      "text": "string",
       "disposition": "excluded:log"
     },
     {
@@ -144530,14 +144906,6 @@
       "kind": "translation",
       "via": "literal",
       "text": "Download {model}",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/features/setup-scenes/first-run-route-builtin.js|translation|194ab1582243|1",
-      "file": "renderer/features/setup-scenes/first-run-route-builtin.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Recommended for this computer: {model}, a {size} download.",
       "disposition": "migrated"
     },
     {
@@ -144629,27 +144997,11 @@
       "disposition": "migrated"
     },
     {
-      "id": "renderer/features/setup-scenes/first-run-route-builtin.js|translation|53fe6fc4e442|1",
-      "file": "renderer/features/setup-scenes/first-run-route-builtin.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "that file",
-      "disposition": "migrated"
-    },
-    {
       "id": "renderer/features/setup-scenes/first-run-route-builtin.js|translation|54acd7a0d543|1",
       "file": "renderer/features/setup-scenes/first-run-route-builtin.js",
       "kind": "translation",
       "via": "literal",
       "text": "This build of Jenny has no built-in engine. Use Ollama or a server.",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/features/setup-scenes/first-run-route-builtin.js|translation|5e478073c153|1",
-      "file": "renderer/features/setup-scenes/first-run-route-builtin.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Jenny cannot run {file}. It is not a model file she can read. Choose a .gguf model file.",
       "disposition": "migrated"
     },
     {
@@ -144674,14 +145026,6 @@
       "kind": "translation",
       "via": "literal",
       "text": "Cancel download",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/features/setup-scenes/first-run-route-builtin.js|translation|6e05d006d11a|1",
-      "file": "renderer/features/setup-scenes/first-run-route-builtin.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Jenny could not add {file}. Try again, or choose another file.",
       "disposition": "migrated"
     },
     {
@@ -144725,6 +145069,14 @@
       "disposition": "migrated"
     },
     {
+      "id": "renderer/features/setup-scenes/first-run-route-builtin.js|translation|9f62f83daf7c|1",
+      "file": "renderer/features/setup-scenes/first-run-route-builtin.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Scan LM Studio & Hugging Face",
+      "disposition": "migrated"
+    },
+    {
       "id": "renderer/features/setup-scenes/first-run-route-builtin.js|translation|a01ae6e0b16a|1",
       "file": "renderer/features/setup-scenes/first-run-route-builtin.js",
       "kind": "translation",
@@ -144733,43 +145085,11 @@
       "disposition": "migrated"
     },
     {
-      "id": "renderer/features/setup-scenes/first-run-route-builtin.js|translation|b32ff5d49acf|1",
-      "file": "renderer/features/setup-scenes/first-run-route-builtin.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Recommended for this computer: {model}, a {size} download that fits your {n} GB graphics card.",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/features/setup-scenes/first-run-route-builtin.js|translation|b3e9e13774f1|1",
-      "file": "renderer/features/setup-scenes/first-run-route-builtin.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "{file}{size} is too large for your graphics card. It will still run, but part of it sits in ordinary memory, so replies will be slow.",
-      "disposition": "migrated"
-    },
-    {
       "id": "renderer/features/setup-scenes/first-run-route-builtin.js|translation|b475c29ac20d|1",
       "file": "renderer/features/setup-scenes/first-run-route-builtin.js",
       "kind": "translation",
       "via": "literal",
       "text": "Download stopped",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/features/setup-scenes/first-run-route-builtin.js|translation|b5ba57fee19c|1",
-      "file": "renderer/features/setup-scenes/first-run-route-builtin.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "fits your {n} GB graphics card",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/features/setup-scenes/first-run-route-builtin.js|translation|bcc3b04b76a6|1",
-      "file": "renderer/features/setup-scenes/first-run-route-builtin.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Jenny could not read this computer's graphics card, so she suggests a small model that runs almost anywhere: {model}, a {size} download.",
       "disposition": "migrated"
     },
     {
@@ -144789,14 +145109,6 @@
       "disposition": "migrated"
     },
     {
-      "id": "renderer/features/setup-scenes/first-run-route-builtin.js|translation|cdf70f87df05|1",
-      "file": "renderer/features/setup-scenes/first-run-route-builtin.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "This computer's graphics card has {n} GB of memory, too little for the model Jenny usually suggests. {model} (a {size} download) fits. Its answers are simpler.",
-      "disposition": "migrated"
-    },
-    {
       "id": "renderer/features/setup-scenes/first-run-route-builtin.js|translation|d1a17af19f53|1",
       "file": "renderer/features/setup-scenes/first-run-route-builtin.js",
       "kind": "translation",
@@ -144805,27 +145117,11 @@
       "disposition": "migrated"
     },
     {
-      "id": "renderer/features/setup-scenes/first-run-route-builtin.js|translation|dbce77390215|1",
-      "file": "renderer/features/setup-scenes/first-run-route-builtin.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Jenny cannot run {file}. It is a helper file that goes with a model, not the model itself. Choose the model's own .gguf file.",
-      "disposition": "migrated"
-    },
-    {
       "id": "renderer/features/setup-scenes/first-run-route-builtin.js|translation|e1b80677d0e8|1",
       "file": "renderer/features/setup-scenes/first-run-route-builtin.js",
       "kind": "translation",
       "via": "literal",
       "text": "Jenny's built-in engine",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/features/setup-scenes/first-run-route-builtin.js|translation|ec0eb6a86eac|1",
-      "file": "renderer/features/setup-scenes/first-run-route-builtin.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Jenny uses the file where it is. If you move or delete the file, Jenny can't run it.",
       "disposition": "migrated"
     },
     {
@@ -144957,6 +145253,14 @@
       "disposition": "excluded:wire"
     },
     {
+      "id": "renderer/features/setup-scenes/first-run-route-ollama.js|structural|e3b7c980d763|5",
+      "file": "renderer/features/setup-scenes/first-run-route-ollama.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "primary",
+      "disposition": "excluded:wire"
+    },
+    {
       "id": "renderer/features/setup-scenes/first-run-route-ollama.js|translation|01ab67e37ed0|1",
       "file": "renderer/features/setup-scenes/first-run-route-ollama.js",
       "kind": "translation",
@@ -145018,6 +145322,14 @@
       "kind": "translation",
       "via": "literal",
       "text": "Quit tray app",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-route-ollama.js|translation|118361a7c82a|1",
+      "file": "renderer/features/setup-scenes/first-run-route-ollama.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Start Ollama",
       "disposition": "migrated"
     },
     {
@@ -145949,6 +146261,30 @@
       "disposition": "migrated"
     },
     {
+      "id": "renderer/features/setup-scenes/first-run-sandbox-row.js|translation|ab6101ce3179|1",
+      "file": "renderer/features/setup-scenes/first-run-sandbox-row.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Run commands in a Docker sandbox",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-sandbox-row.js|translation|e8452bb18ea5|1",
+      "file": "renderer/features/setup-scenes/first-run-sandbox-row.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Prepares after you finish setup. Change anytime in Settings › Tools.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/first-run-sandbox-row.js|translation|f3c6bd7075a4|1",
+      "file": "renderer/features/setup-scenes/first-run-sandbox-row.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Docker was found on this PC. Commands a model asks for run offline instead of directly on your computer.",
+      "disposition": "migrated"
+    },
+    {
       "id": "renderer/features/setup-scenes/ollama-daemon-view.js|structural|16fd31a25a29|1",
       "file": "renderer/features/setup-scenes/ollama-daemon-view.js",
       "kind": "structural",
@@ -146685,6 +147021,14 @@
       "disposition": "excluded:dom_identity"
     },
     {
+      "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|dom_identity|976e7a4eb6aa|1",
+      "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "[data-inv-toggle=\"firstRunCommandSandbox\"]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
       "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|dom_identity|bb9240684684|1",
       "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
       "kind": "dom_identity",
@@ -146733,14 +147077,6 @@
       "disposition": "excluded:wire"
     },
     {
-      "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|structural|2bc25a156db7|1",
-      "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
-      "kind": "structural",
-      "via": "literal",
-      "text": "engineCopy",
-      "disposition": "excluded:wire"
-    },
-    {
       "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|structural|589faeaf6fd8|1",
       "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
       "kind": "structural",
@@ -146749,27 +147085,11 @@
       "disposition": "excluded:wire"
     },
     {
-      "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|structural|6659a581781e|1",
-      "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
-      "kind": "structural",
-      "via": "literal",
-      "text": "engineDiagnostics",
-      "disposition": "excluded:wire"
-    },
-    {
       "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|structural|93126243340b|1",
       "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
       "kind": "structural",
       "via": "literal",
       "text": "acceptLater",
-      "disposition": "excluded:wire"
-    },
-    {
-      "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|structural|c4745785181d|1",
-      "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
-      "kind": "structural",
-      "via": "literal",
-      "text": "ghost",
       "disposition": "excluded:wire"
     },
     {
@@ -146797,6 +147117,14 @@
       "disposition": "excluded:wire"
     },
     {
+      "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|structural|e0996a37c13d|1",
+      "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
+      "kind": "structural",
+      "via": "identifier",
+      "text": "first",
+      "disposition": "excluded:wire"
+    },
+    {
       "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|structural|e3b7c980d763|1",
       "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
       "kind": "structural",
@@ -146821,14 +147149,6 @@
       "disposition": "excluded:wire"
     },
     {
-      "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|structural|e3b7c980d763|4",
-      "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
-      "kind": "structural",
-      "via": "literal",
-      "text": "primary",
-      "disposition": "excluded:wire"
-    },
-    {
       "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|structural|e4b074a036fc|1",
       "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
       "kind": "structural",
@@ -146842,14 +147162,6 @@
       "kind": "structural",
       "via": "literal",
       "text": "firstRunSheet",
-      "disposition": "excluded:wire"
-    },
-    {
-      "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|structural|f9ba35cc2c42|1",
-      "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
-      "kind": "structural",
-      "via": "literal",
-      "text": "engineRetry",
       "disposition": "excluded:wire"
     },
     {
@@ -146869,43 +147181,11 @@
       "disposition": "migrated"
     },
     {
-      "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|translation|042c862e4467|1",
-      "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Try again",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|translation|06745a0d47eb|1",
-      "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Not chosen",
-      "disposition": "migrated"
-    },
-    {
       "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|translation|1247c6acb124|1",
       "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
       "kind": "translation",
       "via": "literal",
       "text": "Waiting for Jenny's engine to finish starting.",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|translation|17900b62a1f9|1",
-      "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Revert and backups help, but full access can still cause harm. Keep an eye on small models.",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|translation|1a0633809820|1",
-      "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Models and chats stay on your machine unless you add a cloud provider. No account is needed.",
       "disposition": "migrated"
     },
     {
@@ -146925,43 +147205,11 @@
       "disposition": "migrated"
     },
     {
-      "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|translation|20c7c5522fc2|1",
-      "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Ready",
-      "disposition": "migrated"
-    },
-    {
       "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|translation|23309c328f46|1",
       "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
       "kind": "translation",
       "via": "literal",
       "text": "Accept and continue",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|translation|32c4faa7d6a2|1",
-      "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "It runs on this computer.",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|translation|44905f68e1e2|1",
-      "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "You choose what Jenny can access.",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|translation|45a3fc6baa26|1",
-      "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Jenny's engine did not start, so she cannot look for models yet.",
       "disposition": "migrated"
     },
     {
@@ -146981,27 +147229,11 @@
       "disposition": "migrated"
     },
     {
-      "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|translation|6bf41881fa7f|1",
-      "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Open Diagnostics",
-      "disposition": "migrated"
-    },
-    {
       "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|translation|6fa788a22e19|1",
       "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
       "kind": "translation",
       "via": "literal",
       "text": "Starts a chat with {model}.",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|translation|8665aed3624f|1",
-      "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "To do",
       "disposition": "migrated"
     },
     {
@@ -147026,22 +147258,6 @@
       "kind": "translation",
       "via": "literal",
       "text": "Retry",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|translation|a126722ec044|1",
-      "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Needs attention",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|translation|a7be4d5771b1|1",
-      "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Not every change can be undone.",
       "disposition": "migrated"
     },
     {
@@ -147085,14 +147301,6 @@
       "disposition": "migrated"
     },
     {
-      "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|translation|e42bc527d8ee|1",
-      "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Copy details",
-      "disposition": "migrated"
-    },
-    {
       "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|translation|e43a46786a0b|1",
       "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
       "kind": "translation",
@@ -147122,14 +147330,6 @@
       "kind": "translation",
       "via": "literal",
       "text": "This text has changed since you accepted it. Your chats, models and settings are untouched.",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/features/setup-scenes/scene-first-run-sheet.js|translation|ed1fa9fa054f|1",
-      "file": "renderer/features/setup-scenes/scene-first-run-sheet.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Auto mode lets tools run without asking each time; you can pause it whenever you like.",
       "disposition": "migrated"
     },
     {
@@ -147413,11 +147613,59 @@
       "disposition": "excluded:dom_identity"
     },
     {
+      "id": "renderer/features/setup-scenes/scene-utils.js|prose|5c376e21c041|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "prose",
+      "via": "literal",
+      "text": "Could not save memory preference.",
+      "disposition": "excluded:invariant"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|prose|5c376e21c041|2",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "prose",
+      "via": "literal",
+      "text": "Could not save memory preference.",
+      "disposition": "excluded:invariant"
+    },
+    {
       "id": "renderer/features/setup-scenes/scene-utils.js|structural|0737c22d3bfa|1",
       "file": "renderer/features/setup-scenes/scene-utils.js",
       "kind": "structural",
       "via": "identifier",
       "text": "complete",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|structural|07495789666a|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "reviewMemory",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|structural|07495789666a|2",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "reviewMemory",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|structural|2139c9edae95|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "toggleMemory",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|structural|2bc25a156db7|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "engineCopy",
       "disposition": "excluded:wire"
     },
     {
@@ -147445,6 +147693,22 @@
       "disposition": "excluded:wire"
     },
     {
+      "id": "renderer/features/setup-scenes/scene-utils.js|structural|57018890029a|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "checkbox",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|structural|6659a581781e|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "engineDiagnostics",
+      "disposition": "excluded:wire"
+    },
+    {
       "id": "renderer/features/setup-scenes/scene-utils.js|structural|816f2b87d3d3|1",
       "file": "renderer/features/setup-scenes/scene-utils.js",
       "kind": "structural",
@@ -147461,12 +147725,180 @@
       "disposition": "excluded:wire"
     },
     {
+      "id": "renderer/features/setup-scenes/scene-utils.js|structural|c4745785181d|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "ghost",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|structural|c4745785181d|2",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "ghost",
+      "disposition": "excluded:wire"
+    },
+    {
       "id": "renderer/features/setup-scenes/scene-utils.js|structural|e13fe41b5c33|1",
       "file": "renderer/features/setup-scenes/scene-utils.js",
       "kind": "structural",
       "via": "literal",
       "text": "endpoint",
       "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|structural|e3b7c980d763|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "primary",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|structural|e69bbdb91599|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "firstRunMemoryToggle",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|structural|f9ba35cc2c42|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "engineRetry",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|translation|042c862e4467|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Try again",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|translation|06745a0d47eb|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Not chosen",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|translation|17900b62a1f9|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Revert and backups help, but full access can still cause harm. Keep an eye on small models.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|translation|1a0633809820|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Models and chats stay on your machine unless you add a cloud provider. No account is needed.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|translation|20c7c5522fc2|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Ready",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|translation|32c4faa7d6a2|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "It runs on this computer.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|translation|44905f68e1e2|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "You choose what Jenny can access.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|translation|45a3fc6baa26|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Jenny's engine did not start, so she cannot look for models yet.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|translation|6bf41881fa7f|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Open Diagnostics",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|translation|70cc05fcc5b4|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Review memory",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|translation|8665aed3624f|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "To do",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|translation|948173800b50|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Remember helpful local notes across chats (stored only on this PC)",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|translation|a126722ec044|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Needs attention",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|translation|a7be4d5771b1|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Not every change can be undone.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|translation|e42bc527d8ee|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Copy details",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/features/setup-scenes/scene-utils.js|translation|ed1fa9fa054f|1",
+      "file": "renderer/features/setup-scenes/scene-utils.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Auto mode lets tools run without asking each time; you can pause it whenever you like.",
+      "disposition": "migrated"
     },
     {
       "id": "renderer/frames/html-artifact-frame-init.js|dom_identity|c044c78a027a|1",
@@ -150571,6 +151003,38 @@
       "via": "literal",
       "text": "Number input",
       "disposition": "migrated"
+    },
+    {
+      "id": "renderer/inventory/palette-picker.js|dom_identity|7450773b2a93|1",
+      "file": "renderer/inventory/palette-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "[data-palette-picker-hint]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/inventory/palette-picker.js|dom_identity|7814a0b392dc|1",
+      "file": "renderer/inventory/palette-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "is-selected",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/inventory/palette-picker.js|dom_identity|a8d544177cb4|1",
+      "file": "renderer/inventory/palette-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "is-previewing",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/inventory/palette-picker.js|dom_identity|ca89c5df1ea0|1",
+      "file": "renderer/inventory/palette-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "[data-palette-card]",
+      "disposition": "excluded:dom_identity"
     },
     {
       "id": "renderer/inventory/popover.js|dom_identity|21f4ffcf832f|1",
@@ -175949,19 +176413,19 @@
       "disposition": "excluded:dom_identity"
     },
     {
-      "id": "renderer/shell/renderer-command-sandbox-offer.js|structural|328db8c4b123|1",
-      "file": "renderer/shell/renderer-command-sandbox-offer.js",
-      "kind": "structural",
-      "via": "literal",
-      "text": "command_sandbox_offer_keep",
-      "disposition": "excluded:wire"
-    },
-    {
       "id": "renderer/shell/renderer-command-sandbox-offer.js|structural|59bd0a3ff43b|1",
       "file": "renderer/shell/renderer-command-sandbox-offer.js",
       "kind": "structural",
       "via": "literal",
       "text": "info",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-command-sandbox-offer.js|structural|7ef7fd3e64d6|1",
+      "file": "renderer/shell/renderer-command-sandbox-offer.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "command_sandbox_offer_settings",
       "disposition": "excluded:wire"
     },
     {
@@ -175973,35 +176437,43 @@
       "disposition": "excluded:wire"
     },
     {
-      "id": "renderer/shell/renderer-command-sandbox-offer.js|translation|2d76615ec9be|1",
+      "id": "renderer/shell/renderer-command-sandbox-offer.js|structural|e059fc6904f0|1",
+      "file": "renderer/shell/renderer-command-sandbox-offer.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "secondary",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-command-sandbox-offer.js|translation|26563efc2a04|1",
       "file": "renderer/shell/renderer-command-sandbox-offer.js",
       "kind": "translation",
       "via": "literal",
-      "text": "Docker is installed on this computer. Jenny can run the commands a model asks for in a sandbox with no network, instead of directly on this computer. Nothing changes unless you turn it on.",
+      "text": "Turn on",
       "disposition": "migrated"
     },
     {
-      "id": "renderer/shell/renderer-command-sandbox-offer.js|translation|35d93ed43687|1",
+      "id": "renderer/shell/renderer-command-sandbox-offer.js|translation|342e3bf7d056|1",
       "file": "renderer/shell/renderer-command-sandbox-offer.js",
       "kind": "translation",
       "via": "literal",
-      "text": "Run commands in a sandbox?",
+      "text": "Open Settings › Tools",
       "disposition": "migrated"
     },
     {
-      "id": "renderer/shell/renderer-command-sandbox-offer.js|translation|5fd727f085d0|1",
+      "id": "renderer/shell/renderer-command-sandbox-offer.js|translation|b356c9b1af3b|1",
       "file": "renderer/shell/renderer-command-sandbox-offer.js",
       "kind": "translation",
       "via": "literal",
-      "text": "Keep commands on this computer",
+      "text": "Commands can run offline inside Docker instead of directly on this PC.",
       "disposition": "migrated"
     },
     {
-      "id": "renderer/shell/renderer-command-sandbox-offer.js|translation|cc4d3c366cb0|1",
+      "id": "renderer/shell/renderer-command-sandbox-offer.js|translation|b89976a34af2|1",
       "file": "renderer/shell/renderer-command-sandbox-offer.js",
       "kind": "translation",
       "via": "literal",
-      "text": "Turn it on",
+      "text": "Docker sandbox available",
       "disposition": "migrated"
     },
     {
@@ -184717,6 +185189,22 @@
       "disposition": "excluded:log"
     },
     {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|diagnostic|9c9cf9998291|5",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "diagnostic",
+      "via": "literal",
+      "text": "INFO",
+      "disposition": "excluded:log"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|diagnostic|ebb1b0f6ead0|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "diagnostic",
+      "via": "literal",
+      "text": "sessions.swept_empty",
+      "disposition": "excluded:log"
+    },
+    {
       "id": "renderer/shell/renderer-lifecycle-session-actions.js|diagnostic|fac18a2367fc|1",
       "file": "renderer/shell/renderer-lifecycle-session-actions.js",
       "kind": "diagnostic",
@@ -184731,6 +185219,390 @@
       "via": "literal",
       "text": "Session could not be deleted because the session store refused the delete request.",
       "disposition": "excluded:invariant"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|structural|06830b5bce21|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "session-sweep-confirm",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|structural|10985c52efd4|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "scratch-export",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|structural|383fd7bf84aa|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "warning",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|structural|383fd7bf84aa|2",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "warning",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|structural|383fd7bf84aa|3",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "warning",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|structural|383fd7bf84aa|4",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "warning",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|structural|383fd7bf84aa|5",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "warning",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|structural|383fd7bf84aa|6",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "warning",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|structural|46b7e3cc3743|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "scratch-delete-anyway",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|structural|53a5687cb26d|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "success",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|structural|59bd0a3ff43b|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "info",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|structural|59bd0a3ff43b|2",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "info",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|structural|59bd0a3ff43b|3",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "info",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|structural|59bd0a3ff43b|4",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "info",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|structural|6295b68efe00|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "scratch-make-project-choose",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|structural|e059fc6904f0|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "secondary",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|structural|e059fc6904f0|2",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "secondary",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|structural|e3b7c980d763|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "primary",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|structural|e3b7c980d763|2",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "primary",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|structural|e3b7c980d763|3",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "primary",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|structural|ed4ae5f284c0|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "scratch-delete-after-save",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|0bc4e1338235|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Moved into project “{name}”.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|0d3fddbf0c06|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "No empty chats to sweep.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|1838a4158f39|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Choose folder",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|1bd8fe137549|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Could not turn this chat into a project.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|1e765ba5dfc3|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Saved {count} file(s).",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|22d583f7406e|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Save scratch files",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|24e4c5f029a7|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Delete {count}",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|257a6e0a9f14|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Make Project Failed",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|27140b9c24fc|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Move {count} scratch file(s) ({files}) into a new project folder?",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|34dc18a1b80a|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Swept {count} empty chats.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|480e7bf86160|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Could not check scratch files for this chat; chat was kept.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|51d1e54329ca|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Make project",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|70cc57cc1928|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Sweep Empty Chats",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|70cc57cc1928|2",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Sweep Empty Chats",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|740992c3ce9f|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Sweep Failed",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|740992c3ce9f|2",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Sweep Failed",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|817bcbe76995|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Swept {count} empty chat.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|91191ab9e9ab|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "This chat has {count} scratch file(s) ({files}). Save them before deleting?",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|9703dfd9c4ca|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Sweeping will delete {count} empty chats (untitled, no messages).",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|bbb9db1a5a64|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Could not check this chat's scratch files; chat was kept.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|cc22fc9d2fbf|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Moved into project “{name}”. Some modified files were kept safely in scratch.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|d35bf1a903fd|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Sweeping will delete {count} empty chat (untitled, no messages).",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|db9121e79c1c|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Delete chat",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|db9121e79c1c|2",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Delete chat",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|e3480c2ebb69|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Save files",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|ed3dd784b488|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Could not save files; chat was kept.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-lifecycle-session-actions.js|translation|f6f4da8d93e8|1",
+      "file": "renderer/shell/renderer-lifecycle-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Project",
+      "disposition": "migrated"
     },
     {
       "id": "renderer/shell/renderer-lifecycle-startup-utils.js|diagnostic|1dfe2d4bb346|1",
@@ -195285,14 +196157,6 @@
       "disposition": "excluded:log"
     },
     {
-      "id": "renderer/shell/renderer-session-actions.js|diagnostic|9c9cf9998291|7",
-      "file": "renderer/shell/renderer-session-actions.js",
-      "kind": "diagnostic",
-      "via": "literal",
-      "text": "INFO",
-      "disposition": "excluded:log"
-    },
-    {
       "id": "renderer/shell/renderer-session-actions.js|diagnostic|c26a3d4b8c57|1",
       "file": "renderer/shell/renderer-session-actions.js",
       "kind": "diagnostic",
@@ -195322,14 +196186,6 @@
       "kind": "diagnostic",
       "via": "literal",
       "text": "sessions.offline_lockdown_updated",
-      "disposition": "excluded:log"
-    },
-    {
-      "id": "renderer/shell/renderer-session-actions.js|diagnostic|ebb1b0f6ead0|1",
-      "file": "renderer/shell/renderer-session-actions.js",
-      "kind": "diagnostic",
-      "via": "literal",
-      "text": "sessions.swept_empty",
       "disposition": "excluded:log"
     },
     {
@@ -195381,14 +196237,6 @@
       "disposition": "excluded:invariant"
     },
     {
-      "id": "renderer/shell/renderer-session-actions.js|structural|06830b5bce21|1",
-      "file": "renderer/shell/renderer-session-actions.js",
-      "kind": "structural",
-      "via": "literal",
-      "text": "session-sweep-confirm",
-      "disposition": "excluded:wire"
-    },
-    {
       "id": "renderer/shell/renderer-session-actions.js|structural|08cde73a4130|1",
       "file": "renderer/shell/renderer-session-actions.js",
       "kind": "structural",
@@ -195418,22 +196266,6 @@
       "kind": "structural",
       "via": "literal",
       "text": "warning",
-      "disposition": "excluded:wire"
-    },
-    {
-      "id": "renderer/shell/renderer-session-actions.js|structural|383fd7bf84aa|3",
-      "file": "renderer/shell/renderer-session-actions.js",
-      "kind": "structural",
-      "via": "literal",
-      "text": "warning",
-      "disposition": "excluded:wire"
-    },
-    {
-      "id": "renderer/shell/renderer-session-actions.js|structural|53a5687cb26d|1",
-      "file": "renderer/shell/renderer-session-actions.js",
-      "kind": "structural",
-      "via": "literal",
-      "text": "success",
       "disposition": "excluded:wire"
     },
     {
@@ -195469,14 +196301,6 @@
       "disposition": "excluded:wire"
     },
     {
-      "id": "renderer/shell/renderer-session-actions.js|structural|59bd0a3ff43b|5",
-      "file": "renderer/shell/renderer-session-actions.js",
-      "kind": "structural",
-      "via": "literal",
-      "text": "info",
-      "disposition": "excluded:wire"
-    },
-    {
       "id": "renderer/shell/renderer-session-actions.js|structural|9652fbcc2f2c|1",
       "file": "renderer/shell/renderer-session-actions.js",
       "kind": "structural",
@@ -195501,14 +196325,6 @@
       "disposition": "excluded:wire"
     },
     {
-      "id": "renderer/shell/renderer-session-actions.js|structural|e3b7c980d763|2",
-      "file": "renderer/shell/renderer-session-actions.js",
-      "kind": "structural",
-      "via": "literal",
-      "text": "primary",
-      "disposition": "excluded:wire"
-    },
-    {
       "id": "renderer/shell/renderer-session-actions.js|structural|fa64da7b4489|1",
       "file": "renderer/shell/renderer-session-actions.js",
       "kind": "structural",
@@ -195522,14 +196338,6 @@
       "kind": "translation",
       "via": "literal",
       "text": "Couldn't change whether this chat reports back. Try again.",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/shell/renderer-session-actions.js|translation|0d3fddbf0c06|1",
-      "file": "renderer/shell/renderer-session-actions.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "No empty chats to sweep.",
       "disposition": "migrated"
     },
     {
@@ -195581,14 +196389,6 @@
       "disposition": "migrated"
     },
     {
-      "id": "renderer/shell/renderer-session-actions.js|translation|24e4c5f029a7|1",
-      "file": "renderer/shell/renderer-session-actions.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Delete {count}",
-      "disposition": "migrated"
-    },
-    {
       "id": "renderer/shell/renderer-session-actions.js|translation|2621c6fd51a5|1",
       "file": "renderer/shell/renderer-session-actions.js",
       "kind": "translation",
@@ -195618,14 +196418,6 @@
       "kind": "translation",
       "via": "literal",
       "text": "Unpin",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/shell/renderer-session-actions.js|translation|34dc18a1b80a|1",
-      "file": "renderer/shell/renderer-session-actions.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Swept {count} empty chats.",
       "disposition": "migrated"
     },
     {
@@ -195741,6 +196533,14 @@
       "disposition": "migrated"
     },
     {
+      "id": "renderer/shell/renderer-session-actions.js|translation|51d1e54329ca|1",
+      "file": "renderer/shell/renderer-session-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Make project",
+      "disposition": "migrated"
+    },
+    {
       "id": "renderer/shell/renderer-session-actions.js|translation|6cdd0ef6a7c1|1",
       "file": "renderer/shell/renderer-session-actions.js",
       "kind": "translation",
@@ -195757,46 +196557,6 @@
       "disposition": "migrated"
     },
     {
-      "id": "renderer/shell/renderer-session-actions.js|translation|70cc57cc1928|1",
-      "file": "renderer/shell/renderer-session-actions.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Sweep Empty Chats",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/shell/renderer-session-actions.js|translation|70cc57cc1928|2",
-      "file": "renderer/shell/renderer-session-actions.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Sweep Empty Chats",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/shell/renderer-session-actions.js|translation|740992c3ce9f|1",
-      "file": "renderer/shell/renderer-session-actions.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Sweep Failed",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/shell/renderer-session-actions.js|translation|740992c3ce9f|2",
-      "file": "renderer/shell/renderer-session-actions.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Sweep Failed",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/shell/renderer-session-actions.js|translation|817bcbe76995|1",
-      "file": "renderer/shell/renderer-session-actions.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Swept {count} empty chat.",
-      "disposition": "migrated"
-    },
-    {
       "id": "renderer/shell/renderer-session-actions.js|translation|8f71a4070226|1",
       "file": "renderer/shell/renderer-session-actions.js",
       "kind": "translation",
@@ -195810,14 +196570,6 @@
       "kind": "translation",
       "via": "literal",
       "text": "Archive Failed",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/shell/renderer-session-actions.js|translation|9703dfd9c4ca|1",
-      "file": "renderer/shell/renderer-session-actions.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Sweeping will delete {count} empty chats (untitled, no messages).",
       "disposition": "migrated"
     },
     {
@@ -195882,14 +196634,6 @@
       "kind": "translation",
       "via": "literal",
       "text": "Unarchive Failed",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/shell/renderer-session-actions.js|translation|d35bf1a903fd|1",
-      "file": "renderer/shell/renderer-session-actions.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Sweeping will delete {count} empty chat (untitled, no messages).",
       "disposition": "migrated"
     },
     {
@@ -198290,6 +199034,238 @@
       "kind": "translation",
       "via": "literal",
       "text": "Your own key, or any compatible endpoint",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|190022148314|1",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "template",
+      "text": "[data-palette-card=\"{expr}\"]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|190022148314|2",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "template",
+      "text": "[data-palette-card=\"{expr}\"]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|190022148314|3",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "template",
+      "text": "[data-palette-card=\"{expr}\"]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|26021f1f4700|1",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "div",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|5da71cd5a5c5|1",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "appearance-palette-native-shell",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|5ffe533b830f|1",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "true",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|610386fe1243|1",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "#appearancePaletteSelect",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|6800fab7395e|1",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": ".inv-select-field",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|86c1b0b8dae4|1",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": ".settings-field-control",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|89bcdecba46b|1",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "inv-palette-picker-host",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|ca89c5df1ea0|1",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "[data-palette-card]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|ca89c5df1ea0|2",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "[data-palette-card]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|ca89c5df1ea0|3",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "[data-palette-card]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|ca89c5df1ea0|4",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "[data-palette-card]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|ca89c5df1ea0|5",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "[data-palette-card]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|ca89c5df1ea0|6",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "[data-palette-card]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|ca89c5df1ea0|7",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "[data-palette-card]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|cb6728217ab7|1",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": ".inv-palette-picker-host",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|cb6728217ab7|2",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": ".inv-palette-picker-host",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|cb6728217ab7|3",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": ".inv-palette-picker-host",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|cb6728217ab7|4",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": ".inv-palette-picker-host",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|dom_identity|f00b3facd1c8|1",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "label[for=\"appearancePaletteSelect\"]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|structural|280564991a67|1",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "appearancePalettePicker",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|translation|081ae3fdc403|1",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Custom",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|translation|08ed8cedc446|1",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Previewing {name} — click or press Enter to apply, or press Escape to cancel.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|translation|716a9fc0ae7f|1",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Jenny Default · Technical",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|translation|a878056bf2f4|1",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Hover or focus a palette to preview live. Click or press Enter to apply.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|translation|bd6f1035d281|1",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Palette",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-appearance-picker.js|translation|cb5b4ba2fecc|1",
+      "file": "renderer/shell/renderer-settings-appearance-picker.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Slate · System",
       "disposition": "migrated"
     },
     {
@@ -203437,6 +204413,182 @@
       "disposition": "migrated"
     },
     {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|dom_identity|26021f1f4700|1",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "div",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|dom_identity|5ffe533b830f|1",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "true",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|dom_identity|eacfe2bac8b7|1",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "[data-defaults-adoption-host]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|dom_identity|fac18c98d338|1",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "[data-adoption-action]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|structural|383fd7bf84aa|1",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "warning",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|structural|383fd7bf84aa|2",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "warning",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|structural|4ab81931986c|1",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "defaultsAdoptionDismiss",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|structural|51af72b9d379|1",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "defaultsAdoptionApply",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|structural|57018890029a|1",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "checkbox",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|structural|c4745785181d|1",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "ghost",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|structural|e3b7c980d763|1",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "primary",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|translation|216e09c24eab|1",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Apply selected",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|translation|4fda1781fe1f|1",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Your existing settings were preserved. Choose any new defaults you want to adopt, or keep your current setup.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|translation|6831ae869256|1",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Review updated desktop defaults",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|translation|87afb3f8daee|1",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "More autonomy",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|translation|87afb3f8daee|2",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "More autonomy",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|translation|979b7ccecc17|1",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Keep my current setup",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|translation|dcf7b7291a10|1",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Could not save your choice. Try again.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|translation|dcf7b7291a10|2",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Could not save your choice. Try again.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|translation|dcf7b7291a10|3",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Could not save your choice. Try again.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|translation|dcf7b7291a10|4",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Could not save your choice. Try again.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-defaults-adoption.js|translation|fb93995f3c1f|1",
+      "file": "renderer/shell/renderer-settings-defaults-adoption.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Now: {before} -> New default: {after}",
+      "disposition": "migrated"
+    },
+    {
       "id": "renderer/shell/renderer-settings-dictation-section.js|dom_identity|160046142570|1",
       "file": "renderer/shell/renderer-settings-dictation-section.js",
       "kind": "dom_identity",
@@ -204981,6 +206133,14 @@
       "disposition": "excluded:dom_identity"
     },
     {
+      "id": "renderer/shell/renderer-settings-event-utils.js|dom_identity|610386fe1243|1",
+      "file": "renderer/shell/renderer-settings-event-utils.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "#appearancePaletteSelect",
+      "disposition": "excluded:dom_identity"
+    },
+    {
       "id": "renderer/shell/renderer-settings-event-utils.js|dom_identity|6a41c9971320|1",
       "file": "renderer/shell/renderer-settings-event-utils.js",
       "kind": "dom_identity",
@@ -205778,6 +206938,14 @@
       "kind": "dom_identity",
       "via": "literal",
       "text": ".settings-field",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-field-binding.js|dom_identity|8c3395d69afc|1",
+      "file": "renderer/shell/renderer-settings-field-binding.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "[data-palette-picker] [data-palette-card]",
       "disposition": "excluded:dom_identity"
     },
     {
@@ -210021,38 +211189,6 @@
       "disposition": "migrated"
     },
     {
-      "id": "renderer/shell/renderer-settings-field-descriptors.js|translation|10850b937159|10",
-      "file": "renderer/shell/renderer-settings-field-descriptors.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "No limit",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/shell/renderer-settings-field-descriptors.js|translation|10850b937159|11",
-      "file": "renderer/shell/renderer-settings-field-descriptors.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "No limit",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/shell/renderer-settings-field-descriptors.js|translation|10850b937159|12",
-      "file": "renderer/shell/renderer-settings-field-descriptors.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "No limit",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/shell/renderer-settings-field-descriptors.js|translation|10850b937159|13",
-      "file": "renderer/shell/renderer-settings-field-descriptors.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "No limit",
-      "disposition": "migrated"
-    },
-    {
       "id": "renderer/shell/renderer-settings-field-descriptors.js|translation|10850b937159|2",
       "file": "renderer/shell/renderer-settings-field-descriptors.js",
       "kind": "translation",
@@ -210094,22 +211230,6 @@
     },
     {
       "id": "renderer/shell/renderer-settings-field-descriptors.js|translation|10850b937159|7",
-      "file": "renderer/shell/renderer-settings-field-descriptors.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "No limit",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/shell/renderer-settings-field-descriptors.js|translation|10850b937159|8",
-      "file": "renderer/shell/renderer-settings-field-descriptors.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "No limit",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/shell/renderer-settings-field-descriptors.js|translation|10850b937159|9",
       "file": "renderer/shell/renderer-settings-field-descriptors.js",
       "kind": "translation",
       "via": "literal",
@@ -210957,6 +212077,14 @@
       "disposition": "migrated"
     },
     {
+      "id": "renderer/shell/renderer-settings-field-descriptors.js|translation|7cb72b6e07de|1",
+      "file": "renderer/shell/renderer-settings-field-descriptors.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "light mode",
+      "disposition": "migrated"
+    },
+    {
       "id": "renderer/shell/renderer-settings-field-descriptors.js|translation|7efd5af4e6c3|1",
       "file": "renderer/shell/renderer-settings-field-descriptors.js",
       "kind": "translation",
@@ -211218,6 +212346,14 @@
       "kind": "translation",
       "via": "literal",
       "text": "Let Jenny choose skills automatically",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-field-descriptors.js|translation|a54178091035|1",
+      "file": "renderer/shell/renderer-settings-field-descriptors.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Automatically switch between Slate (dark) and Chalk (light) to match your OS theme. Picking a palette turns this off.",
       "disposition": "migrated"
     },
     {
@@ -211533,6 +212669,14 @@
       "disposition": "migrated"
     },
     {
+      "id": "renderer/shell/renderer-settings-field-descriptors.js|translation|cad37709f855|1",
+      "file": "renderer/shell/renderer-settings-field-descriptors.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Follow system light/dark theme",
+      "disposition": "migrated"
+    },
+    {
       "id": "renderer/shell/renderer-settings-field-descriptors.js|translation|ceb91431c086|1",
       "file": "renderer/shell/renderer-settings-field-descriptors.js",
       "kind": "translation",
@@ -211706,6 +212850,14 @@
       "kind": "translation",
       "via": "literal",
       "text": "Turn working-time limit",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-settings-field-descriptors.js|translation|e9cba4a48e3a|1",
+      "file": "renderer/shell/renderer-settings-field-descriptors.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "dark mode",
       "disposition": "migrated"
     },
     {
@@ -228669,6 +229821,14 @@
       "disposition": "migrated"
     },
     {
+      "id": "renderer/shell/renderer-settings-team-strings.js|translation|c1e28f89a396|1",
+      "file": "renderer/shell/renderer-settings-team-strings.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "That chat icon or color isn’t supported on this team.",
+      "disposition": "migrated"
+    },
+    {
       "id": "renderer/shell/renderer-settings-team-strings.js|translation|c1e6fed8f569|1",
       "file": "renderer/shell/renderer-settings-team-strings.js",
       "kind": "translation",
@@ -230274,14 +231434,6 @@
       "kind": "translation",
       "via": "literal",
       "text": "New chat",
-      "disposition": "migrated"
-    },
-    {
-      "id": "renderer/shell/renderer-settings-utils.js|translation|081ae3fdc403|1",
-      "file": "renderer/shell/renderer-settings-utils.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "Custom",
       "disposition": "migrated"
     },
     {
@@ -233205,11 +234357,35 @@
       "disposition": "excluded:wire"
     },
     {
+      "id": "renderer/shell/renderer-sidebar-bulk-actions.js|structural|383fd7bf84aa|2",
+      "file": "renderer/shell/renderer-sidebar-bulk-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "warning",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-sidebar-bulk-actions.js|structural|383fd7bf84aa|3",
+      "file": "renderer/shell/renderer-sidebar-bulk-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "warning",
+      "disposition": "excluded:wire"
+    },
+    {
       "id": "renderer/shell/renderer-sidebar-bulk-actions.js|structural|59bd0a3ff43b|1",
       "file": "renderer/shell/renderer-sidebar-bulk-actions.js",
       "kind": "structural",
       "via": "conditional",
       "text": "info",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-sidebar-bulk-actions.js|structural|67828b527d6f|1",
+      "file": "renderer/shell/renderer-sidebar-bulk-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "sidebar-bulk-delete-clean",
       "disposition": "excluded:wire"
     },
     {
@@ -233226,6 +234402,30 @@
       "kind": "structural",
       "via": "literal",
       "text": "sidebar-bulk-undo",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-sidebar-bulk-actions.js|structural|c19f2f1eb51d|1",
+      "file": "renderer/shell/renderer-sidebar-bulk-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "sidebar-bulk-delete-all",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-sidebar-bulk-actions.js|structural|e059fc6904f0|1",
+      "file": "renderer/shell/renderer-sidebar-bulk-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "secondary",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/shell/renderer-sidebar-bulk-actions.js|structural|e3b7c980d763|1",
+      "file": "renderer/shell/renderer-sidebar-bulk-actions.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "primary",
       "disposition": "excluded:wire"
     },
     {
@@ -233261,11 +234461,35 @@
       "disposition": "migrated"
     },
     {
+      "id": "renderer/shell/renderer-sidebar-bulk-actions.js|translation|22d583f7406e|1",
+      "file": "renderer/shell/renderer-sidebar-bulk-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Save scratch files",
+      "disposition": "migrated"
+    },
+    {
       "id": "renderer/shell/renderer-sidebar-bulk-actions.js|translation|247fd63183c7|1",
       "file": "renderer/shell/renderer-sidebar-bulk-actions.js",
       "kind": "translation",
       "via": "literal",
       "text": "Clear selection",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-sidebar-bulk-actions.js|translation|29a466932277|1",
+      "file": "renderer/shell/renderer-sidebar-bulk-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Delete {count} without files",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-sidebar-bulk-actions.js|translation|3095ec8c3033|1",
+      "file": "renderer/shell/renderer-sidebar-bulk-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Delete anyway",
       "disposition": "migrated"
     },
     {
@@ -233349,6 +234573,14 @@
       "disposition": "migrated"
     },
     {
+      "id": "renderer/shell/renderer-sidebar-bulk-actions.js|translation|616d64a4f320|3",
+      "file": "renderer/shell/renderer-sidebar-bulk-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Bulk Delete Failed",
+      "disposition": "migrated"
+    },
+    {
       "id": "renderer/shell/renderer-sidebar-bulk-actions.js|translation|61dcf980d5f4|1",
       "file": "renderer/shell/renderer-sidebar-bulk-actions.js",
       "kind": "translation",
@@ -233389,6 +234621,14 @@
       "disposition": "migrated"
     },
     {
+      "id": "renderer/shell/renderer-sidebar-bulk-actions.js|translation|8fcb9d28dad1|1",
+      "file": "renderer/shell/renderer-sidebar-bulk-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "{count} selected chat(s) have scratch files that will be permanently deleted. Open them to save files first, or choose how to proceed.",
+      "disposition": "migrated"
+    },
+    {
       "id": "renderer/shell/renderer-sidebar-bulk-actions.js|translation|af976fd38595|1",
       "file": "renderer/shell/renderer-sidebar-bulk-actions.js",
       "kind": "translation",
@@ -233402,6 +234642,14 @@
       "kind": "translation",
       "via": "literal",
       "text": "Restore {count} chat",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/shell/renderer-sidebar-bulk-actions.js|translation|bbb9db1a5a64|1",
+      "file": "renderer/shell/renderer-sidebar-bulk-actions.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Could not check this chat's scratch files; chat was kept.",
       "disposition": "migrated"
     },
     {
@@ -240114,6 +241362,422 @@
       "kind": "translation",
       "via": "literal",
       "text": "Up to 8 files, 4 MB each. Pictures show in the message; other files are downloaded.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|structural|13818a5684a7|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "violet",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|structural|1571b29d8677|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "cyan",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|structural|2c730e3a6d2a|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "owl",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|structural|3fc74fd0baa7|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "sprout",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|structural|44213f9f4d59|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "coffee",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|structural|46c80c42aee4|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "emerald",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|structural|4e3e01b9af84|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "star",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|structural|914ece8cee76|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "indigo",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|structural|9c7d77277deb|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "coral",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|structural|9d989e8d27dc|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "cat",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|structural|b232ae125d1a|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "robot",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|structural|b3e0f62fa104|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "frog",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|structural|c4745785181d|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "ghost",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|structural|cbd777d76165|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "lime",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|structural|ef0ebbb77298|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "orange",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|structural|ef4bfd1e6d27|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "amber",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|structural|ef89a3a842b0|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "rocket",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|structural|f2185b784faf|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "gem",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|structural|f41c19c580f7|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "flame",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|structural|ff0f0a8b656f|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "fox",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|05198a3d9b46|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Owl",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|075e4feb426b|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Frog",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|09fb6aaba794|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Orange",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|13fbcae910bc|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Chat icon",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|186cd7400991|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Rocket",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|19a7a05a1931|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Chat icon for {team}",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|1d0c8304baed|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Color",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|245eb6d90c4a|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Flame",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|27a01d477203|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Amber",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|3b4e29469356|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Indigo",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|4b214b87f0a1|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Sprout",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|4bd291394543|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Neutral",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|59ed1316d954|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Reset to initial",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|5c2e095dfdeb|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Preview in chat",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|716f63b96e0c|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Icon",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|716f63b96e0c|2",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Icon",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|7cd45b9c3aba|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Robot",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|7e845d62d2ff|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Lime",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|85a7de6e2705|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Star",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|8b90549c5300|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Choose chat icon and color",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|8e1fe2d5051d|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Cyan",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|905cb326c779|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "You",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|97f56ef726e7|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Chat color",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|ae634fdf7461|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Gem",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|bb4dd43b4e07|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Coffee",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|bf44c9857b69|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Ghost",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|cebe54c7626c|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Cat",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|d27ca6c0dabe|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Coral",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|da32ecab00cd|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Emerald",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|ddcd2f2e783a|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Violet",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|dfcd3454bbea|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Fox",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-avatars.js|translation|eab6bfebbee6|1",
+      "file": "renderer/team/renderer-team-avatars.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Initial ({letter})",
       "disposition": "migrated"
     },
     {
@@ -249237,6 +250901,14 @@
       "disposition": "excluded:dom_identity"
     },
     {
+      "id": "renderer/team/renderer-team-overview.js|dom_identity|85e6caecee26|1",
+      "file": "renderer/team/renderer-team-overview.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "[data-team-action=\"ov-avatar\"]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
       "id": "renderer/team/renderer-team-overview.js|dom_identity|8ba50d659d46|1",
       "file": "renderer/team/renderer-team-overview.js",
       "kind": "dom_identity",
@@ -249373,6 +251045,14 @@
       "disposition": "excluded:wire"
     },
     {
+      "id": "renderer/team/renderer-team-overview.js|structural|4fd0653c4f2a|4",
+      "file": "renderer/team/renderer-team-overview.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "cancel",
+      "disposition": "excluded:wire"
+    },
+    {
       "id": "renderer/team/renderer-team-overview.js|structural|6467baa3b187|1",
       "file": "renderer/team/renderer-team-overview.js",
       "kind": "structural",
@@ -249386,6 +251066,14 @@
       "kind": "structural",
       "via": "literal",
       "text": "member",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-overview.js|structural|69f4063948d6|1",
+      "file": "renderer/team/renderer-team-overview.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "ov-avatar",
       "disposition": "excluded:wire"
     },
     {
@@ -249464,7 +251152,7 @@
       "id": "renderer/team/renderer-team-overview.js|structural|e3b7c980d763|2",
       "file": "renderer/team/renderer-team-overview.js",
       "kind": "structural",
-      "via": "conditional",
+      "via": "literal",
       "text": "primary",
       "disposition": "excluded:wire"
     },
@@ -249472,12 +251160,20 @@
       "id": "renderer/team/renderer-team-overview.js|structural|e3b7c980d763|3",
       "file": "renderer/team/renderer-team-overview.js",
       "kind": "structural",
-      "via": "literal",
+      "via": "conditional",
       "text": "primary",
       "disposition": "excluded:wire"
     },
     {
       "id": "renderer/team/renderer-team-overview.js|structural|e3b7c980d763|4",
+      "file": "renderer/team/renderer-team-overview.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "primary",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-overview.js|structural|e3b7c980d763|5",
       "file": "renderer/team/renderer-team-overview.js",
       "kind": "structural",
       "via": "literal",
@@ -249514,6 +251210,14 @@
       "kind": "structural",
       "via": "literal",
       "text": "facts",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "renderer/team/renderer-team-overview.js|structural|fc6b59a2ac07|1",
+      "file": "renderer/team/renderer-team-overview.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "avatar-save",
       "disposition": "excluded:wire"
     },
     {
@@ -249629,6 +251333,14 @@
       "disposition": "migrated"
     },
     {
+      "id": "renderer/team/renderer-team-overview.js|translation|545a8f6788d2|1",
+      "file": "renderer/team/renderer-team-overview.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Your chat icon",
+      "disposition": "migrated"
+    },
+    {
       "id": "renderer/team/renderer-team-overview.js|translation|5607817fcf8f|1",
       "file": "renderer/team/renderer-team-overview.js",
       "kind": "translation",
@@ -249726,6 +251438,14 @@
     },
     {
       "id": "renderer/team/renderer-team-overview.js|translation|77dfd2135f4d|3",
+      "file": "renderer/team/renderer-team-overview.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Cancel",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-overview.js|translation|77dfd2135f4d|4",
       "file": "renderer/team/renderer-team-overview.js",
       "kind": "translation",
       "via": "literal",
@@ -249861,6 +251581,14 @@
       "disposition": "migrated"
     },
     {
+      "id": "renderer/team/renderer-team-overview.js|translation|bf52310fa648|1",
+      "file": "renderer/team/renderer-team-overview.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Connect to the team to change this.",
+      "disposition": "migrated"
+    },
+    {
       "id": "renderer/team/renderer-team-overview.js|translation|bf58d17e561b|1",
       "file": "renderer/team/renderer-team-overview.js",
       "kind": "translation",
@@ -249922,6 +251650,14 @@
       "kind": "translation",
       "via": "literal",
       "text": "Network settings",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-overview.js|translation|efc007a393f6|1",
+      "file": "renderer/team/renderer-team-overview.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Save",
       "disposition": "migrated"
     },
     {
@@ -259141,6 +260877,14 @@
       "disposition": "excluded:dom_identity"
     },
     {
+      "id": "renderer/team/renderer-team-project-files.js|dom_identity|16b74ad7f41e|1",
+      "file": "renderer/team/renderer-team-project-files.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": ".team-project-root",
+      "disposition": "excluded:dom_identity"
+    },
+    {
       "id": "renderer/team/renderer-team-project-files.js|dom_identity|16bc1e0b528a|1",
       "file": "renderer/team/renderer-team-project-files.js",
       "kind": "dom_identity",
@@ -259162,6 +260906,14 @@
       "kind": "dom_identity",
       "via": "literal",
       "text": "[data-ftree-list=\"true\"]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/team/renderer-team-project-files.js|dom_identity|375591cf829a|1",
+      "file": "renderer/team/renderer-team-project-files.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": ".team-shell, .team-view",
       "disposition": "excluded:dom_identity"
     },
     {
@@ -259210,14 +260962,6 @@
       "kind": "dom_identity",
       "via": "literal",
       "text": ".team-ftree__row",
-      "disposition": "excluded:dom_identity"
-    },
-    {
-      "id": "renderer/team/renderer-team-project-files.js|dom_identity|94438d166648|1",
-      "file": "renderer/team/renderer-team-project-files.js",
-      "kind": "dom_identity",
-      "via": "literal",
-      "text": ".team-conv, .team-shell, .team-view",
       "disposition": "excluded:dom_identity"
     },
     {
@@ -268653,7 +270397,31 @@
       "disposition": "excluded:dom_identity"
     },
     {
+      "id": "renderer/team/renderer-team-server.js|dom_identity|1068bc703a50|1",
+      "file": "renderer/team/renderer-team-server.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": ".team-avatar-tray__preview .team-avatar:not([data-icon])",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/team/renderer-team-server.js|dom_identity|2aa3bffab34f|1",
+      "file": "renderer/team/renderer-team-server.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": ".team-avatar-btn .team-avatar:not([data-icon])",
+      "disposition": "excluded:dom_identity"
+    },
+    {
       "id": "renderer/team/renderer-team-server.js|dom_identity|35e21003f193|1",
+      "file": "renderer/team/renderer-team-server.js",
+      "kind": "dom_identity",
+      "via": "concat",
+      "text": "[data-",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/team/renderer-team-server.js|dom_identity|35e21003f193|2",
       "file": "renderer/team/renderer-team-server.js",
       "kind": "dom_identity",
       "via": "concat",
@@ -268666,6 +270434,46 @@
       "kind": "dom_identity",
       "via": "literal",
       "text": "[data-team-server=\"page\"]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/team/renderer-team-server.js|dom_identity|4c226893c6df|1",
+      "file": "renderer/team/renderer-team-server.js",
+      "kind": "dom_identity",
+      "via": "concat",
+      "text": "=\"profile-avatar-toggle\"]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/team/renderer-team-server.js|dom_identity|501f3cff38f3|1",
+      "file": "renderer/team/renderer-team-server.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "[data-icon=\"\"]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/team/renderer-team-server.js|dom_identity|52ae3652ec68|1",
+      "file": "renderer/team/renderer-team-server.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": ".team-avatar-tray__meta b",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/team/renderer-team-server.js|dom_identity|629c9b3cde49|1",
+      "file": "renderer/team/renderer-team-server.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "[data-team-avatar-tray]",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/team/renderer-team-server.js|dom_identity|629c9b3cde49|2",
+      "file": "renderer/team/renderer-team-server.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "[data-team-avatar-tray]",
       "disposition": "excluded:dom_identity"
     },
     {
@@ -269070,6 +270878,14 @@
     },
     {
       "id": "renderer/team/renderer-team-server.js|translation|905cb326c779|2",
+      "file": "renderer/team/renderer-team-server.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "You",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-server.js|translation|905cb326c779|3",
       "file": "renderer/team/renderer-team-server.js",
       "kind": "translation",
       "via": "literal",
@@ -270773,6 +272589,14 @@
       "disposition": "migrated"
     },
     {
+      "id": "renderer/team/renderer-team-tab-view.js|translation|56b3c80035c7|1",
+      "file": "renderer/team/renderer-team-tab-view.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Change icon",
+      "disposition": "migrated"
+    },
+    {
       "id": "renderer/team/renderer-team-tab-view.js|translation|576a9d2d2bb8|1",
       "file": "renderer/team/renderer-team-tab-view.js",
       "kind": "translation",
@@ -271026,6 +272850,14 @@
       "kind": "translation",
       "via": "literal",
       "text": "Waiting to be let in",
+      "disposition": "migrated"
+    },
+    {
+      "id": "renderer/team/renderer-team-tab-view.js|translation|bf52310fa648|1",
+      "file": "renderer/team/renderer-team-tab-view.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Connect to the team to change this.",
       "disposition": "migrated"
     },
     {
@@ -280261,6 +282093,14 @@
       "disposition": "excluded:wire"
     },
     {
+      "id": "services/llama-server-gguf-import.js|ipc_message|301ac236d0df|2",
+      "file": "services/llama-server-gguf-import.js",
+      "kind": "ipc_message",
+      "via": "literal",
+      "text": "not_a_file",
+      "disposition": "excluded:wire"
+    },
+    {
       "id": "services/llama-server-gguf-import.js|ipc_message|3141a03a7133|1",
       "file": "services/llama-server-gguf-import.js",
       "kind": "ipc_message",
@@ -280302,6 +282142,14 @@
     },
     {
       "id": "services/llama-server-gguf-import.js|ipc_message|5a013c495082|1",
+      "file": "services/llama-server-gguf-import.js",
+      "kind": "ipc_message",
+      "via": "literal",
+      "text": "missing",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "services/llama-server-gguf-import.js|ipc_message|5a013c495082|2",
       "file": "services/llama-server-gguf-import.js",
       "kind": "ipc_message",
       "via": "literal",
@@ -281293,11 +283141,51 @@
       "disposition": "excluded:wire"
     },
     {
+      "id": "services/main/hf-gguf-ipc-handlers.js|ipc_message|1d5ee313d50a|2",
+      "file": "services/main/hf-gguf-ipc-handlers.js",
+      "kind": "ipc_message",
+      "via": "literal",
+      "text": "unavailable",
+      "disposition": "excluded:wire"
+    },
+    {
       "id": "services/main/hf-gguf-ipc-handlers.js|ipc_message|24ce45ee7313|1",
       "file": "services/main/hf-gguf-ipc-handlers.js",
       "kind": "ipc_message",
       "via": "literal",
       "text": "library_full",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "services/main/hf-gguf-ipc-handlers.js|ipc_message|2c30b09b6f16|1",
+      "file": "services/main/hf-gguf-ipc-handlers.js",
+      "kind": "ipc_message",
+      "via": "literal",
+      "text": "folder_rejected",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "services/main/hf-gguf-ipc-handlers.js|ipc_message|2c30b09b6f16|2",
+      "file": "services/main/hf-gguf-ipc-handlers.js",
+      "kind": "ipc_message",
+      "via": "literal",
+      "text": "folder_rejected",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "services/main/hf-gguf-ipc-handlers.js|ipc_message|38a425859b6a|1",
+      "file": "services/main/hf-gguf-ipc-handlers.js",
+      "kind": "ipc_message",
+      "via": "literal",
+      "text": "invalid_destination",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "services/main/hf-gguf-ipc-handlers.js|ipc_message|38a425859b6a|2",
+      "file": "services/main/hf-gguf-ipc-handlers.js",
+      "kind": "ipc_message",
+      "via": "literal",
+      "text": "invalid_destination",
       "disposition": "excluded:wire"
     },
     {
@@ -281317,6 +283205,14 @@
       "disposition": "excluded:wire"
     },
     {
+      "id": "services/main/hf-gguf-ipc-handlers.js|translation|0202651abce9|1",
+      "file": "services/main/hf-gguf-ipc-handlers.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Choose where Jenny saves downloaded models",
+      "disposition": "migrated"
+    },
+    {
       "id": "services/main/image-engine-ipc-registration.js|ipc_message|8761d26fb8d6|1",
       "file": "services/main/image-engine-ipc-registration.js",
       "kind": "ipc_message",
@@ -281330,6 +283226,14 @@
       "kind": "ipc_message",
       "via": "literal",
       "text": "image_engine_unavailable",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "services/main/ipc-registration/app-shell-ipc.js|ipc_message|1d5ee313d50a|1",
+      "file": "services/main/ipc-registration/app-shell-ipc.js",
+      "kind": "ipc_message",
+      "via": "literal",
+      "text": "unavailable",
       "disposition": "excluded:wire"
     },
     {
@@ -283765,6 +285669,118 @@
       "disposition": "excluded:wire"
     },
     {
+      "id": "services/projects/general-scratch-service.js|ipc_message|08f7faaaf325|1",
+      "file": "services/projects/general-scratch-service.js",
+      "kind": "ipc_message",
+      "via": "literal",
+      "text": "scratch_busy",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "services/projects/general-scratch-service.js|ipc_message|5388c2bc8f56|1",
+      "file": "services/projects/general-scratch-service.js",
+      "kind": "ipc_message",
+      "via": "literal",
+      "text": "session_busy",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "services/projects/general-scratch-service.js|ipc_message|5388c2bc8f56|2",
+      "file": "services/projects/general-scratch-service.js",
+      "kind": "ipc_message",
+      "via": "literal",
+      "text": "session_busy",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "services/projects/general-scratch-service.js|ipc_message|5388c2bc8f56|3",
+      "file": "services/projects/general-scratch-service.js",
+      "kind": "ipc_message",
+      "via": "literal",
+      "text": "session_busy",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "services/projects/general-scratch-service.js|ipc_message|5463f99c0df4|1",
+      "file": "services/projects/general-scratch-service.js",
+      "kind": "ipc_message",
+      "via": "literal",
+      "text": "verification_failed",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "services/projects/general-scratch-service.js|ipc_message|5463f99c0df4|2",
+      "file": "services/projects/general-scratch-service.js",
+      "kind": "ipc_message",
+      "via": "literal",
+      "text": "verification_failed",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "services/projects/general-scratch-service.js|ipc_message|7fa54bb8b758|1",
+      "file": "services/projects/general-scratch-service.js",
+      "kind": "ipc_message",
+      "via": "literal",
+      "text": "destination_conflict",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "services/projects/general-scratch-service.js|ipc_message|7fa54bb8b758|2",
+      "file": "services/projects/general-scratch-service.js",
+      "kind": "ipc_message",
+      "via": "literal",
+      "text": "destination_conflict",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "services/projects/general-scratch-service.js|ipc_message|88ed0832a11b|1",
+      "file": "services/projects/general-scratch-service.js",
+      "kind": "ipc_message",
+      "via": "literal",
+      "text": "promotion_in_progress",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "services/projects/general-scratch-service.js|ipc_message|88ed0832a11b|2",
+      "file": "services/projects/general-scratch-service.js",
+      "kind": "ipc_message",
+      "via": "literal",
+      "text": "promotion_in_progress",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "services/projects/general-scratch-service.js|ipc_message|9ba1688a3cd5|1",
+      "file": "services/projects/general-scratch-service.js",
+      "kind": "ipc_message",
+      "via": "literal",
+      "text": "destination_not_empty",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "services/projects/general-scratch-service.js|ipc_message|ac5aed4ba181|1",
+      "file": "services/projects/general-scratch-service.js",
+      "kind": "ipc_message",
+      "via": "literal",
+      "text": "project_service_unavailable",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "services/projects/general-scratch-service.js|translation|367df0d759a0|1",
+      "file": "services/projects/general-scratch-service.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Scratch operation is already in progress.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "services/projects/general-scratch-service.js|translation|9e67fc0bdcbd|1",
+      "file": "services/projects/general-scratch-service.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Wait for the chat to finish before deleting scratch files.",
+      "disposition": "migrated"
+    },
+    {
       "id": "services/projects/project-application-service.js|ipc_message|140e7351379d|1",
       "file": "services/projects/project-application-service.js",
       "kind": "ipc_message",
@@ -285107,6 +287123,14 @@
       "via": "literal",
       "text": "The configured workspace root could not be verified.",
       "disposition": "migrated"
+    },
+    {
+      "id": "services/shell-config-defaults-adoption.js|ipc_message|ce12174f05fb|1",
+      "file": "services/shell-config-defaults-adoption.js",
+      "kind": "ipc_message",
+      "via": "literal",
+      "text": "write_failed",
+      "disposition": "excluded:wire"
     },
     {
       "id": "services/shell-config-local-engine-actions.js|ipc_message|cd0e2849b5f9|1",
@@ -289413,6 +291437,14 @@
       "disposition": "excluded:dom_identity"
     },
     {
+      "id": "shared/appearance-utils.js|dom_identity|da7a68734367|4",
+      "file": "shared/appearance-utils.js",
+      "kind": "dom_identity",
+      "via": "conditional",
+      "text": "off",
+      "disposition": "excluded:dom_identity"
+    },
+    {
       "id": "shared/appearance-utils.js|dom_identity|db3d405b1067|1",
       "file": "shared/appearance-utils.js",
       "kind": "dom_identity",
@@ -289430,6 +291462,14 @@
     },
     {
       "id": "shared/appearance-utils.js|dom_identity|db3d405b1067|3",
+      "file": "shared/appearance-utils.js",
+      "kind": "dom_identity",
+      "via": "conditional",
+      "text": "on",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "shared/appearance-utils.js|dom_identity|db3d405b1067|4",
       "file": "shared/appearance-utils.js",
       "kind": "dom_identity",
       "via": "conditional",
@@ -289490,6 +291530,14 @@
       "kind": "structural",
       "via": "literal",
       "text": "chalk",
+      "disposition": "excluded:wire"
+    },
+    {
+      "id": "shared/appearance-utils.js|structural|2bb59df5a089|1",
+      "file": "shared/appearance-utils.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "expressive",
       "disposition": "excluded:wire"
     },
     {
@@ -289725,6 +291773,14 @@
       "disposition": "excluded:wire"
     },
     {
+      "id": "shared/appearance-utils.js|structural|a74d251dce7c|1",
+      "file": "shared/appearance-utils.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "essentials",
+      "disposition": "excluded:wire"
+    },
+    {
       "id": "shared/appearance-utils.js|structural|beb8c14ca40e|1",
       "file": "shared/appearance-utils.js",
       "kind": "structural",
@@ -289805,6 +291861,14 @@
       "disposition": "excluded:wire"
     },
     {
+      "id": "shared/appearance-utils.js|structural|fab5f62863cd|1",
+      "file": "shared/appearance-utils.js",
+      "kind": "structural",
+      "via": "literal",
+      "text": "signature",
+      "disposition": "excluded:wire"
+    },
+    {
       "id": "shared/appearance-utils.js|translation|0287141c9eaf|1",
       "file": "shared/appearance-utils.js",
       "kind": "translation",
@@ -289818,6 +291882,14 @@
       "kind": "translation",
       "via": "literal",
       "text": "Utilitarian sans stack with stronger code/editor influence.",
+      "disposition": "migrated"
+    },
+    {
+      "id": "shared/appearance-utils.js|translation|06580f39a051|1",
+      "file": "shared/appearance-utils.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Essentials",
       "disposition": "migrated"
     },
     {
@@ -289874,6 +291946,14 @@
       "kind": "translation",
       "via": "literal",
       "text": "Chalk",
+      "disposition": "migrated"
+    },
+    {
+      "id": "shared/appearance-utils.js|translation|155edc970c2d|1",
+      "file": "shared/appearance-utils.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Expressive",
       "disposition": "migrated"
     },
     {
@@ -289970,6 +292050,14 @@
       "kind": "translation",
       "via": "literal",
       "text": "Standard",
+      "disposition": "migrated"
+    },
+    {
+      "id": "shared/appearance-utils.js|translation|2f32be1dc741|1",
+      "file": "shared/appearance-utils.js",
+      "kind": "translation",
+      "via": "literal",
+      "text": "Signature",
       "disposition": "migrated"
     },
     {
@@ -291245,30 +293333,6 @@
       "disposition": "migrated"
     },
     {
-      "id": "shared/engine-tuning-schema.js|translation|10850b937159|10",
-      "file": "shared/engine-tuning-schema.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "No limit",
-      "disposition": "migrated"
-    },
-    {
-      "id": "shared/engine-tuning-schema.js|translation|10850b937159|11",
-      "file": "shared/engine-tuning-schema.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "No limit",
-      "disposition": "migrated"
-    },
-    {
-      "id": "shared/engine-tuning-schema.js|translation|10850b937159|12",
-      "file": "shared/engine-tuning-schema.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "No limit",
-      "disposition": "migrated"
-    },
-    {
       "id": "shared/engine-tuning-schema.js|translation|10850b937159|2",
       "file": "shared/engine-tuning-schema.js",
       "kind": "translation",
@@ -291302,30 +293366,6 @@
     },
     {
       "id": "shared/engine-tuning-schema.js|translation|10850b937159|6",
-      "file": "shared/engine-tuning-schema.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "No limit",
-      "disposition": "migrated"
-    },
-    {
-      "id": "shared/engine-tuning-schema.js|translation|10850b937159|7",
-      "file": "shared/engine-tuning-schema.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "No limit",
-      "disposition": "migrated"
-    },
-    {
-      "id": "shared/engine-tuning-schema.js|translation|10850b937159|8",
-      "file": "shared/engine-tuning-schema.js",
-      "kind": "translation",
-      "via": "literal",
-      "text": "No limit",
-      "disposition": "migrated"
-    },
-    {
-      "id": "shared/engine-tuning-schema.js|translation|10850b937159|9",
       "file": "shared/engine-tuning-schema.js",
       "kind": "translation",
       "via": "literal",

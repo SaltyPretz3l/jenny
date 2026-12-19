@@ -156,7 +156,7 @@ const WORKSPACE_IDE_EDITOR_PREF_SPECS = Object.freeze([
   { key: 'mouseWheelZoom', kind: 'bool', def: true },
   { key: 'inlineBlame', kind: 'bool', def: true },
   // D1: 25,000 lines (about 1.5 MB per 1,000 lines per terminal); a larger stored value clamps on load.
-  { key: 'terminalScrollback', kind: 'int', def: 1000, min: 500, max: 25000 },
+  { key: 'terminalScrollback', kind: 'int', def: 5000, min: 500, max: 25000 },
   {
     key: 'terminalDefaultProfile', kind: 'text', def: '',
     clean: (value) => (typeof value === 'string' && WORKSPACE_IDE_TERMINAL_PROFILE_ID_RE.test(value) ? value : ''),

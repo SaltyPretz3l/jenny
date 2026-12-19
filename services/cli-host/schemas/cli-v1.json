@@ -1041,7 +1041,7 @@
       "enum": [
         "tool_cap",
         "max_iterations",
-        "diminishing_returns",
+        "uncertain_progress", "diminishing_returns",
         "context_budget"
       ],
       "description": "Resumable stop reported by the turn."
@@ -1808,7 +1808,7 @@
               "enum": [
                 "tool_cap",
                 "max_iterations",
-                "diminishing_returns",
+                "uncertain_progress", "diminishing_returns",
                 "context_budget",
                 "runtime_budget",
                 "timeout",

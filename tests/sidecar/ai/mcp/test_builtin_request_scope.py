@@ -407,3 +407,27 @@ def test_a_spill_made_during_a_tool_call_carries_the_envelopes_tag(tmp_path: Pat
     assert "error" not in response
     assert names and names[0].startswith("run-s0123456789ab-")
     assert "-s0123456789ab-" not in spill_name("run")
+
+
+def test_general_scratch_is_lazy_and_only_bound_for_file_tools(tmp_path: Path) -> None:
+    args = _null_root_envelope()
+    root = tmp_path / "general-scratch" / "chat"
+    ctx = args["_jenny_execution_context"]
+    assert isinstance(ctx, dict)
+    ctx["general_scratch_root"] = str(root)
+    assert _bound(args, {}).workspace.root is None
+    assert not root.exists()
+    root.mkdir(parents=True)
+    scope = builtin_request_scope(args, legacy_workspace=WorkspaceGuard(None), host_config={}, scratch_file_tool=True)
+    assert scope and scope.workspace.root == root
+    (root / "note.txt").write_text("scratch only", encoding="utf-8")
+    response = builtin_server._handle_tools_call(
+        "read-scratch", builtin_server._default_tools(), WorkspaceGuard(None),
+        {"name": "read_file", "arguments": {
+            **args, "path": "note.txt", "_jenny_operation_id": "read-scratch",
+        }}, {"host_mode": "desktop"},
+    )
+    assert "scratch only" in response["result"]["content"][0]["text"]
+    assert _bound(args, {}).workspace.root is None
+    with pytest.raises(ToolExecutionFailure, match="malformed"):
+        _bound(args, {"host_mode": "server"})

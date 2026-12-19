@@ -344,20 +344,88 @@ def test_jb112_jb116_jb122_ag_git_grep_diff_posix_escapes_build_dir_and_exact_cr
     )
     from sidecar.ai.tools.builtins.shell_security import CommandVerdict, classify_command
 
-    # JB-112: ag --hidden / -u, diff -rN, git grep --no-index, bash $'...' and brace expansion.
+    # JB-112 / JB-136: ag --hidden / rg --hidden scan build/ when not gitignored.
     (root / "build").mkdir(exist_ok=True)
     (root / "build" / ".env").write_text("SECRET=build-env\n", encoding="utf-8")
     (root / "docs").mkdir(exist_ok=True)
-    assert find_sensitive_argument("ag --hidden KEY", root=str(root), windows=False) is None
+    assert find_sensitive_argument("ag --hidden KEY", root=str(root), windows=False) is not None
+    assert find_sensitive_argument("rg --hidden KEY", root=str(root), windows=False) is not None
     assert find_sensitive_argument("ag -u KEY", root=str(root), windows=False) is not None
     assert find_sensitive_argument("grep -r KEY .", root=str(root), windows=False) is not None
     assert find_sensitive_argument("rg -uu KEY .", root=str(root), windows=False) is not None
     assert find_sensitive_argument("diff -rN docs .", root=str(root), windows=False) is not None
     assert find_sensitive_argument("cat $'.env'", root=str(root), windows=False) is not None
+    assert find_sensitive_argument('cat $".env"', root=str(root), windows=False) is not None
     assert find_sensitive_argument("cat .e{n,}v", root=str(root), windows=False) is not None
     assert classify_command("git grep --no-index KEY").verdict is CommandVerdict.NEEDS_APPROVAL
+    assert classify_command("git grep --no-inde KEY").verdict is CommandVerdict.NEEDS_APPROVAL
+    assert classify_command("git grep --untrac KEY").verdict is CommandVerdict.NEEDS_APPROVAL
+    assert classify_command("git diff --no-index a b").verdict is CommandVerdict.NEEDS_APPROVAL
+    assert classify_command("git diff --no-inde a b").verdict is CommandVerdict.NEEDS_APPROVAL
 
-    # JB-122: exact credential filenames escalate while ordinary secret/credentials docs stay allowed.
-    for cmd in ("cat config/secrets.yml", "cat credentials.json", "cat client_secret.json"):
+    # JB-132: raw git blob/patch dumps escalate in shell.
+    for cmd in ("git show abc1234", "git show HEAD", "git cat-file -p abc1234", "git log -p"):
+        assert classify_command(cmd).verdict is CommandVerdict.NEEDS_APPROVAL, cmd
+
+    # JB-122 / JB-143: exact credential filenames escalate while ordinary docs stay allowed.
+    for cmd in (
+        "cat config/secrets.yml",
+        "cat credentials.json",
+        "cat client_secret.json",
+        "cat secrets.json",
+        "cat credentials.yml",
+        "cat service-account.json",
+    ):
         verdict = escalate_out_of_root(classify_command(cmd), root=str(root), cwd=None, powershell=False)
         assert verdict.verdict is CommandVerdict.NEEDS_APPROVAL, cmd
+
+    # JB-145: benign numeric brace ranges > 64 do not false-positive as sensitive.
+    assert find_sensitive_argument("echo {1..100}", root=str(root), windows=False) is None
+    assert find_sensitive_argument("for i in {1..100}", root=str(root), windows=False) is None
+    assert find_sensitive_argument("cat .env.{1..100}", root=str(root), windows=False) is not None
+
+    assert find_sensitive_argument("cat id_ed{25500..25600}", root=str(root), windows=False) is not None
+    for folder in (".ssh", ".aws", ".gnupg"):
+        assert find_sensitive_argument(f"cat {folder}/cacert.pem", root=str(root), windows=False) is not None
+    # Directory rules may only prune at the scope where they are proven.
+    (root / ".git").mkdir(exist_ok=True)
+    (root / ".gitignore").write_text("build/\n", encoding="utf-8")
+    assert find_sensitive_argument("ag --hidden KEY", root=str(root), windows=False) is None
+    assert find_sensitive_argument("rg --hidden KEY", root=str(root), windows=False) is None
+    assert find_sensitive_argument("ag -u KEY", root=str(root), windows=False) is not None
+    (root / "build" / ".env").unlink()
+    venv_cert = root / ".venv" / "lib" / "certifi"
+    venv_cert.mkdir(parents=True, exist_ok=True)
+    # JB-168: a cacert.pem holding a private key or arbitrary text still escalates.
+    (venv_cert / "cacert.pem").write_text("PRIVATE KEY", encoding="utf-8")
+    assert find_sensitive_argument("grep -r foo .", root=str(root), windows=False) is not None
+    # JB-191: a verified public-cert-only certifi cacert.pem does not false-positive grep -r.
+    (venv_cert / "cacert.pem").write_text(
+        "# Issuer: CN=Example Root CA\n"
+        "-----BEGIN CERTIFICATE-----\n"
+        "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA\n"
+        "-----END CERTIFICATE-----\n",
+        encoding="utf-8",
+    )
+    assert find_sensitive_argument("grep -r foo .", root=str(root), windows=False) is None
+    # JB-191 + directory safety: git show HEAD -- dir.d escalates when dir.d is a real directory
+    # (including quoted "--"), and a pre-subcommand "--" never crashes.
+    (root / "dir.d").mkdir(exist_ok=True)
+    assert find_sensitive_argument("git show HEAD -- dir.d", root=str(root), windows=False) is not None
+    assert find_sensitive_argument('git show HEAD "--" dir.d', root=str(root), windows=False) is not None
+    assert find_sensitive_argument("git -C -- show HEAD", root=str(root), windows=False) is None
+
+
+@pytest.mark.parametrize(("command", "ignore", "rule", "folder"), [
+    ("rg --hidden KEY", ".gitignore", "/dist/", "nested/dist"),
+    ("rg --hidden KEY", ".gitignore", "dist/\n!dist/", "dist"),
+    ("ag --hidden KEY", ".rgignore", "dist/", "dist"),
+])
+def test_search_ignore_rules_cannot_hide_credentials(root: Path, command: str, ignore: str, rule: str, folder: str) -> None:
+    from sidecar.ai.tools.builtins.shell_path_scope import find_sensitive_argument
+
+    (root / ".git").mkdir(exist_ok=True)
+    (root / ignore).write_text(rule)
+    (root / folder).mkdir(parents=True, exist_ok=True)
+    (root / folder / ".env").write_text("KEY")
+    assert find_sensitive_argument(command, root=str(root), windows=False) is not None

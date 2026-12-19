@@ -122,6 +122,7 @@
       }
       var pull = activePull();
       if (pull) return pull.status === 'running' ? 'downloading' : 'dlfailed';
+      if (catalog.failed && catalog.failed()) return 'checkfailed';
       if (!catalog.loaded()) return 'checking';
       return installedCards().length ? 'ready' : 'nomodel';
     }
@@ -175,7 +176,7 @@
     function installedLines() {
       return installedCards().map(function (card) {
         var meta = [formatUtils.formatHumanSize(card.sizeBytes), fitText(card)];
-        if (card.recommended === true) meta.push(jt('setup.firstRun.ollama.recommended', 'recommended'));
+        if (card._firstRunRecommended === true || card.recommended === true) meta.push(jt('setup.firstRun.ollama.recommended', 'recommended'));
         return modelLine('firstRunModel', card.tag, meta.filter(Boolean).join(' · '), card.tag === picked.model);
       }).join('');
     }
@@ -311,7 +312,8 @@
             + recheck(jt('setup.firstRun.ollama.installedCheckAgain', 'I installed it, check again')));
       } else if (s === 'stopped') {
         body = note(jt('setup.firstRun.ollama.stoppedText', 'Ollama is installed but not running. Start Ollama, then check again.'))
-          + actions(recheck(jt('setup.firstRun.ollama.checkAgain', 'Check again'), true));
+          + actions(button('startOllama', jt('setup.firstRun.ollama.startOllama', 'Start Ollama'), { variant: 'primary' })
+            + recheck(jt('setup.firstRun.ollama.checkAgain', 'Check again')));
       } else if (s === 'unverified') {
         body = note(jt('setup.ollamaGate.versionUnverified', 'Jenny could not verify the running Ollama version. Restart or upgrade Ollama, then re-check.'))
           + actions(recheck(jt('setup.firstRun.ollama.checkAgain', 'Check again'), true));
@@ -396,6 +398,7 @@
         badgeHtml: badgeFor(s),
         detailHtml: detailFor(s),
         ready: ready,
+        topScore: ready && typeof catalog.topScore === 'function' ? catalog.topScore() : 0,
         startTarget: ready ? picked.model : '',
         reason: ready ? '' : reasonFor(s),
         unavailableReason: '',
@@ -414,6 +417,7 @@
       quitTrayApp: function () { return model.remediateTray('quitTrayApp'); },
       disableTrayStartup: function () { return model.remediateTray('disableStartupShortcut'); },
       restartManagedEngine: function () { return model.remediateTray('restartEngine'); },
+      startOllama: function () { return model.remediateTray('restartEngine'); },
       stopUserDaemon: function () { return model.stopUserDaemon(); },
       copyDaemonCommand: function (target) {
         var shell = windowRef && windowRef.jennyShell;
@@ -448,6 +452,9 @@
       var key = target.name === 'firstRunModel' ? 'model' : target.name === 'firstRunDownload' ? 'download' : '';
       if (!key) return false;
       var value = String(target.value || '');
+      if (!value) return false;
+      if (key === 'model') picked.userSelectedModel = true;
+      if (key === 'download') picked.userSelectedDownload = true;
       if (picked[key] === value) return true; // input and change both fire for one click
       picked[key] = value;
       notify();

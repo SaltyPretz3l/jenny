@@ -308,13 +308,22 @@ _MAC_SIGNING_VARS = (
 _MAC_SIGNING_GATE, _MAC_SIGNING_OFF_GATE = "vars.JENNY_ENABLE_MACOS_SIGNING == 'true'", "vars.JENNY_ENABLE_MACOS_SIGNING != 'true'"
 
 
+def _branch_gates_mac_secret(branch: str) -> bool:
+    if "secrets." not in branch:
+        return True
+    conjuncts = branch.split("&&") if "&&" in branch else []
+    secret_idx = next((i for i, part in enumerate(conjuncts) if "secrets." in part), -1)
+    # Require an un-negated gate before `secrets.*` (JB-153).
+    return secret_idx > 0 and any(_MAC_SIGNING_GATE in p and "!" not in p for p in conjuncts[:secret_idx])
+
+
 def _check_mac_signing_env(env: object, scope: str) -> list[str]:
     if not isinstance(env, dict):
         return []
     return [
         f"release.yml {scope} exposes {v} without gating on {_MAC_SIGNING_GATE}"
         for v in _MAC_SIGNING_VARS
-        if "secrets." in str(env.get(v) or "") and not all("secrets." not in b or (_MAC_SIGNING_GATE in b and "&&" in b) for b in str(env.get(v)).split("||"))
+        if "secrets." in str(env.get(v) or "") and not all(_branch_gates_mac_secret(b) for b in str(env.get(v)).split("||"))
     ]
 
 
@@ -336,14 +345,11 @@ def _check_release_step(step, job, name, producers, gates) -> list[str]:
     violations = _check_release_step_pins_and_secrets(step, job, name)
     run, guard = str(step.get("run") or ""), f"{job.get('if', '')} {step.get('if', '')}"
     uses, options = step.get("uses", ""), step.get("with", {})
-    if (uses.startswith("actions/checkout@")
-            and options.get("persist-credentials") is not False):
+    if uses.startswith("actions/checkout@") and options.get("persist-credentials") is not False:
         violations.append("release checkout must not persist credentials")
     if uses.startswith("actions/download-artifact@"):
         expected = {"name": "verified-${{ matrix.release_platform }}", "path": "dist"}
-        gates["download"] = (
-            options == expected and not step.get("if") and not step.get("continue-on-error")
-        )
+        gates["download"] = options == expected and not step.get("if") and not step.get("continue-on-error")
     handoff = _release_handoff(step, job)
     upload = "release_assets.py upload" in run
     if handoff or upload or "release_assets.py prepare" in run:
@@ -570,11 +576,7 @@ def validate_release_version_policy(
 
 def build_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--strict",
-        action="store_true",
-        help="Also enforce contract-version policy (release-time gate).",
-    )
+    parser.add_argument("--strict", action="store_true", help="Also enforce contract-version policy (release-time gate).")
     return parser
 
 
@@ -590,8 +592,7 @@ def main(argv: list[str] | None = None) -> int:
         for violation in violations:
             print(f"  - {violation}")
         return 1
-    label = "release version policy (strict)" if args.strict else "release version policy"
-    print(f"PASS: {label}")
+    print(f"PASS: {'release version policy (strict)' if args.strict else 'release version policy'}")
     return 0
 
 

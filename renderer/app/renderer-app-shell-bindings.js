@@ -776,6 +776,19 @@
           refreshComposerToolToggles().catch(() => {});
         }));
       }
+      if (windowRef.jennyShell?.llamaServer?.onHfGgufDownloadProgress) {
+        callbacks.registerCleanup(windowRef.jennyShell.llamaServer.onHfGgufDownloadProgress((snapshot) => {
+          const prev = state.hfDownload;
+          const startedAt = snapshot?.state === 'running'
+            ? (prev?.state === 'running' && prev?.versionId === snapshot?.versionId ? prev.startedAt : Date.now())
+            : 0;
+          state.hfDownload = snapshot && typeof snapshot === 'object' ? { ...snapshot, startedAt } : null;
+          if (snapshot?.state === 'done' && typeof callbacks.refreshSnapshots === 'function') {
+            callbacks.refreshSnapshots().catch(() => {});
+          }
+          renderAll();
+        }));
+      }
     } catch (error) {
       appendClientLog('ERROR', 'renderer.bootstrap_failed', {
         message: error?.message || String(error),

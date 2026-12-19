@@ -18,7 +18,6 @@ const {
   DEMO_SCENES,
   STEP_TYPES,
   RECORDING,
-  PRESENTATION_DEFAULTS,
   outputFileName,
   assertScenesValid,
 } = require('./demo-scenes');
@@ -176,6 +175,7 @@ async function runScene(scene, {
         JENNY_AGENT_DEV: '1',
         JENNY_USER_DATA_DIR: profile,
         JENNY_WINDOW_REVEAL_INACTIVE: '1',
+        JENNY_ENABLE_SANDBOX_DEFAULT_ON: '0',
         ELECTRON_ENABLE_LOGGING: '1',
         JENNY_REPLAY_DELAY_MS: String(scene.replayDelayMs),
         ...(replayScriptPath ? { JENNY_REPLAY_SCRIPT: replayScriptPath } : {}),
@@ -261,25 +261,16 @@ async function runScene(scene, {
           // cursor and the hidden replay-only chrome never pop mid-clip.
           await page.addStyleTag({ content: DEMO_STYLE_CSS });
           await page.evaluate(OVERLAY_INSTALL_SCRIPT);
-          const pinned = await page.evaluate(({ crossfade, cleanMode, telemetry, modelLabel, x, y }) => {
+          await page.evaluate(({ crossfade, cleanMode, x, y }) => {
             window.__demoPresentation.setCleanMode(cleanMode);
             window.__demoPresentation.setCrossfade(crossfade);
             window.__demoPresentation.show(x, y);
-            return {
-              telemetry: window.__demoPresentation.pinMetrics(telemetry),
-              modelLabel: window.__demoPresentation.pinModelLabel(modelLabel),
-            };
           }, {
             crossfade: scene.presentation.crossfade,
             cleanMode: clean === true,
-            telemetry: PRESENTATION_DEFAULTS.telemetry,
-            modelLabel: PRESENTATION_DEFAULTS.modelLabel,
             x: Math.round(width * 0.9),
             y: Math.round(height * 0.55),
           });
-          if (pinned.telemetry !== true || pinned.modelLabel !== true) {
-            throw new Error(`scene ${scene.id}: presentation pins did not attach (${JSON.stringify(pinned)})`);
-          }
           await page.mouse.move(Math.round(width * 0.9), Math.round(height * 0.55));
           await page.waitForTimeout(350);
           if (phoneSession) {
@@ -363,14 +354,12 @@ async function runScene(scene, {
           const previousSessionId = step.selector === '#newChatButton'
             ? await page.evaluate(() => window.__jennyAgent.getStateSnapshot().currentSessionId)
             : '';
-          await page.click(step.selector);
           if (step.selector === '#newChatButton') {
-            await assignFreshChatProject(page, {
-              previousSessionId,
-              projectId,
-              timeoutMs: Math.min(readyTimeoutMs, FRESH_CHAT_ASSIGN_TIMEOUT_MS),
-            });
-          }
+            const visibleNewChat = page.locator('[data-wb-action="view:new-chat"]:visible, #newChatButton:visible').first();
+            if (await visibleNewChat.count() > 0) await visibleNewChat.click();
+            else await page.evaluate(() => document.getElementById('newChatButton')?.click());
+            await assignFreshChatProject(page, { previousSessionId, projectId, timeoutMs: Math.min(readyTimeoutMs, FRESH_CHAT_ASSIGN_TIMEOUT_MS) });
+          } else await page.click(step.selector);
           break;
         }
         case 'click': {

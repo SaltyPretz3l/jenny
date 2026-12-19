@@ -179,6 +179,31 @@ function collectImageAssetPaths(entries) {
       : [entry.assetPath]);
 }
 
+function formatBudgetedAttachmentBlocks(budgeted) {
+  const acceptedText = (Array.isArray(budgeted?.accepted) ? budgeted.accepted : [])
+    .filter((entry) => isTextAttachment(entry));
+  const skippedText = (Array.isArray(budgeted?.skipped) ? budgeted.skipped : [])
+    .filter((entry) => isTextAttachment(entry) && Number(entry?.totalChars || 0) > 0);
+  if (!acceptedText.length && !skippedText.length) {
+    return '';
+  }
+  const blocks = acceptedText.map((entry) => {
+    const promptName = String(entry.promptName || entry.displayName || 'attachment.txt').trim();
+    const range = entry.deliveredRange;
+    const isPartial = entry.hasRemaining === true || (range && range.startChar > 0);
+    const rangeLine = isPartial && range
+      ? `[Delivered chars ${range.startChar}..${range.endChar} of ${entry.totalChars}; ${entry.omittedChars} chars omitted]\n`
+      : '';
+    return `--- file: ${promptName} ---\n${rangeLine}${String(entry.text || '').trim()}\n--- end file ---`;
+  });
+  for (const entry of skippedText) {
+    const promptName = String(entry.promptName || entry.displayName || 'attachment.txt').trim();
+    const reason = String(entry.skippedReason || 'Attachment omitted due to context budget.').trim();
+    blocks.push(`--- file: ${promptName} ---\n[Omitted: 0 of ${entry.totalChars} chars delivered — ${reason}]\n--- end file ---`);
+  }
+  return blocks.join('\n\n');
+}
+
 module.exports = {
   normalizeSourceKind,
   normalizeDurationMs,
@@ -193,4 +218,5 @@ module.exports = {
   hasAssetAttachment,
   collectAssetPaths,
   collectImageAssetPaths,
+  formatBudgetedAttachmentBlocks,
 };

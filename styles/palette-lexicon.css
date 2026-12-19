@@ -28,13 +28,18 @@
   --accent-strong: #d9a062;
   --accent-cyan: #a6b8cf;
   --accent-amber: #e0b072;
+  --state-info: #a6b8cf;
+  --state-warning: #e0b072;
+  --state-success: #a8c48e;
+  --state-danger: #ec9384;
+  --state-pending: #d9a062;
   --holo-periwinkle: #c1c8d8;
   --holo-lavender: #d8bca5;
 
   /* ── Syntax tokens — library inks: brass keywords, sage strings, slate types, plum constants ── */
   --syntax-keyword: #d9a062;
   --syntax-string: #b3c28c;
-  --syntax-comment: #877b6e;
+  --syntax-comment: #928679;
   --syntax-number: #df8f7c;
   --syntax-function: #e8d39a;
   --syntax-type: #a6b8cf;
@@ -222,7 +227,7 @@
   --widget-attachment-bg: rgba(24, 19, 26, 0.88);
   --widget-attachment-border: rgba(200, 143, 82, 0.18);
   --widget-attachment-color: #e6ddd0;
-  --widget-attachment-meta-color: #7f7468;
+  --widget-attachment-meta-color: #a39789;
   --widget-attachment-remove-color: #b7aa98;
   --widget-attachment-clear-color: #7f7468;
 
@@ -230,10 +235,10 @@
   --widget-stop-bg: rgba(214, 104, 88, 0.16);
   --widget-stop-color: #ea9d90;
 
-  /* ── Composer holo draw ── */
-  --composer-holo-opacity-active: 0.62;
-  --composer-holo-opacity-streaming: 0.54;
-  --composer-holo-draw-glow-alpha-scale: 1.65;
+  /* ── Composer holo draw — restrained on editorial Lexicon (row 260 D4 A) ── */
+  --composer-holo-opacity-active: 0.56;
+  --composer-holo-opacity-streaming: 0.48;
+  --composer-holo-draw-glow-alpha-scale: 1.45;
 
   /* ── Settings shell — brass badge, slate live accent ── */
   --widget-settings-badge-bg: rgba(200, 143, 82, 0.18);

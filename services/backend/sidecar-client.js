@@ -910,8 +910,8 @@ class SidecarClient extends EventEmitter {
   // captured stderr). Feeds the sidecar's stream-inactivity watchdog so a
   // silently-busy engine (Ollama buffering a huge tool call) is not killed as
   // hung. Throttled by the caller; routed by the sidecar multiplexer.
-  notifyEngineActivity() {
-    notifyEngineActivity(this);
+  notifyEngineActivity(options) {
+    notifyEngineActivity(this, options);
   }
 
   notifySessionMailArrived(params = {}) {

@@ -239,7 +239,8 @@ function llamaServerCatalogKey(service) {
     return `${key}:${entry?.engine || ''}:${entry?.tag || ''}:${entry?.modelPath || ''}`;
   }).join(',');
   const roots = Array.isArray(managed?.libraryRoots) ? managed.libraryRoots.join(',') : '';
-  return `ls:${managed?.enabled === true ? 1 : 0}|${saved}|${roots}`;
+  const downloadDir = String(service.configService?.getState?.()?.storage?.modelsDownloadDir || '').trim();
+  return `ls:${managed?.enabled === true ? 1 : 0}|${saved}|${roots}|${downloadDir}`;
 }
 
 function modelsStorageRoot(service) {
@@ -276,9 +277,11 @@ function stemTag(fileName) {
 
 function scanModelRoots(service, { fsImpl = fs, platform = process.platform } = {}) {
   const storageRoot = modelsStorageRoot(service);
+  const downloadDir = String(service?.configService?.getState?.()?.storage?.modelsDownloadDir || '').trim();
   const repoRoot = String(service?.options?.repoRoot || '').trim();
   const managed = service?.configService?.getLocalEngines?.()?.openaiCompatible?.managed || null;
   const builtInRoots = [
+    downloadDir && isLocalAbsolutePath(downloadDir, { platform }) ? downloadDir : '',
     storageRoot && path.join(storageRoot, 'models'),
     repoRoot && path.join(repoRoot, '.jenny', 'models'),
   ].filter(Boolean);

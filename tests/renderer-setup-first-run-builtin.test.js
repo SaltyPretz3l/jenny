@@ -160,6 +160,7 @@ test('first view: one recommended download that fits, with the file button besid
   assert.deepEqual(buttons(harness).map((entry) => [entry.action, entry.label, entry.primary, entry.disabled]), [
     ['builtin.download', 'Download Qwen3 8B', true, false],
     ['builtin.chooseFile', 'Use a file I already have…', false, false],
+    ['builtin.scanExternal', 'Scan LM Studio & Hugging Face', false, false],
   ]);
 });
 
@@ -192,6 +193,7 @@ test('an offer that fails offers only the file button, with no recommendation se
     assert.doesNotMatch(textOf(harness), /Recommended|graphics card/);
     assert.deepEqual(buttons(harness).map((entry) => [entry.action, entry.label, entry.primary]), [
       ['builtin.chooseFile', 'Use a file I already have…', true],
+      ['builtin.scanExternal', 'Scan LM Studio & Hugging Face', false],
     ]);
     assert.equal(harness.route.view().reason, 'Choose a model file to start.');
   }
@@ -519,4 +521,31 @@ test('an offer read before the engine was ready is read again once, when it is',
   h.route.refresh();
   await settle();
   assert.equal(h.called('getBuiltinOffer').length, 2, 'only once');
+});
+
+
+test('refusal reasons surface exact space needed/free and duplicate/integrity messages', () => {
+  const helpers = require('../renderer/features/setup-scenes/first-run-route-builtin-helpers');
+  const fmt = (b) => (b ? `${Math.round(b / (1024 * 1024 * 1024))} GB` : '');
+  const noSpace = helpers.refusalMessage({ reason: 'no_space', needBytes: 10 * GB, freeBytes: 4 * GB }, 'Gemma 4', fmt);
+  assert.match(noSpace, /10 GB/);
+  assert.match(noSpace, /4 GB/);
+  const dup = helpers.refusalMessage({ reason: 'exists' }, 'Gemma 4', fmt);
+  assert.match(dup, /already in your library/i);
+  const integrity = helpers.refusalMessage({ reason: 'hash_mismatch' }, 'Gemma 4', fmt);
+  assert.match(integrity, /verification/i);
+});
+
+test('first-run model ranking prefers strongest fitting chat model and excludes embeddings', () => {
+  const ranking = require('../renderer/features/setup-scenes/first-run-model-ranking');
+  const ranked = ranking.rankInstalledModels([
+    { tag: 'nomic-embed-text:latest', sizeBytes: 1 * GB },
+    { tag: 'gemma4-e4b-it:latest', sizeBytes: 6 * GB, fitState: 'fits' },
+    { tag: 'qwen4-35b-a3b:q4', sizeBytes: 20 * GB, fitState: 'fits' },
+    { tag: 'huge-70b:q4', sizeBytes: 45 * GB, fitState: 'over' },
+  ], 32 * 1024);
+  assert.equal(ranked[0].tag, 'qwen4-35b-a3b:q4');
+  assert.equal(ranked[0]._firstRunRecommended, true);
+  const embed = ranked.find((r) => r.tag === 'nomic-embed-text:latest');
+  assert.equal(embed._chatUsable, false);
 });

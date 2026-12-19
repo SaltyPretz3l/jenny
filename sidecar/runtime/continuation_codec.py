@@ -192,10 +192,10 @@ def normalize_mutation_ref(value: Any) -> dict[str, Any]:
 
 
 def _variant(value: Any) -> tuple[dict, bool, bool, bool, bool, bool]:
-    dependency = isinstance(value, Mapping) and value.get("kind") == SESSION_RUNTIME_DEPENDENCY_KIND
-    decision_kind = (
-        isinstance(value, Mapping) and value.get("kind") == SESSION_RUNTIME_DECISION_KIND
-    )
+    if not isinstance(value, Mapping):
+        _fail("invalid_continuation")
+    dependency = value.get("kind") == SESSION_RUNTIME_DEPENDENCY_KIND
+    decision_kind = value.get("kind") == SESSION_RUNTIME_DECISION_KIND
     decision_version = decision_kind and value.get("schema_version") in (
         _DECISION_VERSION,
         4,

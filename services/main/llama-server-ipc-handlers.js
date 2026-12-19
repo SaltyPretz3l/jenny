@@ -38,6 +38,7 @@ const SHARD_PART = /^(.+)-\d{5}-of-(\d{5})\.gguf$/i;
 function registerLlamaServerIpcHandlers(ipcMainLike, {
   getManager, getBackendService = () => null, // the lifecycle coordinator's owner, when wired
   userDataPath = '',
+  getModelsRoot = null,
   repoRoot = process.cwd(),
   getMainWindow = () => null,
   dialogImpl,
@@ -66,7 +67,7 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
   }
   const logEvent = typeof log === 'function' ? log : () => {};
   const ggufImport = createGgufImportService({
-    fsImpl, platform, userDataPath, repoRoot, getLibraryRoots, resolveBundledRuntime, log: logEvent,
+    fsImpl, platform, userDataPath, getModelsRoot, repoRoot, getLibraryRoots, resolveBundledRuntime, log: logEvent,
     chooseRuntimeForArchitecture: (architecture) => getManager()?.runtimeChooser?.chooseForArchitecture?.(architecture) || null,
     runtimeDownloadOffer, bundledReads: (architecture) => getManager()?.runtimeChooser?.bundledReads?.(architecture) || 'yes',
   });
@@ -270,10 +271,11 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
   const archCache = createArchitectureCache({ fsImpl });
   const runLocalGgufScan = async () => {
     await getManager()?.firstLoad?.prepare?.();
-    const builtInRoots = [
+    const builtInRoots = Array.from(new Set([
+      getModelsRoot?.(),
       userDataPath && path.join(userDataPath, 'models'),
       path.join(repoRoot, '.jenny', 'models'),
-    ].filter(Boolean);
+    ].filter(Boolean).map((dir) => path.resolve(dir))));
     const entries = [];
     const entryKeys = new Set();
     // Dedupe is per (directory, key): one directory may legitimately list
@@ -589,7 +591,7 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
   }, authorization || {});
   return Object.assign(channels.concat(registerIpcInvokeHandlers(ipcMainLike, {
     'llamaServer.chooseRuntime': chooseRuntime,
-  }, typeof authorization?.authorize === 'function' ? authorization : { authorize: () => false })), { listLocalDiffusionGgufs, listLocalGgufs });
+  }, typeof authorization?.authorize === 'function' ? authorization : { authorize: () => false })), { listLocalDiffusionGgufs, listLocalGgufs, recordModelPick: (p) => ggufImport.recordModelPick(p), recordScannedPick: (p) => ggufImport.recordScannedPick(p) });
 }
 
 module.exports = {

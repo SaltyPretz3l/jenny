@@ -25,9 +25,12 @@
   var badgeBuilder = inventory('inventoryBadge', '../../inventory/badge');
   var spinnerBuilder = inventory('inventorySpinner', '../../inventory/spinner');
   var progressBuilder = inventory('inventoryProgressBar', '../../inventory/progress-bar');
+  var radioGroup = inventory('inventoryRadioGroup', '../../inventory/radio-group');
   var formatUtils = inventory('rendererModelLibraryFormatUtils', '../../shell/renderer-model-library-format-utils');
   var sources = inventory('modelLibrarySources', '../../shell/model-library/model-library-sources');
   var mergeUtils = inventory('modelLibraryMerge', '../../shell/model-library/model-library-merge');
+  var ranking = inventory('rendererFirstRunModelRanking', './first-run-model-ranking');
+  var builtinHelpers = inventory('rendererFirstRunRouteBuiltinHelpers', './first-run-route-builtin-helpers');
 
   var POLL_MS = 1000;
   var NAME = /^[A-Za-z0-9._-]{1,96}$/;
@@ -89,7 +92,12 @@
     var offerState = 'loading'; // loading | ok | failed | unavailable
     var pick = null;
     var listLoaded = false;
-    var existing = null; // { tag, bytes }: a llama-server model Jenny already has
+    var existingList = []; // ranked llama-server models Jenny already has
+    var existing = null; // selected entry from existingList
+    var userSelectedExisting = false;
+    var destInfo = null; // { destination, freeBytes, tight, suggestedDrive }
+    var lastRefusal = null; // { reason, needBytes, freeBytes }
+    var unsubscribeProgress = null;
     var phase = 'idle'; // idle | downloading | dlfailed | downloaded | checking | file | rejected | addfailed
     var dl = null; // { repo, versionId, received, total }
     var downloaded = '';
@@ -138,6 +146,15 @@
 
     // ---- the offer, the existing models, the download status ----
 
+    function loadDestination() {
+      var req = pick && pick.downloadBytes > 0 ? pick.downloadBytes : 0;
+      return call('llamaServer', 'getDownloadDestination', { requiredBytes: req }).then(function (res) {
+        if (disposed || !res || res.ok !== true) return;
+        destInfo = res;
+        notify();
+      });
+    }
+
     function applyOffer(result) {
       if (disposed) return;
       var source = result && typeof result === 'object' ? result : null;
@@ -146,6 +163,7 @@
       } else if (source && source.ok !== false) {
         pick = cleanPick(source.pick);
         offerState = pick ? 'ok' : 'failed';
+        if (pick) void loadDestination();
       } else {
         offerState = 'failed';
       }
@@ -162,8 +180,21 @@
     function loadExisting() {
       return loadModels().then(function (entries) {
         if (disposed) return;
-        var found = entries.filter(function (entry) { return entry.managed === 'llama-server' && entry.available !== false; })[0];
-        existing = found ? { tag: found.id.trim(), bytes: positive(found.size) } : null;
+        var raw = entries.filter(function (entry) { return entry.managed === 'llama-server' && entry.available !== false; })
+          .map(function (entry) {
+            return { tag: entry.id.trim(), bytes: positive(entry.size), sizeBytes: positive(entry.size), recommended: entry.recommended === true };
+          });
+        var ranked = ranking && typeof ranking.rankInstalledModels === 'function'
+          ? ranking.rankInstalledModels(raw, cardMb())
+          : raw;
+        existingList = ranked;
+        if (userSelectedExisting && existing) {
+          var kept = existingList.filter(function (item) { return item.tag === existing.tag; })[0];
+          existing = kept || existingList[0] || null;
+          if (!kept) userSelectedExisting = false;
+        } else {
+          existing = existingList[0] || null;
+        }
         listLoaded = true;
         notify();
       });
@@ -212,7 +243,8 @@
         phase = 'idle';
       } else if (source.state === 'failed' || source.state === 'cancelled') {
         phase = 'dlfailed';
-        log('WARN', 'setup.first_run_builtin_download_stopped', { reason: typeof source.reason === 'string' ? source.reason.slice(0, 64) : '' });
+        lastRefusal = { reason: typeof source.reason === 'string' ? source.reason.slice(0, 64) : '' };
+        log('WARN', 'setup.first_run_builtin_download_stopped', { reason: lastRefusal.reason });
       } else {
         phase = 'idle'; // main no longer has the job
       }
@@ -225,9 +257,22 @@
     function stopped(refusal) {
       starting = false;
       if (disposed) return;
+      lastRefusal = refusal && typeof refusal === 'object' ? refusal : null;
       if (refusal && refusal.reason === 'local_only') { localOnlyRefused = true; phase = 'idle'; } else phase = 'dlfailed';
       notify();
     }
+
+    var destScan = builtinHelpers && typeof builtinHelpers.createDestinationAndScanController === 'function'
+      ? builtinHelpers.createDestinationAndScanController({
+        call: call,
+        isDisposed: function () { return disposed; },
+        isDownloading: function () { return phase === 'downloading'; },
+        onDestRefusal: function (res) { lastRefusal = res; phase = 'dlfailed'; notify(); },
+        reloadDest: loadDestination,
+        onExternalChange: notify,
+        onConfirmPath: function (chosenPath) { void checkFile(chosenPath, ''); },
+      })
+      : null;
 
     function startDownload() {
       if (disposed || starting || phase === 'downloading' || !pick || localOnly()) return;
@@ -380,22 +425,7 @@
       return '<div class="first-run-model"><span class="first-run-model-copy"><span>' + esc(name) + '</span>'
         + (meta ? '<span class="first-run-model-meta">' + esc(meta) + '</span>' : '') + '</span></div>';
     }
-    function bold(text) { return '<strong>' + esc(text) + '</strong>'; }
-
-    function recommendation() {
-      var params = { model: bold(pick.label), size: esc(size(pick.downloadBytes)), n: esc(cardGb()) };
-      if (pick.fit === 'small_card' && cardGb() > 0) {
-        return jt('setup.firstRun.builtin.recommendSmallCard', 'This computer\'s graphics card has {n} GB of memory, too little for the model Jenny usually suggests. {model} (a {size} download) fits. Its answers are simpler.', params);
-      }
-      if (pick.fit === 'fits' && cardGb() > 0) {
-        return jt('setup.firstRun.builtin.recommendFits', 'Recommended for this computer: {model}, a {size} download that fits your {n} GB graphics card.', params);
-      }
-      if (pick.fit === 'fits') {
-        return jt('setup.firstRun.builtin.recommendPlain', 'Recommended for this computer: {model}, a {size} download.', params);
-      }
-      return jt('setup.firstRun.builtin.recommendUnknownCard', 'Jenny could not read this computer\'s graphics card, so she suggests a small model that runs almost anywhere: {model}, a {size} download.', params);
-    }
-
+    function recommendation() { return builtinHelpers ? builtinHelpers.recommendationHtml(pick, cardGb(), esc, size) : ''; }
     function downloadLabel() {
       if (pick && dl && dl.versionId === pick.versionId) return pick.label;
       return dl ? (dl.versionId || dl.repo) : '';
@@ -415,36 +445,27 @@
     }
 
     function fileDetail() {
-      var sizeText = size(file.bytes);
-      if (file.fit === 'slow') {
-        return note(esc(jt('setup.firstRun.builtin.tooBig', '{file}{size} is too large for your graphics card. It will still run, but part of it sits in ordinary memory, so replies will be slow.', {
-          file: file.name, size: sizeText ? ' (' + sizeText + ')' : '',
-        }))) + actions(chooseAnother());
-      }
-      var meta = [sizeText, file.fit === 'fits' ? jt('setup.firstRun.builtin.fitsCard', 'fits your {n} GB graphics card', { n: cardGb() }) : ''].filter(Boolean).join(' · ');
-      return modelLine(file.name, meta)
-        + note(esc(jt('setup.firstRun.builtin.keepsFile', 'Jenny uses the file where it is. If you move or delete the file, Jenny can\'t run it.')))
-        + actions(chooseAnother('ghost'));
+      return builtinHelpers ? builtinHelpers.fileDetailHtml(file, cardGb(), esc, size, note, modelLine, actions, chooseAnother) : '';
     }
 
     function problemDetail() {
-      var name = problem.file || jt('setup.firstRun.builtin.thatFile', 'that file');
-      if (phase === 'addfailed') {
-        return problemLine(jt('setup.firstRun.builtin.addFailed', 'Jenny could not add {file}. Try again, or choose another file.', { file: name })) + actions(chooseAnother('primary'));
-      }
-      return problemLine(problem.kind === 'helper'
-        ? jt('setup.firstRun.builtin.notModelHelper', 'Jenny cannot run {file}. It is a helper file that goes with a model, not the model itself. Choose the model\'s own .gguf file.', { file: name })
-        : jt('setup.firstRun.builtin.notModelGeneric', 'Jenny cannot run {file}. It is not a model file she can read. Choose a .gguf model file.', { file: name }))
-        + actions(chooseAnother('primary'));
+      return builtinHelpers ? builtinHelpers.problemDetailHtml(phase, problem, problemLine, actions, chooseAnother) : '';
     }
 
     function idleDetail() {
+      var scanButton = button(jt('setup.firstRun.builtin.scanExternal', 'Scan LM Studio & Hugging Face'), 'builtin.scanExternal', 'ghost');
+      var scanState = destScan ? destScan.getExternalScan() : null;
+      var extHtml = builtinHelpers ? builtinHelpers.externalScanHtml(scanState, esc, size, radioGroup, button) : '';
       if (existing) {
-        return modelLine(existing.tag, size(existing.bytes)) + actions(chooseButton(chooseLabel(), 'ghost'));
+        var listHtml = builtinHelpers
+          ? builtinHelpers.installedModelsHtml(existingList, existing, esc, size, radioGroup, modelLine)
+          : modelLine(existing.tag, size(existing.bytes));
+        return listHtml + extHtml + actions(chooseButton(chooseLabel(), 'ghost') + scanButton);
       }
-      if (offerState === 'failed') return actions(chooseButton(chooseLabel(), 'primary'));
-      return note(recommendation()) + localOnlyNote()
-        + actions(downloadButton(jt('setup.firstRun.builtin.download', 'Download {model}', { model: pick.label })) + chooseButton(chooseLabel(), 'ghost'));
+      if (offerState === 'failed') return extHtml + actions(chooseButton(chooseLabel(), 'primary') + scanButton);
+      var destHtml = builtinHelpers ? builtinHelpers.destinationNoteHtml(destInfo, esc, size, button) : '';
+      return note(recommendation()) + destHtml + localOnlyNote() + extHtml
+        + actions(downloadButton(jt('setup.firstRun.builtin.download', 'Download {model}', { model: pick.label })) + chooseButton(chooseLabel(), 'ghost') + scanButton);
     }
 
     function reason() {
@@ -460,7 +481,8 @@
 
     function view() {
       var ready = readyModel();
-      var result = { glyph: 'pending', badgeHtml: '', detailHtml: '', ready: Boolean(ready), startTarget: ready ? ready.tag : '', reason: reason(), unavailableReason: '' };
+      var score = existing && Number.isFinite(existing._rankScore) ? existing._rankScore : 0;
+      var result = { glyph: 'pending', badgeHtml: '', detailHtml: '', ready: Boolean(ready), topScore: score, startTarget: ready ? ready.tag : '', reason: reason(), unavailableReason: '' };
       if (offerState === 'unavailable') {
         result.glyph = 'muted';
         result.badgeHtml = badge('muted', jt('setup.firstRun.builtin.notAvailable', 'Not available'));
@@ -473,7 +495,12 @@
       } else if (phase === 'dlfailed') {
         result.glyph = 'warning';
         result.badgeHtml = badge('danger', jt('setup.firstRun.builtin.downloadStopped', 'Download stopped'));
-        result.detailHtml = problemLine(jt('setup.firstRun.builtin.downloadFailed', 'The download of {model} stopped. Check your internet connection, then try again.', { model: downloadLabel() }))
+        var failText = builtinHelpers
+          ? builtinHelpers.refusalMessage(lastRefusal, downloadLabel(), size)
+          : jt('setup.firstRun.builtin.downloadFailed', 'The download of {model} stopped. Check your internet connection, then try again.', { model: downloadLabel() });
+        var destHtmlFail = builtinHelpers ? builtinHelpers.destinationNoteHtml(destInfo, esc, size, button) : '';
+        result.detailHtml = problemLine(failText)
+          + destHtmlFail
           + localOnlyNote()
           + actions(downloadButton(jt('setup.firstRun.builtin.tryAgain', 'Try again')) + chooseButton(chooseLabel(), 'ghost'));
       } else if (phase === 'downloaded') {
@@ -510,6 +537,12 @@
       description: function () { return jt('setup.firstRun.builtin.description', 'Jenny runs one model file herself. Nothing else to install.'); },
       mount: function mount() {
         disposed = false;
+        var ls = win && win.jennyShell && win.jennyShell.llamaServer;
+        if (ls && typeof ls.onHfGgufDownloadProgress === 'function' && !unsubscribeProgress) {
+          unsubscribeProgress = ls.onHfGgufDownloadProgress(function (snapshot) {
+            if (!disposed) applyStatus(snapshot);
+          });
+        }
         readOfferAndModels();
         void checkStatus();
       },
@@ -521,6 +554,8 @@
       dispose: function dispose() {
         disposed = true;
         stopPolling();
+        if (typeof unsubscribeProgress === 'function') unsubscribeProgress();
+        unsubscribeProgress = null;
       },
       presence: presence,
       view: view,
@@ -528,10 +563,27 @@
         if (actionId === 'builtin.download') startDownload();
         else if (actionId === 'builtin.cancel') cancelDownload();
         else if (actionId === 'builtin.chooseFile') chooseFile();
+        else if (actionId === 'builtin.changeDest') destScan && destScan.changeDestination();
+        else if (actionId === 'builtin.useSuggestedDest') destScan && destScan.useSuggestedDestination(destInfo);
+        else if (actionId === 'builtin.scanExternal') destScan && destScan.scanExternal();
+        else if (actionId === 'builtin.confirmExternal') destScan && destScan.confirmExternalSelection();
+        else if (actionId === 'builtin.dismissExternal') destScan && destScan.dismissExternal();
         else return false;
         return true;
       },
-      handleInput: function handleInput() { return false; },
+      handleInput: function handleInput(event) {
+        var target = event && event.target;
+        if (!target) return false;
+        if (target.name === 'firstRunBuiltinModel') {
+          var chosen = existingList.filter(function (item) { return item.tag === target.value; })[0];
+          if (chosen) { existing = chosen; userSelectedExisting = true; notify(); return true; }
+        }
+        if (target.name === 'firstRunExternalModel' && destScan) {
+          destScan.selectExternal(target.value);
+          return true;
+        }
+        return false;
+      },
       commit: function commit() {
         var ready = readyModel();
         if (!ready) return Promise.reject(new Error('The built-in engine row has no model to start with.'));

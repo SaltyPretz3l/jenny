@@ -130,6 +130,15 @@ class _MonitorStreamingMixin:
 
         for thread in started_reader_threads:
             thread.join(timeout=1.0)
+        if any(getattr(thread, "is_alive", lambda: False)() for thread in started_reader_threads):
+            for pipe in (job.process.stdout, job.process.stderr):
+                if pipe is not None:
+                    try:
+                        pipe.close()
+                    except OSError:
+                        pass
+            for thread in started_reader_threads:
+                thread.join(timeout=0.5)
         self._finish_active(
             active,
             state=state,
@@ -561,7 +570,6 @@ class _MonitorStreamingMixin:
                 session_id=active.session_id,
             )
             return
-        self._prune_terminal_status_dirs()
 
     def _raise_if_closed(self) -> None:
         with self._active_lock:

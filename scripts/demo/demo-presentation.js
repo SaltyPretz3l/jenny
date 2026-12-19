@@ -5,9 +5,7 @@
 //
 //   - OVERLAY_INSTALL_SCRIPT  page-side source (run once per recording) that
 //                             installs window.__demoPresentation: an animated
-//                             cursor with a click pulse, a caption chip, and
-//                             two pins for chrome the scripted engine cannot
-//                             drive itself (titlebar telemetry, model label).
+//                             cursor with a click pulse and a caption chip.
 //   - DEMO_STYLE_CSS          demo-only stylesheet: the overlay's own styles,
 //                             the palette crossfade class, and the engine
 //                             lifecycle pill (which only carries meaning with
@@ -17,23 +15,17 @@
 //
 // Pure module: strings and arithmetic only, no DOM, no I/O. The overlay is
 // never part of the app; the recorder injects it after the pre-roll and the
-// honesty note in docs/media/README.md discloses it.
+// recording guide discloses it.
 
 const CROSSFADE_CLASS = 'demo-crossfade';
 const CROSSFADE_MS = 420;
 
 // Chrome that reads wrong under the scripted replay engine (it never loads a
 // real model, so the engine lifecycle pill reports a placeholder state).
-// Hidden with visibility so layout is untouched. The composer model pill
-// stays visible and is relabelled by pinModelLabel instead.
+// Hidden with visibility so layout is untouched.
 const HIDDEN_CHROME_SELECTORS = Object.freeze([
   '#workbenchHealthPillSlot',
 ]);
-
-// Titlebar telemetry as it looks with a local model busy on the GPU. The
-// scripted engine never touches the GPU, so the real figures would read idle;
-// pinMetrics paints these (jittered each tick) in the app's own markup.
-const TELEMETRY_MARKUP_DIVIDER = '<span class="stat-divider" aria-hidden="true"></span>';
 
 const DEMO_STYLE_CSS = [
   `${HIDDEN_CHROME_SELECTORS.map((selector) => `${selector}, ${selector} *`).join(', ')} { visibility: hidden !important; }`,
@@ -143,66 +135,8 @@ const OVERLAY_INSTALL_SCRIPT = `(() => {
     doc.documentElement.classList.toggle(${JSON.stringify(CROSSFADE_CLASS)}, enabled === true);
   }
   ${seededRandom.toString()}
-  // Paint CPU / GPU / VRAM into #metricList and keep them there: the app
-  // rewrites the list on its own refresh timer, so a childList observer puts
-  // the pinned markup straight back (before the next paint).
-  function pinMetrics(spec) {
-    const list = doc.getElementById('metricList');
-    if (!list || !spec) return false;
-    const random = seededRandom(spec.seed || 1);
-    const jitter = (base, span) => Math.round(Number(base) + (random() * 2 - 1) * span);
-    const paint = () => {
-      const used = (Number(spec.vramUsedGb) + (random() * 2 - 1) * 0.15).toFixed(1);
-      const total = Number(spec.vramTotalGb).toFixed(1);
-      const items = [['CPU', jitter(spec.cpu, 5) + '%'], ['GPU', jitter(spec.gpu, 4) + '%'], ['VRAM', used + '/' + total + ' GB']];
-      state.metricsMarkup = items
-        .map(([label, value]) => '<span class="metric-item">' + label + ': ' + value + '</span>')
-        .join(${JSON.stringify(TELEMETRY_MARKUP_DIVIDER)});
-      if (list.innerHTML !== state.metricsMarkup) list.innerHTML = state.metricsMarkup;
-    };
-    paint();
-    new MutationObserver(() => {
-      if (state.metricsMarkup && list.innerHTML !== state.metricsMarkup) list.innerHTML = state.metricsMarkup;
-    }).observe(list, { childList: true });
-    setInterval(paint, Math.max(250, Number(spec.intervalMs) || 1500));
-    return true;
-  }
-  // Relabel every composer model pill (and show its loaded dot): pane 0's,
-  // and a split-view pane's cloned slot once it mounts. The app re-syncs the
-  // label whenever its inputs change, so a subtree observer per slot
-  // reapplies the pinned text the moment it is overwritten; a light poll
-  // picks up slots that mount later.
-  const PILL_SLOT_SELECTOR = '#composerModelPillSlot, [data-chat-node="composerModelPillSlot"]';
-  function pinModelLabel(text) {
-    const value = String(text || '');
-    if (!doc.getElementById('composerModelPillSlot') || !value) return false;
-    const watched = new WeakSet();
-    const apply = (slot) => {
-      const pill = slot.querySelector('[data-inv-chip="composer-model"], #composerModelPill');
-      const label = pill && pill.querySelector('.inv-chip-label');
-      if (!label) return;
-      if (label.textContent !== value) label.textContent = value;
-      if (!pill.querySelector('.composer-model-pill-dot')) {
-        const dot = doc.createElement('span');
-        dot.className = 'composer-model-pill-dot status-dot status-dot--ok';
-        dot.setAttribute('aria-hidden', 'true');
-        pill.insertBefore(dot, pill.firstChild);
-      }
-    };
-    const scan = () => {
-      doc.querySelectorAll(PILL_SLOT_SELECTOR).forEach((slot) => {
-        if (watched.has(slot)) return;
-        watched.add(slot);
-        apply(slot);
-        new MutationObserver(() => apply(slot)).observe(slot, { childList: true, characterData: true, subtree: true });
-      });
-    };
-    scan();
-    setInterval(scan, 250);
-    return true;
-  }
   window.__demoPresentation = {
-    show, moveTo, press, setCaption, setCleanMode, setCrossfade, pinMetrics, pinModelLabel,
+    show, moveTo, press, setCaption, setCleanMode, setCrossfade,
     position: () => ({ x: state.x, y: state.y }),
   };
   return true;
@@ -238,7 +172,6 @@ module.exports = {
   CROSSFADE_CLASS,
   CROSSFADE_MS,
   HIDDEN_CHROME_SELECTORS,
-  TELEMETRY_MARKUP_DIVIDER,
   DEMO_STYLE_CSS,
   OVERLAY_INSTALL_SCRIPT,
   typingDelays,

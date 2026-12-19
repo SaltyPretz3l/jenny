@@ -122,7 +122,7 @@ def _parse_auto_approve_streak_cap(raw_config: dict[str, Any]) -> int:
         return 250
     if not math.isfinite(value):
         return 250
-    return min(500, max(0, int(value)))
+    return min(10_000, max(0, int(value)))
 
 
 def _warn_unknown_top_level_keys(raw_config: dict[str, Any]) -> None:
@@ -165,17 +165,17 @@ _LIMIT_FIELDS: dict[str, Callable[[Any], Any]] = {
     # Lockstep with renderer/shared/engine-tuning-schema.js, config_models.py
     # and iteration_limits.effective_max_loop_wall_seconds.
     "max_loop_wall_seconds": partial(
-        _as_bounded_float, default=7200.0, min_value=30.0, max_value=86_400.0
+        _as_bounded_float, default=0.0, min_value=0.0, max_value=86_400.0
     ),
     "max_loop_iterations": partial(_as_bounded_int, default=8, min_value=1, max_value=32),
     # Owner 2026-11-11: the local chat, task, tool and web defaults match the
     # cloud profile so a capable local model can work a full turn. Lockstep
     # with config_models.py, iteration_limits.py and the engine-tuning schema.
-    # 2026-12-09: the chat default is 300 (was 40) and the ceiling 1000.
+    # Row 261: 0 = explicit unlimited for local productive runs; explicit user caps 1..10_000 retained.
     "max_chat_loop_iterations": partial(
-        _as_bounded_int, default=300, min_value=1, max_value=1000
+        _as_bounded_int, default=0, min_value=0, max_value=10_000
     ),
-    "max_task_loop_iterations": partial(_as_bounded_int, default=300, min_value=1, max_value=1000),
+    "max_task_loop_iterations": partial(_as_bounded_int, default=0, min_value=0, max_value=10_000),
     # 2026-12-09: 60 (max 200), shared by local and cloud helpers; the cloud
     # helper was a fixed 60 before, the local one 25.
     "max_sub_agent_loop_iterations": partial(
@@ -206,9 +206,9 @@ _LIMIT_FIELDS: dict[str, Callable[[Any], Any]] = {
         min_value=AUTO_COMPACT_RATIO_MIN,
         max_value=AUTO_COMPACT_RATIO_MAX,
     ),
-    "max_tools_per_turn": partial(_as_bounded_int, default=500, min_value=1, max_value=1000),
+    "max_tools_per_turn": partial(_as_bounded_int, default=0, min_value=0, max_value=100_000),
     "max_web_tool_calls_per_turn": partial(
-        _as_bounded_int, default=100, min_value=1, max_value=500
+        _as_bounded_int, default=0, min_value=0, max_value=1_000
     ),
     "max_code_intelligence_tool_calls_per_turn": partial(
         _as_bounded_int, default=50, min_value=1, max_value=500
@@ -217,7 +217,7 @@ _LIMIT_FIELDS: dict[str, Callable[[Any], Any]] = {
     # lockstep with _MAX_SESSION_TOOL_CALL_CEILING in tool_quotas.py and the
     # engine-tuning schema.
     "max_tool_calls_per_session": partial(
-        _as_bounded_int, default=10_000, min_value=1, max_value=100_000
+        _as_bounded_int, default=0, min_value=0, max_value=100_000
     ),
     # Cloud-engine loop profile. Deliberately parsed with WIDER bounds than the
     # local keys above: the whole point of the profile is limits a local engine
