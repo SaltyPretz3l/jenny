@@ -10,11 +10,9 @@ const { TextDecoder } = require('node:util');
 
 const { readSessionMessagesForReferenceScan } = require('../backend/session-reference-scan');
 const { collectAssetPaths } = require('../attachment-metadata');
-const { createAttachmentContentStore } = require('./attachment-content-store');
+const { HOST_TEXT_MAX_BYTES, HOST_TEXT_PREVIEW_CHARS, createAttachmentContentStore } = require('./attachment-content-store');
 const { createAttachmentId } = require('../attachment-asset-store');
 const {
-  MAX_FILE_CHARS,
-  MAX_FILE_SIZE_BYTES,
   MAX_IMAGE_SIZE_BYTES,
   prepareAttachmentEntries,
   isSensitiveAttachmentPath,
@@ -109,12 +107,12 @@ function normalizeStoredRecord(value) {
   const attachment = isRecord(value.attachment) ? value.attachment : null;
   if (!attachment || String(attachment.id || '') !== value.id
     || String(attachment.kind || '') !== value.kind || attachment.sizeBytes !== value.size_bytes
-    || value.size_bytes > (value.kind === 'image' ? MAX_STAGED_IMAGE_BYTES : MAX_FILE_SIZE_BYTES)) return null;
+    || value.size_bytes > (value.kind === 'image' ? MAX_STAGED_IMAGE_BYTES : HOST_TEXT_MAX_BYTES)) return null;
   if (!normalizeDisplayName(attachment.displayName, mimeType(attachment.mimeType))) return null;
   if (value.kind === 'image') {
     if (!IMAGE_MIME_TYPES.has(mimeType(attachment.mimeType))
       || !boundedId(attachment.id) || !String(attachment.assetPath || '').trim()) return null;
-  } else if (typeof attachment.text !== 'string' || attachment.text.length > MAX_FILE_CHARS
+  } else if (typeof attachment.text !== 'string' || attachment.text.length > HOST_TEXT_PREVIEW_CHARS
     || mimeType(attachment.mimeType) !== 'text/plain') return null;
   return {
     id: value.id,
@@ -161,7 +159,7 @@ function createTextAttachment(bytes, displayName) {
   const tempPath = path.join(tempDir, displayName);
   try {
     fs.writeFileSync(tempPath, bytes, { flag: 'wx', mode: 0o600 });
-    const prepared = prepareAttachmentEntries([tempPath]);
+    const prepared = prepareAttachmentEntries([tempPath], { textCharLimit: HOST_TEXT_PREVIEW_CHARS });
     if (prepared.rejected.length || prepared.accepted.length !== 1) {
       return errorResult('invalid', 'text_attachment_rejected');
     }
@@ -325,7 +323,7 @@ function createAssetCommands({ backend, userDataPath } = {}) {
     if (!IMAGE_MIME_TYPES.has(type) && !TEXT_MIME_TYPES.has(type)) {
       return errorResult('invalid', 'mime_type_unsupported');
     }
-    const maxBytes = IMAGE_MIME_TYPES.has(type) ? MAX_STAGED_IMAGE_BYTES : MAX_FILE_SIZE_BYTES;
+    const maxBytes = IMAGE_MIME_TYPES.has(type) ? MAX_STAGED_IMAGE_BYTES : HOST_TEXT_MAX_BYTES;
     if (buffer.length > maxBytes) return errorResult('limit', 'attachment_size_limit');
     if (IMAGE_MIME_TYPES.has(type) && !hasImageSignature(buffer, type)) {
       return errorResult('invalid', 'image_signature_invalid');
@@ -479,16 +477,16 @@ function createAssetCommands({ backend, userDataPath } = {}) {
         const displayName = normalizeDisplayName(canonical.displayName, 'text/plain');
         if (!displayName) return errorResult('invalid', 'display_name_invalid');
         if (!Number.isSafeInteger(canonical.sizeBytes) || canonical.sizeBytes < 1
-          || canonical.sizeBytes > MAX_FILE_SIZE_BYTES) {
+          || canonical.sizeBytes > HOST_TEXT_MAX_BYTES) {
           return errorResult('invalid', 'attachment_file_invalid');
         }
         let content;
         try {
           content = textStore.read(id, canonical.sizeBytes);
         } catch (error) {
-          if (error.code === 'ENOENT' && typeof canonical.text === 'string' && canonical.text.length <= MAX_FILE_CHARS) {
+          if (error.code === 'ENOENT' && typeof canonical.text === 'string' && canonical.text.length <= HOST_TEXT_PREVIEW_CHARS) {
             const bytes = Buffer.from(canonical.text, 'utf8');
-            if (bytes.length >= 1 && bytes.length <= MAX_FILE_SIZE_BYTES
+            if (bytes.length >= 1 && bytes.length <= HOST_TEXT_MAX_BYTES
               && (canonical.truncated === true || bytes.length === canonical.sizeBytes)) {
               content = { bytes, text: canonical.text };
             }
@@ -545,7 +543,7 @@ function createAssetCommands({ backend, userDataPath } = {}) {
           return errorResult('unavailable', 'attachment_content_unavailable');
         }
         const bytes = Buffer.from(attachment.text, 'utf8');
-        if (bytes.length > MAX_FILE_SIZE_BYTES) {
+        if (bytes.length > HOST_TEXT_MAX_BYTES) {
           return errorResult('limit', 'attachment_size_limit');
         }
         return { ok: true, attachment: publicAttachment({ ...attachment, mimeType: 'text/plain' }), bytes };

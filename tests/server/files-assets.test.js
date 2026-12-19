@@ -16,7 +16,7 @@ const {
   STAGED_TTL_MS,
   createAssetCommands,
 } = require('../../services/host/asset-commands');
-const { MAX_FILE_CHARS, MAX_FILE_SIZE_BYTES } = require('../../services/attachment-service');
+const { HOST_TEXT_MAX_BYTES, HOST_TEXT_PREVIEW_CHARS } = require('../../services/host/attachment-content-store');
 const { createAssetRoutes } = require('../../server/asset-routes');
 
 function pngBytes() {
@@ -113,13 +113,13 @@ test('staged image uses the real asset store and survives command-surface restar
 test('text upload reuses attachment preparation limits and does not expose a path', async (t) => {
   const userDataPath = makeTemp(t);
   const commands = createAssetCommands({ backend: makeBackend(userDataPath), userDataPath });
-  const uploaded = commands.upload({ deviceId: 'device_1', bytes: Buffer.from('x'.repeat(MAX_FILE_CHARS + 100)), displayName: 'notes.txt', mimeType: 'text/plain' });
+  const uploaded = commands.upload({ deviceId: 'device_1', bytes: Buffer.from('x'.repeat(HOST_TEXT_PREVIEW_CHARS + 100)), displayName: 'notes.txt', mimeType: 'text/plain' });
   assert.equal(uploaded.ok, true);
   assert.equal(Object.hasOwn(uploaded.attachment, 'path'), false);
   const resolved = await commands.resolveAttachments([uploaded.attachment.id], { deviceId: 'device_1', sessionId: 'session_1' });
   assert.equal(resolved.ok, true);
   assert.equal(resolved.attachments[0].truncated, true);
-  assert.ok(resolved.attachments[0].text.length <= MAX_FILE_CHARS);
+  assert.equal(resolved.attachments[0].text.length, HOST_TEXT_PREVIEW_CHARS);
   assert.equal(Object.hasOwn(resolved.attachments[0], 'path'), false);
 });
 
@@ -291,7 +291,7 @@ test('five images and oversized aggregate text are rejected before turn admissio
   const context = { deviceId: 'device_1', sessionId: 'session_1' };
   assert.equal((await commands.resolveAttachments(images, context)).error.reason, 'image_selection_limit');
   assert.equal((await commands.resolveAttachments(images.slice(0, 4), context)).ok, true);
-  const texts = Array.from({ length: 4 }, () => upload(Buffer.from('x'.repeat(MAX_FILE_CHARS)), 'text/plain', 'x.txt'));
+  const texts = Array.from({ length: 4 }, () => upload(Buffer.from('x'.repeat(HOST_TEXT_PREVIEW_CHARS)), 'text/plain', 'x.txt'));
   assert.equal((await commands.resolveAttachments(texts, context)).error.reason, 'text_selection_limit');
 });
 
@@ -394,7 +394,7 @@ test('canonical inline text reads prefer managed bytes and bound the legacy fall
 
   createAttachmentContentStore(root).remove(reference.id);
   assert.equal((await commands.readAttachment('session_1', reference.id)).bytes.toString('utf8'), 'fake');
-  reference.text = 'x'.repeat(MAX_FILE_SIZE_BYTES + 1);
+  reference.text = 'x'.repeat(HOST_TEXT_MAX_BYTES + 1);
   assert.equal((await commands.readAttachment('session_1', reference.id)).error.reason, 'attachment_size_limit');
 });
 

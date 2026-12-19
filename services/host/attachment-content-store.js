@@ -4,10 +4,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { TextDecoder } = require('node:util');
 const { readJson, writeJson } = require('./durable-json');
-const { MAX_FILE_CHARS, MAX_FILE_SIZE_BYTES, truncateTextToLimit } = require('../attachment-service');
+const { truncateTextToLimit } = require('../attachment-service');
 const { buildPromptWithAttachments } = require('../backend/chat-stream-reasoning');
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/u;
+const HOST_TEXT_MAX_BYTES = 1_000_000;
+const HOST_TEXT_PREVIEW_CHARS = 12_000;
 const HISTORY_TEXT_BUDGET = 40_000;
 
 // Managed attachment bytes, keyed by the existing canonical attachment ID.
@@ -29,15 +31,15 @@ function createAttachmentContentStore(userDataPath) {
       bytes: bytes.toString('base64') });
   }
   function read(id, expectedSize) {
-    const value = readJson(assetPath(id), { maxBytes: 2 * MAX_FILE_SIZE_BYTES });
+    const value = readJson(assetPath(id), { maxBytes: 2 * HOST_TEXT_MAX_BYTES });
     if (value === null) throw Object.assign(new Error('text_asset_missing'), { code: 'ENOENT' });
     if (value.schema_version !== 1 || value.id !== id
       || typeof value.bytes !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(value.bytes)) throw new Error('invalid_text_asset');
     const bytes = Buffer.from(value.bytes, 'base64');
-    if (!bytes.length || bytes.length > MAX_FILE_SIZE_BYTES
+    if (!bytes.length || bytes.length > HOST_TEXT_MAX_BYTES
       || (expectedSize !== undefined && bytes.length !== expectedSize)) throw new Error('invalid_text_asset');
     const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/\r\n/gu, '\n');
-    return { bytes, text: decoded.length > MAX_FILE_CHARS ? truncateTextToLimit(decoded, MAX_FILE_CHARS) : decoded };
+    return { bytes, text: decoded.length > HOST_TEXT_PREVIEW_CHARS ? truncateTextToLimit(decoded, HOST_TEXT_PREVIEW_CHARS) : decoded };
   }
   function remove(id) {
     try {
@@ -86,4 +88,4 @@ function createAttachmentContentStore(userDataPath) {
   return { save, read, remove, prune, hydrateHistory };
 }
 
-module.exports = { createAttachmentContentStore };
+module.exports = { HOST_TEXT_MAX_BYTES, HOST_TEXT_PREVIEW_CHARS, createAttachmentContentStore };

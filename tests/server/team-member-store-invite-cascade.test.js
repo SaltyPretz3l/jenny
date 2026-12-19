@@ -484,6 +484,10 @@ async function schemaOneFile(t) {
   delete doc.projects;
   delete doc.team.model;
   for (const invite of doc.invites) delete invite.name_refusals;
+  for (const member of doc.members) {
+    delete member.avatar_icon;
+    delete member.avatar_color;
+  }
   doc.schema_version = 1;
   fs.writeFileSync(fx.memberFile, JSON.stringify(doc, null, 2));
   return { fx, before: fs.readFileSync(fx.memberFile) };

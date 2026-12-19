@@ -26,8 +26,9 @@ the December reliability and security fixes through JB-216.
 ### Migration and qualification
 
 - Shell configuration migrates from 63 to 64. Existing profiles retain their
-  effective settings. Canonical sessions remain at 30, memory at 10, Desktop
-  File access rules at 1, and the sidecar `API_VERSION` remains `2026-10-15`.
+  effective settings. Team membership migrates from schema 4 to 5 to store the
+  optional avatar icon and color. Canonical sessions remain at 30, memory at 10,
+  Desktop File access rules at 1, and the sidecar `API_VERSION` remains `2026-10-15`.
 - Windows is the supported desktop platform. Linux x64 and Apple Silicon
   downloads are experimental. Back up your profile and check compatibility
   before downgrading.

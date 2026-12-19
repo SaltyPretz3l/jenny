@@ -229,6 +229,7 @@ function normalizeTextAttachmentEntry({ absolutePath, cwd, sizeBytes, text, trun
 function prepareAttachmentEntries(filePaths, options = {}) {
   const cwd = options.cwd ? path.resolve(options.cwd) : '';
   const assetStore = options.assetStore || null;
+  const textCharLimit = options.textCharLimit ?? MAX_FILE_CHARS;
   const accepted = [];
   const rejected = [];
   const seenPaths = new Set();
@@ -402,8 +403,8 @@ function prepareAttachmentEntries(filePaths, options = {}) {
     let text = buffer.toString('utf8').replace(/\r\n/g, '\n');
     let truncated = false;
     let truncatedFromChars = text.length;
-    if (text.length > MAX_FILE_CHARS) {
-      text = truncateTextToLimit(text, MAX_FILE_CHARS);
+    if (text.length > textCharLimit) {
+      text = truncateTextToLimit(text, textCharLimit);
       truncated = true;
     }
 
