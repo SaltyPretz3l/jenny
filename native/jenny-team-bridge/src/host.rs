@@ -537,18 +537,23 @@ async fn address_loop(
 ) {
     let mut watcher = endpoint.watch_addr();
     drop(endpoint);
+    // `updated` waits for the next change, so an address added before this task first ran is
+    // compared here (a router that answers at once).
+    let mut addr = watcher.get();
     loop {
+        let now = addresses_of(&addr);
+        if now != last {
+            out.send(json!({ "t": "addresses", "addresses": now }))
+                .await;
+            last = now;
+            changed.send_replace(());
+        }
         tokio::select! {
             biased;
             _ = stopping(&mut stop) => return,
             update = watcher.updated() => {
-                let Ok(addr) = update else { return };
-                let now = addresses_of(&addr);
-                if now != last {
-                    out.send(json!({ "t": "addresses", "addresses": now })).await;
-                    last = now;
-                    changed.send_replace(());
-                }
+                let Ok(next) = update else { return };
+                addr = next;
             }
         }
     }
@@ -573,6 +578,39 @@ mod tests {
         let bound = endpoint.bound_sockets();
         endpoint.close().await;
         bound
+    }
+
+    /// The router can answer before the address task first runs; that address is announced too.
+    #[tokio::test]
+    async fn an_address_added_before_the_loop_starts_is_announced() {
+        let plan = BindPlan {
+            direct_port: Some(0),
+            streams_per_connection: 4,
+            loopback_only: true,
+            bind_ip: None,
+            relay: None,
+            relay_tls: None,
+        };
+        let endpoint = bind(Zeroizing::new([7u8; 32]), b"jenny-team/1", plan).await;
+        let endpoint = endpoint.expect("bind");
+        let last = addresses_of(&endpoint.addr());
+        let mapped = SocketAddr::from((Ipv4Addr::new(203, 0, 113, 7), 4444));
+        endpoint.add_external_addr(mapped).await;
+        let (tx, mut lines) = mpsc::channel(8);
+        let (changed, _changed) = watch::channel(());
+        let (_stop, stopped) = watch::channel(false);
+        let task = tokio::spawn(address_loop(
+            Out::new(tx),
+            endpoint.clone(),
+            last,
+            changed,
+            stopped,
+        ));
+        let line = tokio::time::timeout(Duration::from_secs(5), lines.recv()).await;
+        let line = line.expect("an addresses line").expect("open channel");
+        assert!(line.contains("203.0.113.7:4444"), "{line}");
+        task.abort();
+        endpoint.close().await;
     }
 
     #[tokio::test]

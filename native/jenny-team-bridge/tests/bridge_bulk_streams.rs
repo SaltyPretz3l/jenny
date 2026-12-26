@@ -345,7 +345,8 @@ async fn bulk_streams_have_their_own_cap_of_six() {
         again.is_some(),
         "the freed bulk slot is never given out again"
     );
-    pair.http.next_socket().await;
+    // Held open: closing this end would end the stream and free its slot again.
+    let _again_far = pair.http.next_socket().await;
     assert_eq!(pair.http.count(), 11);
     // Back at six: the next bulk socket is dropped again.
     let over = carried(&pair, pair.bulk_port, WAIT).await;
